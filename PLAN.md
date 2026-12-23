@@ -86,9 +86,14 @@ Not started. The directory holds the build skeleton only.
 
 ### 6. Interactive frontend
 
-- [ ] **6.1 — Window and input:** An SDL2 frontend (optional target, found by CMake, off when SDL2
-  is absent) showing the frame buffer at 60 Hz with keyboard-to-controller mapping.
-  **Gate:** The frontend runs a ROM and responds to keys; the default build is unchanged.
+- [ ] **6.1 — wxWidgets window:** An optional C++17 target in `frontend/` (`find_package(wxWidgets
+  COMPONENTS core base)`, skipped with a message when wxWidgets is absent; 3.4.0 is installed on the
+  development machine). A frame with a panel that draws the caller-owned frame buffer, scaled with
+  nearest-neighbor, driven at 60 Hz by a timer, and a File > Open for a ROM.
+  **Gate:** The frontend opens and displays a ROM's frames; the default build is unchanged.
+- [ ] **6.2 — Input and menus:** Keyboard-to-controller mapping (key down and up events, not text
+  input), pause/reset/quit, and a window-size choice. **Gate:** Keys drive the controller state a
+  test ROM reads back.
 
 ### 7. Audio
 
@@ -100,7 +105,15 @@ Not started. The directory holds the build skeleton only.
   the optional external gate.
 - [ ] **7.4 — Mixer and resampling** to the caller's sample rate; frame counter IRQ.
   **Gate:** Mixer tests; blargg `apu_test` as the optional external gate.
-- [ ] **7.5 — Audio in the frontend.** **Gate:** Sound plays without underruns on a test ROM.
+- [ ] **7.5 — Audio in the frontend:** wxWidgets cannot stream audio (`wxSound` plays short WAV
+  clips), so the frontend plays through miniaudio (decided; public domain or MIT-0). Add its single
+  header under `frontend/third_party/` with its license text, after the user approves the download
+  (name the file, source and size). Open a playback device with a data callback that only drains a
+  lock-free sample ring (`ma_pcm_rb`); the emulation thread fills the ring and never runs in the
+  callback. The core stays unaware of miniaudio and only fills a sample buffer.
+  **Gate:** Sound plays without underruns on a test ROM; the default build still has no dependency
+  beyond a C compiler, and the frontend builds without miniaudio's backends being needed at link time
+  beyond the platform's own audio frameworks.
 
 ### 8. Mappers
 
@@ -126,3 +139,6 @@ Not started. The directory holds the build skeleton only.
 - Whether PPU/APU step before or after the CPU's access within a cycle (affects a few register-race
   tests); choose at step 2.2 with evidence from the test ROMs and record it here.
 - NES 2.0 header support and PAL: after step 9.
+- Pacing and threads: step 6.1 runs the emulation from the UI timer; once audio exists (7.5), decide
+  whether the audio ring fill level should pace the emulation instead, and whether it moves to its
+  own thread. Decide with measurements at 7.5.

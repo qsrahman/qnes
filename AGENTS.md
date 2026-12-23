@@ -14,13 +14,15 @@
 
 ## Project constraints
 
-- C17, CMake/CTest, no compiler extensions. The CPU comes from `../mos65xx` through its public header
+- The core and its tests are C17 with CMake/CTest and no compiler extensions. The interactive
+  frontend uses wxWidgets, so it is C++17 in its own optional target (`frontend/`); nothing in the
+  core includes C++ or wxWidgets headers. The CPU comes from `../mos65xx` through its public header
   `m6502.h` only. Never modify `../mos65xx` from here: a CPU bug or missing feature is reported to the
   user, who decides where it is fixed.
 - Configure the CPU as a Ricoh 2A03: NMOS 6502 with `decimal_disabled` set.
 - The emulation core (CPU glue, bus, PPU, APU, cartridge, mappers, input) is portable C with no
   window, audio, file-system or OS API. The caller gives it ROM bytes, controller state, a frame
-  buffer and an audio sample buffer. Frontends (SDL, image dumps, test runners) live outside the
+  buffer and an audio sample buffer. Frontends (wxWidgets, image dumps, test runners) live outside the
   core and depend on it, never the reverse.
 - One cycle is the unit of time: a CPU cycle ticks the CPU once, then the PPU three times (NTSC) and
   the APU once. Do not run a component ahead for a whole instruction or a whole frame; reads and

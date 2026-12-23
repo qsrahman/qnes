@@ -4,7 +4,7 @@ A Nintendo Entertainment System emulator in C17. The CPU is the cycle-stepped Ri
 sibling `mos65xx` library (`../mos65xx`, with `decimal_disabled` set); everything else is written
 here.
 
-Status: just started. `PLAN.md` lists the steps; `AGENTS.md` says how work on it is done.
+The window frontend uses wxWidgets (optional, built only when found). Status: just started. `PLAN.md` lists the steps; `AGENTS.md` says how work on it is done.
 
 ## Build
 
