@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1 and 2.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected) NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given, and so does its PPU column against `Console`'s dot counter (3 dots per CPU cycle). The code was then converted from C17 to C++17 (the CPU library stays C). The console itself is not started.
+Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1 and 2.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected), NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given, and so does its PPU column against `Console`'s dot counter (3 dots per CPU cycle). The code was then converted from C17 to C++17 (the CPU library stays C). `Console` is the master clock that runs the CPU and counts the PPU's dots; the PPU itself is not started.
 
 ## Steps
 
