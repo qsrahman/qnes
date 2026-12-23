@@ -1,0 +1,38 @@
+#include <console.h>
+
+#include <qnes.h>
+
+#include <cassert>
+#include <utility>
+
+namespace qnes {
+
+Console::Console(std::unique_ptr<Mapper> mapper)
+    : mapper_(std::move(mapper)), bus_(*mapper_), cpu_(bus_, ricoh_2a03_config()) {
+    assert(mapper_ != nullptr);
+}
+
+Tick Console::tick() {
+    /*
+     * The CPU's access comes first, then the cycle's three dots. Where in the cycle the CPU really
+     * samples the PPU is not documented (the wiki only says the alignment is fixed per power-up and
+     * is one of three), so this is a provisional choice: it matters to register races such as a
+     * read of $2002 at the dot vblank starts, and is to be settled with the PPU timing test ROMs
+     * (PLAN.md, step 3.3). This is the one place that decides it.
+     */
+    const Tick tick = cpu_.tick();
+
+    ppu_dots_ += dots_per_cpu_cycle;
+    return tick;
+}
+
+m6502_tick_result_t Console::step_instruction() {
+    Tick last = tick();
+
+    while (last.result == M6502_TICK_PROGRESS) {
+        last = tick();
+    }
+    return last.result;
+}
+
+}  // namespace qnes

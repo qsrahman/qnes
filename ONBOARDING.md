@@ -8,6 +8,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
+| `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
@@ -16,10 +17,11 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_main.cpp` | The test program's `main`, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
 | `tests/test_cpu_bus.cpp` | The memory map's tests |
+| `tests/test_console.cpp` | The console clock's tests |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
-| `tests/test_common.h` | The `CHECK` macro and the declarations of the tests `main` runs |
+| `tests/test_common.h` | The `CHECK` macro, the `board()` helper that builds an NROM board around a program, and the declarations of the tests `main` runs |
 
 `CMakeLists.txt` builds `qnes_core` (a static library, linked to the sibling `m6502` CPU library) and
 `qnes_tests`. Both languages are enabled because `m6502` is C and asks every consumer for `c_std_17`.
@@ -91,6 +93,21 @@ bus, not the CPU's, which step 3 will do; the placeholders return the CPU's latc
 starts as zero, though the real RAM's contents are undefined. The access kind is ignored, so dummy
 reads reach the bus as they should. There is no `peek` yet.
 
+### `Console` (`src/console.cpp`)
+
+The machine so far: it owns the cartridge (a `Mapper` it is given), the `CpuBus` that refers to it, and
+the `Cpu<CpuBus>` that refers to the bus, declared in that order so that they are built in that order.
+It cannot be copied. `tick` is one CPU cycle: it runs the CPU's tick, then adds three to `ppu_dots`
+(NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU). `step_instruction` ticks
+until the CPU reports the end of an instruction, an interrupt entry or the reset, and returns that
+result. `reset` schedules a CPU reset only; the clock goes on, as the reset button does not stop
+the PPU. The PPU does not exist yet, so `ppu_dots` is just its clock: the dots run since power-on.
+The next step makes a PPU that is run for them.
+
+The order inside `tick` is a provisional choice: the CPU's access first, then the three dots. Where in
+the cycle the CPU really samples the PPU is not documented, so the choice is kept in this one
+function, to be settled with the PPU timing test ROMs (see `PLAN.md`).
+
 ## Mappers
 
 ### `Mapper`
@@ -116,11 +133,12 @@ start. Mirroring is whatever the header said.
 
 An executable, `qnes_nestest ROM LOG`, built only when `QNES_NESTEST_ROM` and `QNES_NESTEST_LOG` are
 given to CMake, and registered with CTest then. It loads the ROM through `parse_ines` and `Nrom`,
-builds a `CpuBus` and a `Cpu`, runs the reset sequence (7 cycles, which is where the log starts
-counting), then uses `set_registers` to put the CPU in the log's first state: PC `$C000`, SP `$FD`,
-P `$24`, A, X and Y zero. For each line of the log it parses the PC, A, X, Y, P, SP and `CYC`, compares
-them with the CPU's registers and cycle count before the instruction, and runs one instruction with
-`step_instruction`. The PPU column and the disassembly are not compared. The first difference ends
+builds a `Console`, runs the reset sequence (7 cycles, which is where the log starts counting), then
+uses `set_registers` to put the CPU in the log's first state: PC `$C000`, SP `$FD`, P `$24`, A, X and
+Y zero. For each line of the log it parses the PC, A, X, Y, P, SP, `CYC` and the PPU's scanline and
+dot, compares them with the CPU's registers, the cycle count and the `Console`'s dot counter (folded into
+341-dot lines; the whole run is inside the first frame, so there is no odd-frame skip) before the
+instruction, and runs one instruction with `Console::step_instruction`. The disassembly is not compared. The first difference ends
 the run with both lines printed. At the end the ROM's own verdict, `$02` (official opcodes) and
 `$03` (unofficial ones), must be zero. Exit status: 0 for a match, 1 for a mismatch, 2 for bad input.
 
@@ -148,6 +166,9 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `the_cartridge_answers_from_4020_up` | PRG reads, the 16 KB repeat and the vectors, through the bus |
 | `the_cartridge_gets_exactly_the_space_from_4020` | With a test mapper that answers everywhere: `$401F` is not the cartridge's and `$4020` is; writes reach it only from `$4020` |
 | `the_cpu_sees_the_map_through_its_accesses` | A program on the CPU: a store through a RAM mirror, a load back, and `LDX $5000` reading the high address byte |
+| `every_cpu_cycle_brings_three_dots` | After each of 500 ticks, the cycle number is `i` and the dots are `3 * i` |
+| `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
+| `a_later_reset_does_not_restart_the_clock` | A second reset adds its 7 cycles and 21 dots to the running totals |
 | `a_plain_image_is_located` | Mapper, mirroring, and that `prg` and `chr` hold the right bytes |
 | `no_chr_rom_means_chr_ram` | CHR size 0 gives `chr_ram` and an empty `chr` |
 | `battery_trainer_and_four_screen_flags` | The battery and trainer flags, the trainer bytes, and four-screen over vertical |

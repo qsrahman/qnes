@@ -14,7 +14,6 @@
 namespace {
 
 using qnes::Access;
-using qnes::Cartridge;
 using qnes::Cpu;
 using qnes::CpuBus;
 using qnes::Nrom;
@@ -22,18 +21,6 @@ using qnes::Nrom;
 constexpr Access kind = Access::data;
 
 using Addresses = std::initializer_list<std::uint16_t>;
-
-/* 16 KB of PRG: NOPs ($EA) after a program at its start, and the reset vector pointing at it. */
-std::unique_ptr<Nrom> board(const std::vector<std::uint8_t>& program) {
-    Cartridge cart;
-
-    cart.prg.assign(16384, 0xEA);
-    std::copy(program.begin(), program.end(), cart.prg.begin());
-    cart.prg[0x3FFC] = 0x00;
-    cart.prg[0x3FFD] = 0x80;
-    cart.chr_ram = true;
-    return Nrom::create(std::move(cart));
-}
 
 bool ram_is_repeated_every_800() {
     auto nrom = board({});
