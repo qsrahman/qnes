@@ -1,0 +1,128 @@
+# qnes — Incremental Build Plan
+
+## Purpose
+
+Review-sized steps and test gates for building an NTSC NES emulator on the `mos65xx` CPU core. Follow
+`AGENTS.md` for workflow. A turn adds one idea small enough to read in one sitting; split a step
+further before implementing if it grows.
+
+Scope: NTSC NES/Famicom, iNES (and later NES 2.0) cartridges, controllers, video, audio, the common
+mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expansion audio, netplay.
+
+## Status
+
+Not started. The directory holds the build skeleton only.
+
+## Steps
+
+### 0. Foundation
+
+- [ ] **0.1 — Build skeleton:** Add a `qnes_core` static library and a `qnes_tests` executable
+  registered with CTest, linked to `m6502`, and the `src/` and `tests/` layout. No emulation yet.
+  **Gate:** Clean configure and build with strict warnings; CTest passes offline.
+- [ ] **0.2 — CPU on a flat bus:** Create the CPU as a 2A03 (`decimal_disabled`) against 64 KB of
+  RAM and run a tiny program. Establishes the bus callback shape used by every later step.
+  **Gate:** A test runs a program and checks registers and the cycle count.
+
+### 1. Cartridge and the CPU's memory map
+
+- [ ] **1.1 — iNES loader:** Parse the header (mapper, PRG/CHR sizes, mirroring, battery, trainer),
+  validate sizes, and return PRG and CHR; reject truncated or malformed images with an error.
+  **Gate:** Tests on hand-built headers, valid and malformed. No ROM files needed.
+- [ ] **1.2 — NROM (mapper 0):** CPU-side PRG mapping (16 KB mirrored, 32 KB) and PPU-side CHR
+  ROM/RAM with fixed mirroring, behind a mapper interface that later mappers also use.
+  **Gate:** Tests on mapped reads and writes, including the 16 KB mirror.
+- [ ] **1.3 — CPU bus:** The memory map: 2 KB RAM mirrored to `$1FFF`, placeholder PPU and APU
+  register windows, cartridge from `$4020`. Open-bus reads return the last value on the data bus.
+  **Gate:** Mirroring and open-bus tests.
+
+### 2. CPU validation
+
+- [ ] **2.1 — nestest harness:** A runner that starts nestest at `$C000` with the documented initial
+  state and compares each instruction's registers and cycle count with the published log.
+  **Gate:** The whole log matches (optional test; needs `QNES_NESTEST_DIR`; ask before downloading).
+- [ ] **2.2 — Console cycle counter:** One master clock that ticks the CPU, and counts PPU dots (3
+  per CPU cycle) for the later steps. **Gate:** A test steps a known program and checks the dot count.
+
+### 3. PPU timing and registers
+
+- [ ] **3.1 — Frame timing:** 341 dots by 262 scanlines, the odd-frame skipped dot, vblank set at
+  scanline 241 dot 1 and cleared on the pre-render line. **Gate:** Tests on the exact dot of each
+  event over two frames.
+- [ ] **3.2 — `$2000/$2001/$2002`:** Control and mask registers, the status read that clears vblank
+  and the write toggle. **Gate:** Register tests, including the read-clears-vblank race.
+- [ ] **3.3 — NMI:** NMI from vblank and the enable bit through the CPU's NMI line, including
+  enabling NMI during vblank and the read-suppression case. **Gate:** Tests that check the cycle at
+  which the CPU enters the handler; blargg `ppu_vbl_nmi` as the optional external gate.
+- [ ] **3.4 — `$2003/$2004` and OAM, `$2005/$2006/$2007`:** Address latches, the shared `t`/`v`
+  registers, the read buffer, increment by 1 or 32, palette mirroring. **Gate:** Tests on
+  latch/buffer behavior and palette mirrors.
+- [ ] **3.5 — Nametable mirroring:** Horizontal, vertical, single-screen and four-screen by cartridge.
+  **Gate:** Tests that write through one nametable and read the mirrored one.
+
+### 4. Video
+
+- [ ] **4.1 — Background rendering:** Tile fetches, shifters, attribute bytes, fine X scroll and
+  the `v` increments at the correct dots. **Gate:** A rendered frame from a hand-made CHR and
+  nametable matches an expected pixel pattern.
+- [ ] **4.2 — Scrolling edge cases:** Mid-frame `$2005/$2006` writes, the left-edge mask,
+  rendering disabled. **Gate:** Tests on `v`/`t` after documented write sequences.
+- [ ] **4.3 — Sprites:** Secondary OAM evaluation, 8×8 and 8×16 sprites, flipping, priority,
+  sprite 0 hit, the eight-sprite overflow flag with its hardware bug. **Gate:** Sprite 0 hit timing
+  test and a rendered frame; blargg `sprite_hit_tests` as the optional external gate.
+- [ ] **4.4 — Palette and output:** The 64-color palette to RGB, emphasis bits, greyscale; a frame
+  buffer owned by the caller. **Gate:** Palette tests.
+- [ ] **4.5 — Image dump runner:** A frontend that runs N frames of a ROM and writes the last one as
+  a PPM. The first way to see a game. **Gate:** Run a ROM, inspect the image by eye.
+
+### 5. DMA, input and interrupts
+
+- [ ] **5.1 — Controllers:** The `$4016/$4017` shift registers, strobe, open-bus upper bits.
+  **Gate:** Strobe and read-out tests.
+- [ ] **5.2 — OAM DMA:** `$4014` halts the CPU for 513 or 514 cycles through RDY and copies a page
+  to OAM, starting on the right cycle parity. **Gate:** A cycle-count test for both parities.
+- [ ] **5.3 — IRQ line:** The CPU's IRQ line is the OR of all sources, recomputed every cycle.
+  **Gate:** A test with a fake source that raises and clears it.
+
+### 6. Interactive frontend
+
+- [ ] **6.1 — Window and input:** An SDL2 frontend (optional target, found by CMake, off when SDL2
+  is absent) showing the frame buffer at 60 Hz with keyboard-to-controller mapping.
+  **Gate:** The frontend runs a ROM and responds to keys; the default build is unchanged.
+
+### 7. Audio
+
+- [ ] **7.1 — APU frame counter and length/envelope units; pulse channels.**
+  **Gate:** Register and sequencing tests.
+- [ ] **7.2 — Triangle and noise.** **Gate:** Output sequence tests.
+- [ ] **7.3 — DMC and its DMA** (cycle stealing through RDY, including its interaction with
+  controller and PPU reads). **Gate:** Sample-fetch timing tests; blargg `dmc_dma_during_read4` as
+  the optional external gate.
+- [ ] **7.4 — Mixer and resampling** to the caller's sample rate; frame counter IRQ.
+  **Gate:** Mixer tests; blargg `apu_test` as the optional external gate.
+- [ ] **7.5 — Audio in the frontend.** **Gate:** Sound plays without underruns on a test ROM.
+
+### 8. Mappers
+
+- [ ] **8.1 — UxROM (2), CNROM (3), AxROM (7).**
+- [ ] **8.2 — MMC1 (1):** serial writes, mirroring and bank modes, PRG RAM.
+- [ ] **8.3 — MMC3 (4):** bank registers, the scanline IRQ counter driven by PPU A12, PRG RAM.
+  **Gate for each:** Unit tests on bank selection, plus a mapper test ROM where one exists
+  (optional, external).
+- [ ] **8.4 — Battery RAM persistence** through caller-supplied load and save of the bytes.
+
+### 9. Accuracy and tooling
+
+- [ ] **9.1 — CPU timing suites:** blargg `cpu_interrupts_v2`, `cpu_dummy_reads`, `instr_test-v5`,
+  `instr_timing`. A failure here may be a CPU-core finding: report it, do not patch `../mos65xx`.
+- [ ] **9.2 — PPU timing suites:** blargg `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`.
+- [ ] **9.3 — Save states** using the CPU's snapshot API plus the rest of the console.
+- [ ] **9.4 — Debugger hooks:** per-cycle bus trace callback and breakpoints/watchpoints for a
+  frontend; consider reusing the `mos65xx-monitor` app.
+- [ ] **9.5 — CI** (GCC, Clang, Apple clang, MSVC), strict warnings and sanitizers.
+
+## Open decisions
+
+- Whether PPU/APU step before or after the CPU's access within a cycle (affects a few register-race
+  tests); choose at step 2.2 with evidence from the test ROMs and record it here.
+- NES 2.0 header support and PAL: after step 9.
