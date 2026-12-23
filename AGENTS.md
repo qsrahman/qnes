@@ -42,7 +42,8 @@
 - Each component gets a focused test before or with its implementation. Where hardware behavior is
   the point, test the cycle, not only the end state.
 - Test ROMs and other external data are never vendored or committed. Tests that need them take a
-  CMake cache path (`QNES_*_DIR`) and are skipped when it is empty. Downloading anything needs the
+  CMake cache path (`QNES_*_DIR`, or `QNES_*_ROM`/`QNES_*_LOG` for single files) and are skipped when it
+  is empty. Downloading anything needs the
   user's permission first: name the file, source and size.
 - Review licensing before copying code or data from another emulator or from a ROM.
 - Run focused tests for each step and the full suite at phase gates; run sanitizers where available.

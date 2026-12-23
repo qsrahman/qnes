@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2, 1.1, 1.2 and 1.3 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected) NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The code was then converted from C17 to C++17 (the CPU library stays C). The console itself is not started.
+Steps 0.1, 0.2, 1.1, 1.2, 1.3 and 2.1 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected) NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given. The code was then converted from C17 to C++17 (the CPU library stays C). The console itself is not started.
 
 ## Steps
 
@@ -38,9 +38,10 @@ Steps 0.1, 0.2, 1.1, 1.2 and 1.3 are done (2026-12-23): `qnes_core` and `qnes_te
 
 ### 2. CPU validation
 
-- [ ] **2.1 — nestest harness:** A runner that starts nestest at `$C000` with the documented initial
+- [x] **2.1 — nestest harness:** A runner that starts nestest at `$C000` with the documented initial
   state and compares each instruction's registers and cycle count with the published log.
-  **Gate:** The whole log matches (optional test; needs `QNES_NESTEST_DIR`; ask before downloading).
+  **Gate:** The whole log matches (optional test; needs `QNES_NESTEST_ROM` and `QNES_NESTEST_LOG`;
+  ask before downloading).
 - [ ] **2.2 — Console cycle counter:** One master clock that ticks the CPU, and counts PPU dots (3
   per CPU cycle) for the later steps. **Gate:** A test steps a known program and checks the dot count.
 

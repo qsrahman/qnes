@@ -8,6 +8,8 @@ if(PROJECT_IS_TOP_LEVEL)
 endif()
 
 option(QNES_STRICT_WARNINGS "Treat warnings as errors and enable extra diagnostics" OFF)
+set(QNES_NESTEST_ROM "" CACHE FILEPATH "nestest.nes; empty skips the nestest comparison")
+set(QNES_NESTEST_LOG "" CACHE FILEPATH "nestest.log, the reference log that goes with the ROM")
 set(QNES_M6502_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../mos65xx" CACHE PATH
     "Checkout of the mos65xx library, which supplies the CPU")
 
@@ -52,4 +54,17 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     target_compile_options(qnes_tests PRIVATE ${QNES_WARNING_FLAGS})
     target_link_libraries(qnes_tests PRIVATE qnes_core)
     add_test(NAME qnes_tests COMMAND qnes_tests)
+
+    if(QNES_NESTEST_ROM AND QNES_NESTEST_LOG)
+        add_executable(qnes_nestest tests/nestest.cpp)
+        set_target_properties(qnes_nestest PROPERTIES
+            CXX_STANDARD 17
+            CXX_STANDARD_REQUIRED ON
+            CXX_EXTENSIONS OFF
+        )
+        target_compile_options(qnes_nestest PRIVATE ${QNES_WARNING_FLAGS})
+        target_link_libraries(qnes_nestest PRIVATE qnes_core)
+        add_test(NAME qnes_nestest
+                 COMMAND qnes_nestest "${QNES_NESTEST_ROM}" "${QNES_NESTEST_LOG}")
+    endif()
 endif()

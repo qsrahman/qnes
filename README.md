@@ -15,4 +15,4 @@ ctest --test-dir build
 ```
 
 The mos65xx checkout is found at `../mos65xx`; point `-DQNES_M6502_DIR=<path>` elsewhere if it lives
-somewhere else. The default build needs no network and no libraries beyond a C and a C++ compiler (the CPU library is C).
+somewhere else. To also compare the CPU with nestest, configure with `-DQNES_NESTEST_ROM=<nestest.nes> -DQNES_NESTEST_LOG=<nestest.log>`; the test is skipped without them. The default build needs no network and no libraries beyond a C and a C++ compiler (the CPU library is C).

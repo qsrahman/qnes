@@ -18,6 +18,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_cpu_bus.cpp` | The memory map's tests |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
+| `tests/nestest.cpp` | The optional nestest runner, its own executable |
 | `tests/test_common.h` | The `CHECK` macro and the declarations of the tests `main` runs |
 
 `CMakeLists.txt` builds `qnes_core` (a static library, linked to the sibling `m6502` CPU library) and
@@ -110,6 +111,18 @@ that no half-checked board exists; `create` therefore uses `new`, which `make_un
 Below `$8000` the board drives nothing (the standard NROM has no PRG RAM). CHR ROM is read from the
 cartridge and ignores writes; with no CHR ROM the board has 8 KB of RAM in a `std::array`, zero at
 start. Mirroring is whatever the header said.
+
+## The nestest runner (`tests/nestest.cpp`)
+
+An executable, `qnes_nestest ROM LOG`, built only when `QNES_NESTEST_ROM` and `QNES_NESTEST_LOG` are
+given to CMake, and registered with CTest then. It loads the ROM through `parse_ines` and `Nrom`,
+builds a `CpuBus` and a `Cpu`, runs the reset sequence (7 cycles, which is where the log starts
+counting), then uses `set_registers` to put the CPU in the log's first state: PC `$C000`, SP `$FD`,
+P `$24`, A, X and Y zero. For each line of the log it parses the PC, A, X, Y, P, SP and `CYC`, compares
+them with the CPU's registers and cycle count before the instruction, and runs one instruction with
+`step_instruction`. The PPU column and the disassembly are not compared. The first difference ends
+the run with both lines printed. At the end the ROM's own verdict, `$02` (official opcodes) and
+`$03` (unofficial ones), must be zero. Exit status: 0 for a match, 1 for a mismatch, 2 for bad input.
 
 ## Tests
 
