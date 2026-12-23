@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected) and NROM sits behind the mapper interface. The code was then converted from C17 to C++17 (the CPU library stays C). The console itself is not started.
+Steps 0.1, 0.2, 1.1, 1.2 and 1.3 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected) NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The code was then converted from C17 to C++17 (the CPU library stays C). The console itself is not started.
 
 ## Steps
 
@@ -32,7 +32,7 @@ Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` 
 - [x] **1.2 — NROM (mapper 0):** CPU-side PRG mapping (16 KB mirrored, 32 KB) and PPU-side CHR
   ROM/RAM with fixed mirroring, behind a mapper interface that later mappers also use.
   **Gate:** Tests on mapped reads and writes, including the 16 KB mirror.
-- [ ] **1.3 — CPU bus:** The memory map: 2 KB RAM mirrored to `$1FFF`, placeholder PPU and APU
+- [x] **1.3 — CPU bus:** The memory map: 2 KB RAM mirrored to `$1FFF`, placeholder PPU and APU
   register windows, cartridge from `$4020`. Open-bus reads return the last value on the data bus.
   **Gate:** Mirroring and open-bus tests.
 

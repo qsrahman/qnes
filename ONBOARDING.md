@@ -8,12 +8,14 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
+| `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
 | `include/mapper.h` | `Mapper`, the interface of a cartridge board |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `tests/test_main.cpp` | The test program's `main`, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
+| `tests/test_cpu_bus.cpp` | The memory map's tests |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `tests/test_common.h` | The `CHECK` macro and the declarations of the tests `main` runs |
@@ -67,6 +69,27 @@ Two header details are easy to miss. A CHR size of 0 means the board has CHR RAM
 `chr` is empty. The upper mapper nibble comes from byte 7 only when bytes 12 to 15 are zero, because
 old tools wrote text such as "DiskDude!" there. The four-screen flag overrides the vertical bit.
 
+### `CpuBus` (`src/cpu_bus.cpp`)
+
+The CPU's memory map, written as the `Bus` of a `Cpu<CpuBus>`. It owns the 2 KB of RAM and a byte for
+the data bus, and refers to the cartridge's `Mapper`. `read` and `write` choose by address:
+
+| Address | Read | Write |
+|---|---|---|
+| `$0000`-`$1FFF` | RAM at `address & $7FF` | RAM at `address & $7FF` |
+| `$2000`-`$3FFF` | PPU registers: a placeholder, so open bus | ignored |
+| `$4000`-`$401F` | APU and I/O: a placeholder, so open bus | ignored |
+| `$4020`-`$FFFF` | `Mapper::cpu_read`, or open bus if it answers nothing | `Mapper::cpu_write` |
+
+Open bus is one byte, `data_bus_`: a read that something drives loads it with the value, and a read
+of nothing returns it unchanged. A write loads it with the written value too, wherever it goes. (The
+wiki's open bus page does not say that for writes; the CPU does drive the bus then, so it is
+modeled, and the blargg tests will tell.) This is also why `LDA $5000` reads `$50`: the operand
+fetch of the address's high byte was the last access. The PPU's own registers return the PPU's I/O
+bus, not the CPU's, which step 3 will do; the placeholders return the CPU's latch until then. RAM
+starts as zero, though the real RAM's contents are undefined. The access kind is ignored, so dummy
+reads reach the bus as they should. There is no `peek` yet.
+
 ## Mappers
 
 ### `Mapper`
@@ -105,6 +128,13 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `the_input_lines_reach_the_cpu` | IRQ with I clear enters the handler; RDY low repeats a read and holds the program counter |
 | `a_bus_without_peek_still_works` | The disassembler refuses with no peek |
 | `peek_reaches_the_disassembler_and_causes_no_access` | `LDA #$42` is disassembled through peek and the bus sees no access |
+| `ram_is_repeated_every_800` | RAM at `$0000`, `$0800`, `$1000` and `$1800` is one RAM, and neighbours stay apart |
+| `the_map_has_its_boundaries_where_it_should` | Which of 17 addresses around each boundary hold a value, by writing, reading elsewhere and reading back |
+| `unmapped_reads_return_the_last_value_on_the_bus` | Open-bus reads return and keep the latch; driven reads replace it |
+| `a_write_puts_its_value_on_the_bus_wherever_it_goes` | A write loads the latch, and writes to the placeholders and ROM change no memory |
+| `the_cartridge_answers_from_4020_up` | PRG reads, the 16 KB repeat and the vectors, through the bus |
+| `the_cartridge_gets_exactly_the_space_from_4020` | With a test mapper that answers everywhere: `$401F` is not the cartridge's and `$4020` is; writes reach it only from `$4020` |
+| `the_cpu_sees_the_map_through_its_accesses` | A program on the CPU: a store through a RAM mirror, a load back, and `LDX $5000` reading the high address byte |
 | `a_plain_image_is_located` | Mapper, mirroring, and that `prg` and `chr` hold the right bytes |
 | `no_chr_rom_means_chr_ram` | CHR size 0 gives `chr_ram` and an empty `chr` |
 | `battery_trainer_and_four_screen_flags` | The battery and trainer flags, the trainer bytes, and four-screen over vertical |

@@ -13,6 +13,7 @@
 
 /* Each test returns true when it passes and false when a CHECK fails. */
 bool test_cpu();
+bool test_cpu_bus();
 bool test_ines_loader();
 bool test_nrom();
 
