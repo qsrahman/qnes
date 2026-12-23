@@ -7,8 +7,8 @@ A walk through the code as it exists. It changes with the code; what is planned 
 | File | What it holds |
 |---|---|
 | `include/qnes.h`, `src/qnes.c` | The library's version string and `qnes_cpu_init` |
-| `include/qnes_ines.h`, `src/ines.c` | The iNES loader |
-| `include/qnes_mapper.h`, `src/mapper.c`, `src/nrom.c` | The mapper interface, and mapper 0 (NROM) |
+| `include/ines.h`, `src/ines.c` | The iNES loader |
+| `include/mapper.h`, `src/mapper.c`, `src/nrom.c` | The mapper interface, and mapper 0 (NROM) |
 | `tests/test_main.c` | The test program's `main`, and the CPU and version tests |
 | `tests/test_ines.c` | The loader's tests |
 | `tests/test_mapper.c` | NROM's tests, through the mapper interface |

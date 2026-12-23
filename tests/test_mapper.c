@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <qnes_mapper.h>
+#include <mapper.h>
 
 #include "test_common.h"
 

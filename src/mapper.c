@@ -1,4 +1,4 @@
-#include <qnes_mapper.h>
+#include <mapper.h>
 
 bool qnes_mapper_cpu_read(qnes_mapper_t* mapper, uint16_t address, uint8_t* value) {
     return mapper->ops->cpu_read(mapper, address, value);

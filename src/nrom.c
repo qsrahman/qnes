@@ -1,5 +1,5 @@
 /* Mapper 0: https://www.nesdev.org/wiki/NROM */
-#include <qnes_mapper.h>
+#include <mapper.h>
 
 #define PRG_START 0x8000U
 #define PRG_16K 16384U

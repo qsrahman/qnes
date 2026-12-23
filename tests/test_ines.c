@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include <qnes_ines.h>
+#include <ines.h>
 
 #include "test_common.h"
 

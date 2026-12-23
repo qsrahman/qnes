@@ -1,5 +1,5 @@
 /* The header layout is the one on https://www.nesdev.org/wiki/INES. */
-#include <qnes_ines.h>
+#include <ines.h>
 
 #define HEADER_SIZE 16U
 #define TRAINER_SIZE 512U

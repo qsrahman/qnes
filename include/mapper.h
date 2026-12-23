@@ -1,7 +1,7 @@
 #ifndef QNES_MAPPER_H
 #define QNES_MAPPER_H
 
-#include <qnes_ines.h>
+#include <ines.h>
 
 #ifdef __cplusplus
 extern "C" {
