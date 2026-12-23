@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Step 0.1 is done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes. There is no emulation yet.
+Steps 0.1 and 0.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `qnes_cpu_init` creates the 2A03 and a test runs it on a flat 64 KB bus. The console itself is not started.
 
 ## Steps
 
@@ -20,7 +20,7 @@ Step 0.1 is done (2026-12-23): `qnes_core` and `qnes_tests` build with strict wa
 - [x] **0.1 — Build skeleton:** Add a `qnes_core` static library and a `qnes_tests` executable
   registered with CTest, linked to `m6502`, and the `src/` and `tests/` layout. No emulation yet.
   **Gate:** Clean configure and build with strict warnings; CTest passes offline.
-- [ ] **0.2 — CPU on a flat bus:** Create the CPU as a 2A03 (`decimal_disabled`) against 64 KB of
+- [x] **0.2 — CPU on a flat bus:** Create the CPU as a 2A03 (`decimal_disabled`) against 64 KB of
   RAM and run a tiny program. Establishes the bus callback shape used by every later step.
   **Gate:** A test runs a program and checks registers and the cycle count.
 
