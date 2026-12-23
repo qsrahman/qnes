@@ -6,7 +6,7 @@ A walk through the code as it exists. It changes with the code; what is planned 
 
 | File | What it holds |
 |---|---|
-| `include/qnes.h`, `src/qnes.c` | The library's version string and `qnes_cpu_init` |
+| `include/qnes.h`, `src/qnes.c` | The library's version string and `cpu_init` |
 | `include/ines.h`, `src/ines.c` | The iNES loader |
 | `include/mapper.h`, `src/mapper.c`, `src/nrom.c` | The mapper interface, and mapper 0 (NROM) |
 | `tests/test_main.c` | The test program's `main`, and the CPU and version tests |
@@ -19,7 +19,7 @@ A walk through the code as it exists. It changes with the code; what is planned 
 
 ## The CPU (`src/qnes.c`)
 
-### `qnes_cpu_init`
+### `cpu_init`
 
 Calls `m6502_init` with `decimal_disabled` set, which makes the CPU a Ricoh 2A03: ADC and SBC (and
 the unofficial RRA, ISC and ARR) work in binary whatever the D flag says. The bus is passed through
@@ -28,9 +28,9 @@ callbacks, and the callback is where the console's memory map will sit.
 
 ## The loader (`src/ines.c`)
 
-### `qnes_ines_parse`
+### `ines_parse`
 
-Takes the bytes of an iNES file and fills a `qnes_cartridge_t` with the mapper number, the mirroring,
+Takes the bytes of an iNES file and fills a `cartridge_t` with the mapper number, the mirroring,
 the battery flag, and pointers to the trainer, PRG ROM and CHR ROM inside those same bytes. It does no
 file I/O and no allocation, so the caller keeps the bytes alive.
 
@@ -48,16 +48,16 @@ tools wrote text such as "DiskDude!" there. The four-screen flag overrides the v
 
 ### The interface
 
-A mapper is the cartridge board as the console sees it, a `qnes_mapper_ops_t` of five functions: read
+A mapper is the cartridge board as the console sees it, a `mapper_ops_t` of five functions: read
 and write on the CPU side (`$4020` to `$FFFF`), read and write on the PPU side (the pattern tables,
 `$0000` to `$1FFF`), and the nametable arrangement right now. The CPU read returns `false` when the
 board puts nothing on the bus at that address, so that the console can supply the open-bus value
-itself. A mapper is the first member of its own state struct, so the `qnes_mapper_t*` the functions
-receive casts back to it. The `qnes_mapper_*` functions in `mapper.c` just call through the table.
+itself. A mapper is the first member of its own state struct, so the `mapper_t*` the functions
+receive casts back to it. The `mapper_*` functions in `mapper.c` just call through the table.
 
 ### NROM
 
-`qnes_nrom_init` takes a `qnes_cartridge_t` and refuses anything that is not mapper 0, a PRG that is
+`nrom_init` takes a `cartridge_t` and refuses anything that is not mapper 0, a PRG that is
 not 16 or 32 KB, or a CHR ROM that is not 8 KB. PRG at `$8000` and up is read with
 `(address - $8000) & (size - 1)`: for 32 KB that is the identity, and for 16 KB it repeats the bank in
 the upper half, so the vectors at `$FFFA` are the end of the one bank. Below `$8000` the board drives
@@ -70,7 +70,7 @@ whatever the header said.
 | Name | What it checks |
 |---|---|
 | `CHECK` | Macro: print the failing line and return 0 |
-| `test_the_library_reports_the_project_version` | `qnes_version` equals the CMake project version |
+| `test_the_library_reports_the_project_version` | `version` equals the CMake project version |
 | `test_the_cpu_library_is_linked` | `m6502_get_opcode_info` answers for NOP |
 | `test_the_cpu_runs_a_program_on_a_flat_bus` | A small program on 64 KB of RAM: registers, status, result and the 20-tick cycle count |
 | `test_the_2a03_ignores_decimal_mode` | The same program on a default CPU ends with the BCD result, so the option matters |

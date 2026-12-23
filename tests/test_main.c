@@ -7,7 +7,7 @@
 #include "test_common.h"
 
 static int test_the_library_reports_the_project_version(void) {
-    CHECK(strcmp(qnes_version(), "0.1.0") == 0);
+    CHECK(strcmp(version(), "0.1.0") == 0);
     return 1;
 }
 
@@ -87,7 +87,7 @@ static int test_the_cpu_runs_a_program_on_a_flat_bus(void) {
     m6502_registers_t regs;
     uint64_t cycles;
 
-    CHECK(qnes_cpu_init(&cpu, &bus) == M6502_OK);
+    CHECK(cpu_init(&cpu, &bus) == M6502_OK);
     CHECK(run_program(&cpu, &flat) == 20);
     CHECK(m6502_get_registers(&cpu, &regs) == M6502_OK);
     CHECK(m6502_get_cycle_count(&cpu, &cycles) == M6502_OK && cycles == 20);

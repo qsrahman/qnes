@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `qnes_cpu_init` creates the 2A03 and a test runs it on a flat 64 KB bus; `qnes_ines_parse` locates the parts of an iNES image (NES 2.0 is rejected) and NROM sits behind the mapper interface. The console itself is not started.
+Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `cpu_init` creates the 2A03 and a test runs it on a flat 64 KB bus; `ines_parse` locates the parts of an iNES image (NES 2.0 is rejected) and NROM sits behind the mapper interface. The console itself is not started.
 
 ## Steps
 

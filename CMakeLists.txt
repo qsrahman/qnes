@@ -37,7 +37,7 @@ set_target_properties(qnes_core PROPERTIES
     C_EXTENSIONS OFF
 )
 target_include_directories(qnes_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
-target_compile_definitions(qnes_core PRIVATE QNES_VERSION="${PROJECT_VERSION}")
+target_compile_definitions(qnes_core PRIVATE VERSION="${PROJECT_VERSION}")
 target_compile_options(qnes_core PRIVATE ${QNES_WARNING_FLAGS})
 target_link_libraries(qnes_core PUBLIC m6502)
 

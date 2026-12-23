@@ -13,39 +13,39 @@
 #define FLAGS7_FORMAT_MASK 0x0C
 #define FLAGS7_NES2 0x08
 
-qnes_ines_error_t qnes_ines_parse(const uint8_t* data, size_t size, qnes_cartridge_t* out) {
-    qnes_cartridge_t cart = {0};
+ines_error_t ines_parse(const uint8_t* data, size_t size, cartridge_t* out) {
+    cartridge_t cart = {0};
     size_t offset = HEADER_SIZE;
     uint8_t mapper_high;
 
     if (data == NULL || out == NULL) {
-        return QNES_INES_ERROR_ARGUMENT;
+        return INES_ERROR_ARGUMENT;
     }
     if (size < HEADER_SIZE) {
-        return QNES_INES_ERROR_TOO_SHORT;
+        return INES_ERROR_TOO_SHORT;
     }
     if (data[0] != 'N' || data[1] != 'E' || data[2] != 'S' || data[3] != 0x1A) {
-        return QNES_INES_ERROR_MAGIC;
+        return INES_ERROR_MAGIC;
     }
     if ((data[7] & FLAGS7_FORMAT_MASK) == FLAGS7_NES2) {
-        return QNES_INES_ERROR_NES2;
+        return INES_ERROR_NES2;
     }
     if (data[4] == 0) {
-        return QNES_INES_ERROR_NO_PRG;
+        return INES_ERROR_NO_PRG;
     }
 
     cart.prg_size = (size_t)data[4] * PRG_UNIT;
     cart.chr_size = (size_t)data[5] * CHR_UNIT;
     cart.chr_ram = data[5] == 0;
     if (size - offset < (data[6] & FLAGS6_TRAINER ? TRAINER_SIZE : 0U)) {
-        return QNES_INES_ERROR_TRUNCATED;
+        return INES_ERROR_TRUNCATED;
     }
     if (data[6] & FLAGS6_TRAINER) {
         cart.trainer = &data[offset];
         offset += TRAINER_SIZE;
     }
     if (size - offset < cart.prg_size || size - offset - cart.prg_size < cart.chr_size) {
-        return QNES_INES_ERROR_TRUNCATED;
+        return INES_ERROR_TRUNCATED;
     }
     cart.prg = &data[offset];
     if (!cart.chr_ram) {
@@ -58,11 +58,11 @@ qnes_ines_error_t qnes_ines_parse(const uint8_t* data, size_t size, qnes_cartrid
     cart.mapper = (uint8_t)((data[6] >> 4) | mapper_high);
     cart.battery = (data[6] & FLAGS6_BATTERY) != 0;
     if (data[6] & FLAGS6_FOUR_SCREEN) {
-        cart.mirroring = QNES_MIRRORING_FOUR_SCREEN;
+        cart.mirroring = MIRRORING_FOUR_SCREEN;
     } else {
-        cart.mirroring = (data[6] & FLAGS6_VERTICAL) ? QNES_MIRRORING_VERTICAL
-                                                      : QNES_MIRRORING_HORIZONTAL;
+        cart.mirroring = (data[6] & FLAGS6_VERTICAL) ? MIRRORING_VERTICAL
+                                                      : MIRRORING_HORIZONTAL;
     }
     *out = cart;
-    return QNES_INES_OK;
+    return INES_OK;
 }
