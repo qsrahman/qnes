@@ -30,4 +30,25 @@ if(QNES_STRICT_WARNINGS)
     endif()
 endif()
 
-# Targets arrive with PLAN.md step 0.1.
+add_library(qnes_core STATIC src/qnes.c)
+set_target_properties(qnes_core PROPERTIES
+    C_STANDARD 17
+    C_STANDARD_REQUIRED ON
+    C_EXTENSIONS OFF
+)
+target_include_directories(qnes_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
+target_compile_definitions(qnes_core PRIVATE QNES_VERSION="${PROJECT_VERSION}")
+target_compile_options(qnes_core PRIVATE ${QNES_WARNING_FLAGS})
+target_link_libraries(qnes_core PUBLIC m6502)
+
+if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
+    add_executable(qnes_tests tests/test_main.c)
+    set_target_properties(qnes_tests PROPERTIES
+        C_STANDARD 17
+        C_STANDARD_REQUIRED ON
+        C_EXTENSIONS OFF
+    )
+    target_compile_options(qnes_tests PRIVATE ${QNES_WARNING_FLAGS})
+    target_link_libraries(qnes_tests PRIVATE qnes_core)
+    add_test(NAME qnes_tests COMMAND qnes_tests)
+endif()

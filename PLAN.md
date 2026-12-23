@@ -11,13 +11,13 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Not started. The directory holds the build skeleton only.
+Step 0.1 is done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes. There is no emulation yet.
 
 ## Steps
 
 ### 0. Foundation
 
-- [ ] **0.1 — Build skeleton:** Add a `qnes_core` static library and a `qnes_tests` executable
+- [x] **0.1 — Build skeleton:** Add a `qnes_core` static library and a `qnes_tests` executable
   registered with CTest, linked to `m6502`, and the `src/` and `tests/` layout. No emulation yet.
   **Gate:** Clean configure and build with strict warnings; CTest passes offline.
 - [ ] **0.2 — CPU on a flat bus:** Create the CPU as a 2A03 (`decimal_disabled`) against 64 KB of
