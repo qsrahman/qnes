@@ -112,7 +112,8 @@ static int test_the_2a03_ignores_decimal_mode(void) {
 
 int main(void) {
     if (!test_the_library_reports_the_project_version() || !test_the_cpu_library_is_linked() ||
-        !test_the_cpu_runs_a_program_on_a_flat_bus() || !test_the_2a03_ignores_decimal_mode() || !test_ines_loader()) {
+        !test_the_cpu_runs_a_program_on_a_flat_bus() || !test_the_2a03_ignores_decimal_mode() || !test_ines_loader() ||
+        !test_nrom()) {
         return 1;
     }
     return 0;

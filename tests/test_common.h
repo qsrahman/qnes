@@ -13,5 +13,6 @@
 
 /* Each test returns 1 when it passes and 0 when a CHECK fails. */
 int test_ines_loader(void);
+int test_nrom(void);
 
 #endif

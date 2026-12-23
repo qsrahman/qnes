@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2 and 1.1 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `qnes_cpu_init` creates the 2A03 and a test runs it on a flat 64 KB bus; `qnes_ines_parse` locates the parts of an iNES image (NES 2.0 is rejected). The console itself is not started.
+Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `qnes_cpu_init` creates the 2A03 and a test runs it on a flat 64 KB bus; `qnes_ines_parse` locates the parts of an iNES image (NES 2.0 is rejected) and NROM sits behind the mapper interface. The console itself is not started.
 
 ## Steps
 
@@ -29,7 +29,7 @@ Steps 0.1, 0.2 and 1.1 are done (2026-12-23): `qnes_core` and `qnes_tests` build
 - [x] **1.1 — iNES loader:** Parse the header (mapper, PRG/CHR sizes, mirroring, battery, trainer),
   validate sizes, and return PRG and CHR; reject truncated or malformed images with an error.
   **Gate:** Tests on hand-built headers, valid and malformed. No ROM files needed.
-- [ ] **1.2 — NROM (mapper 0):** CPU-side PRG mapping (16 KB mirrored, 32 KB) and PPU-side CHR
+- [x] **1.2 — NROM (mapper 0):** CPU-side PRG mapping (16 KB mirrored, 32 KB) and PPU-side CHR
   ROM/RAM with fixed mirroring, behind a mapper interface that later mappers also use.
   **Gate:** Tests on mapped reads and writes, including the 16 KB mirror.
 - [ ] **1.3 — CPU bus:** The memory map: 2 KB RAM mirrored to `$1FFF`, placeholder PPU and APU

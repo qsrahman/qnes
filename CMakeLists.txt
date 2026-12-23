@@ -30,7 +30,7 @@ if(QNES_STRICT_WARNINGS)
     endif()
 endif()
 
-add_library(qnes_core STATIC src/qnes.c src/ines.c)
+add_library(qnes_core STATIC src/qnes.c src/ines.c src/mapper.c src/nrom.c)
 set_target_properties(qnes_core PROPERTIES
     C_STANDARD 17
     C_STANDARD_REQUIRED ON
@@ -42,7 +42,7 @@ target_compile_options(qnes_core PRIVATE ${QNES_WARNING_FLAGS})
 target_link_libraries(qnes_core PUBLIC m6502)
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
-    add_executable(qnes_tests tests/test_main.c tests/test_ines.c)
+    add_executable(qnes_tests tests/test_main.c tests/test_ines.c tests/test_mapper.c)
     set_target_properties(qnes_tests PROPERTIES
         C_STANDARD 17
         C_STANDARD_REQUIRED ON
