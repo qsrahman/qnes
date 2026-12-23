@@ -12,6 +12,7 @@
     } while (0)
 
 /* Each test returns true when it passes and false when a CHECK fails. */
+bool test_cpu();
 bool test_ines_loader();
 bool test_nrom();
 

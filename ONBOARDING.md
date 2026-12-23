@@ -7,11 +7,13 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 
 | File | What it holds |
 |---|---|
-| `include/qnes.h`, `src/qnes.cpp` | The library's version string and `cpu_init` |
+| `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
+| `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
 | `include/mapper.h` | `Mapper`, the interface of a cartridge board |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
-| `tests/test_main.cpp` | The test program's `main`, and the CPU and version tests |
+| `tests/test_main.cpp` | The test program's `main`, and the version and flat-bus tests |
+| `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `tests/test_common.h` | The `CHECK` macro and the declarations of the tests `main` runs |
@@ -20,14 +22,31 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 `qnes_tests`. Both languages are enabled because `m6502` is C and asks every consumer for `c_std_17`.
 Nothing else is built yet.
 
-## The CPU (`src/qnes.cpp`)
+## The CPU
 
-### `cpu_init`
+### `Cpu<Bus>` (`include/cpu.h`)
 
-Calls `m6502_init` with `decimal_disabled` set, which makes the CPU a Ricoh 2A03: ADC and SBC (and
-the unofficial RRA, ISC and ARR) work in binary whatever the D flag says. The bus is passed through
-untouched. The CPU does one bus access per `m6502_tick`, through the bus's read and write
-callbacks, and the callback is where the console's memory map will sit.
+A header-only wrapper around `m6502_t`, the C library's CPU. `Bus` is any type with
+`read(address, Access)` and `write(address, value, Access)`, and optionally `peek(address)`; its
+presence is detected at compile time (`detail::has_peek`, a `std::void_t` test) and only then is the
+C library's peek callback set. The three C callbacks are static member functions that cast the
+`void*` context back to the `Bus` and forward, converting the access kind to the `Access` enum class,
+whose values are the C library's. The CPU does one bus access per tick through them, so the bus is
+where the console's memory map will sit. The callbacks are `noexcept`: a bus that throws ends the
+program instead of unwinding through C code. The bus is held by reference.
+
+The member functions mirror the C API one to one: `reset`, `tick` (returns the cycle and the result
+as a `Tick`), `step_instruction`, `run`, the four line setters, `registers`, `set_registers`,
+`cycle_count`, `jammed`, `snapshot` and `restore`. Errors the caller cannot cause are asserted. The
+two it can cause return `false` and change nothing: `set_registers` in the middle of an instruction,
+and `restore` of a snapshot that cannot be a CPU's state. Anything else is reachable through `raw()`,
+the underlying `m6502_t`.
+
+### `ricoh_2a03_config` (`src/qnes.cpp`)
+
+Returns the CPU library's config with `decimal_disabled` set, which makes it a Ricoh 2A03: ADC and
+SBC (and the unofficial RRA, ISC and ARR) work in binary whatever the D flag says. Pass it to the
+`Cpu` constructor.
 
 `version` returns the CMake project version, which the build passes in as the `VERSION` macro.
 
@@ -79,6 +98,13 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `the_cpu_library_is_linked` | `m6502_get_opcode_info` answers for NOP |
 | `the_cpu_runs_a_program_on_a_flat_bus` | A small program on 64 KB of RAM: registers, status, result and the 20-tick cycle count |
 | `the_2a03_ignores_decimal_mode` | The same program on a default CPU ends with the BCD result, so the option matters |
+| `the_bus_sees_each_access_with_its_kind` | The reset sequence's kinds, then opcode and operand fetches, and a write with its address and value |
+| `tick_step_and_run_count_cycles` | `step_instruction` takes 2 cycles for CLC, `run(10)` runs exactly 10, and the count follows |
+| `registers_can_be_set_only_between_instructions` | `set_registers` works at a boundary and returns false, changing nothing, after a fetch |
+| `a_snapshot_restores_the_same_run` | A mid-instruction snapshot, restored, gives the same registers and count; an impossible one is refused |
+| `the_input_lines_reach_the_cpu` | IRQ with I clear enters the handler; RDY low repeats a read and holds the program counter |
+| `a_bus_without_peek_still_works` | The disassembler refuses with no peek |
+| `peek_reaches_the_disassembler_and_causes_no_access` | `LDA #$42` is disassembled through peek and the bus sees no access |
 | `a_plain_image_is_located` | Mapper, mirroring, and that `prg` and `chr` hold the right bytes |
 | `no_chr_rom_means_chr_ram` | CHR size 0 gives `chr_ram` and an empty `chr` |
 | `battery_trainer_and_four_screen_flags` | The battery and trainer flags, the trainer bytes, and four-screen over vertical |

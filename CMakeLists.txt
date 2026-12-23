@@ -43,7 +43,7 @@ target_compile_options(qnes_core PRIVATE ${QNES_WARNING_FLAGS})
 target_link_libraries(qnes_core PUBLIC m6502)
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
-    add_executable(qnes_tests tests/test_main.cpp tests/test_ines.cpp tests/test_mapper.cpp)
+    add_executable(qnes_tests tests/test_main.cpp tests/test_cpu.cpp tests/test_ines.cpp tests/test_mapper.cpp)
     set_target_properties(qnes_tests PROPERTIES
         CXX_STANDARD 17
         CXX_STANDARD_REQUIRED ON

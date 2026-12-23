@@ -1,4 +1,5 @@
 #include <m6502.h>
+#include <cpu.h>
 #include <qnes.h>
 
 #include <array>
@@ -31,19 +32,8 @@ constexpr std::uint16_t halt = 0x8009;  // the JMP that jumps to itself
 struct FlatBus {
     std::array<std::uint8_t, 65536> memory{};
 
-    m6502_bus_t callbacks() {
-        m6502_bus_t bus{};
-
-        bus.context = this;
-        bus.read = [](void* context, std::uint16_t address, m6502_access_kind_t) -> std::uint8_t {
-            return static_cast<FlatBus*>(context)->memory[address];
-        };
-        bus.write = [](void* context, std::uint16_t address, std::uint8_t value,
-                       m6502_access_kind_t) {
-            static_cast<FlatBus*>(context)->memory[address] = value;
-        };
-        return bus;
-    }
+    std::uint8_t read(std::uint16_t address, qnes::Access) { return memory[address]; }
+    void write(std::uint16_t address, std::uint8_t value, qnes::Access) { memory[address] = value; }
 };
 
 /* Decimal mode is set, so a 6502 with decimal mode adds 9 and 1 as BCD and gets $10. */
@@ -61,25 +51,19 @@ constexpr std::array<std::uint8_t, 12> program = {
  * fetch of the final JMP. Returns the number of ticks, or 0 if something failed or the program
  * never arrived.
  */
-std::uint64_t run_program(m6502_t& cpu, FlatBus& flat) {
+std::uint64_t run_program(qnes::Cpu<FlatBus>& cpu, FlatBus& flat) {
     std::uint64_t ticks = 0;
 
     flat.memory.fill(0);
     std::copy(program.begin(), program.end(), flat.memory.begin() + program_start);
     flat.memory[0xFFFC] = program_start & 0xFF;
     flat.memory[0xFFFD] = program_start >> 8;
-    if (m6502_reset(&cpu) != M6502_OK) {
-        return 0;
-    }
+    cpu.reset();
     while (ticks < 100) {
-        m6502_cycle_info_t cycle;
-        m6502_tick_result_t result;
+        const qnes::Tick tick = cpu.tick();
 
-        if (m6502_tick(&cpu, &cycle, &result) != M6502_OK) {
-            return 0;
-        }
         ++ticks;
-        if (cycle.sync && cycle.addr == halt) {
+        if (tick.cycle.sync && tick.cycle.addr == halt) {
             return ticks;
         }
     }
@@ -89,14 +73,11 @@ std::uint64_t run_program(m6502_t& cpu, FlatBus& flat) {
 /* Reset takes 7 cycles, then SED 2, CLC 2, LDA 2, ADC 2, STA 4, and the JMP's fetch is the 20th. */
 bool the_cpu_runs_a_program_on_a_flat_bus() {
     static FlatBus flat;
-    m6502_t cpu;
-    m6502_registers_t regs;
-    std::uint64_t cycles;
+    qnes::Cpu<FlatBus> cpu(flat, qnes::ricoh_2a03_config());
 
-    CHECK(qnes::cpu_init(cpu, flat.callbacks()) == M6502_OK);
     CHECK(run_program(cpu, flat) == 20);
-    CHECK(m6502_get_registers(&cpu, &regs) == M6502_OK);
-    CHECK(m6502_get_cycle_count(&cpu, &cycles) == M6502_OK && cycles == 20);
+    const m6502_registers_t regs = cpu.registers();
+    CHECK(cpu.cycle_count() == 20);
     CHECK(regs.pc == halt + 1 && regs.sp == 0xFD);
     /* D set (set by SED, kept), I set by reset, U always set; no N, Z, C or V. */
     CHECK(regs.p == 0x2C);
@@ -107,10 +88,8 @@ bool the_cpu_runs_a_program_on_a_flat_bus() {
 /* The same program on a CPU with decimal mode ends with BCD 10: the option makes the difference. */
 bool the_2a03_ignores_decimal_mode() {
     static FlatBus flat;
-    m6502_t cpu;
-    const m6502_bus_t bus = flat.callbacks();
+    qnes::Cpu<FlatBus> cpu(flat);
 
-    CHECK(m6502_init(&cpu, &bus, nullptr) == M6502_OK);
     CHECK(run_program(cpu, flat) == 20);
     CHECK(flat.memory[result_address] == 0x10);
     return true;
@@ -121,7 +100,8 @@ bool the_2a03_ignores_decimal_mode() {
 int main() {
     const bool passed = the_library_reports_the_project_version() &&
                         the_cpu_library_is_linked() && the_cpu_runs_a_program_on_a_flat_bus() &&
-                        the_2a03_ignores_decimal_mode() && test_ines_loader() && test_nrom();
+                        the_2a03_ignores_decimal_mode() && test_cpu() && test_ines_loader() &&
+                        test_nrom();
 
     return passed ? 0 : 1;
 }
