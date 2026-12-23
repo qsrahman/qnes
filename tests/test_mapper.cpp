@@ -1,0 +1,168 @@
+/* NROM, driven only through the Mapper interface. */
+#include <nrom.h>
+
+#include <array>
+#include <cstdint>
+
+#include "test_common.h"
+
+namespace {
+
+using qnes::Cartridge;
+using qnes::Mapper;
+using qnes::Mirroring;
+using qnes::Nrom;
+
+/*
+ * 251 is prime and does not divide 16384, so a PRG byte and the one 16 KB further on always differ,
+ * and a wrong mirror shows.
+ */
+std::uint8_t prg_byte(std::size_t i) {
+    return static_cast<std::uint8_t>(i % 251);
+}
+
+std::uint8_t chr_byte(std::size_t i) {
+    return static_cast<std::uint8_t>(0x80 + i % 127);
+}
+
+Cartridge cartridge(std::size_t prg_size, bool chr_ram) {
+    Cartridge cart;
+
+    for (std::size_t i = 0; i < prg_size; ++i) {
+        cart.prg.push_back(prg_byte(i));
+    }
+    cart.chr_ram = chr_ram;
+    for (std::size_t i = 0; i < (chr_ram ? 0U : 8192U); ++i) {
+        cart.chr.push_back(chr_byte(i));
+    }
+    cart.mirroring = Mirroring::vertical;
+    return cart;
+}
+
+bool read(Mapper& mapper, std::uint16_t address, std::uint8_t expected) {
+    const auto value = mapper.cpu_read(address);
+
+    return value.has_value() && *value == expected;
+}
+
+bool prg_32k_is_mapped_straight() {
+    auto nrom = Nrom::create(cartridge(32768, false));
+
+    CHECK(nrom != nullptr);
+    CHECK(prg_byte(0) != prg_byte(0x4000));
+    CHECK(read(*nrom, 0x8000, prg_byte(0)));
+    CHECK(read(*nrom, 0xBFFF, prg_byte(0x3FFF)));
+    CHECK(read(*nrom, 0xC000, prg_byte(0x4000)));
+    CHECK(read(*nrom, 0xFFFF, prg_byte(0x7FFF)));
+    return true;
+}
+
+bool prg_16k_repeats_in_the_upper_half() {
+    auto nrom = Nrom::create(cartridge(16384, false));
+
+    CHECK(nrom != nullptr);
+    for (std::uint16_t offset = 0; offset < 0x4000;
+         offset = static_cast<std::uint16_t>(offset + 0x3FD)) {
+        CHECK(read(*nrom, static_cast<std::uint16_t>(0x8000 + offset), prg_byte(offset)));
+        CHECK(read(*nrom, static_cast<std::uint16_t>(0xC000 + offset), prg_byte(offset)));
+    }
+    /* The vectors at the end of the address space are the last bytes of the one bank. */
+    CHECK(read(*nrom, 0xFFFC, prg_byte(0x3FFC)));
+    CHECK(read(*nrom, 0xFFFF, prg_byte(0x3FFF)));
+    return true;
+}
+
+bool below_the_prg_the_board_drives_nothing() {
+    auto nrom = Nrom::create(cartridge(32768, false));
+
+    CHECK(nrom != nullptr);
+    const std::array<std::uint16_t, 4> addresses = {0x4020, 0x5FFF, 0x6000, 0x7FFF};
+
+    for (const std::uint16_t address : addresses) {
+        CHECK(!nrom->cpu_read(address).has_value());
+    }
+    return true;
+}
+
+bool writes_to_the_prg_rom_change_nothing() {
+    auto nrom = Nrom::create(cartridge(32768, false));
+
+    CHECK(nrom != nullptr);
+    for (const std::uint16_t address : std::array<std::uint16_t, 3>{0x8000, 0xBFFF, 0xFFFF}) {
+        const auto before = nrom->cpu_read(address);
+
+        CHECK(before.has_value());
+        nrom->cpu_write(address, static_cast<std::uint8_t>(*before ^ 0xFF));
+        CHECK(nrom->cpu_read(address) == before);
+    }
+    /* A write below the PRG does not make the board start answering there either. */
+    nrom->cpu_write(0x6000, 0x42);
+    CHECK(!nrom->cpu_read(0x6000).has_value());
+    return true;
+}
+
+bool chr_rom_reads_and_ignores_writes() {
+    auto nrom = Nrom::create(cartridge(16384, false));
+
+    CHECK(nrom != nullptr);
+    CHECK(nrom->ppu_read(0x0000) == chr_byte(0));
+    CHECK(nrom->ppu_read(0x0FFF) == chr_byte(0x0FFF));
+    CHECK(nrom->ppu_read(0x1000) == chr_byte(0x1000));
+    CHECK(nrom->ppu_read(0x1FFF) == chr_byte(0x1FFF));
+    nrom->ppu_write(0x0123, static_cast<std::uint8_t>(chr_byte(0x0123) ^ 0xFF));
+    CHECK(nrom->ppu_read(0x0123) == chr_byte(0x0123));
+    return true;
+}
+
+bool chr_ram_is_written_and_read_back() {
+    auto nrom = Nrom::create(cartridge(16384, true));
+
+    CHECK(nrom != nullptr);
+    CHECK(nrom->ppu_read(0x0000) == 0);
+    CHECK(nrom->ppu_read(0x1FFF) == 0);
+    nrom->ppu_write(0x0000, 0x11);
+    nrom->ppu_write(0x1234, 0x22);
+    nrom->ppu_write(0x1FFF, 0x33);
+    CHECK(nrom->ppu_read(0x0000) == 0x11);
+    CHECK(nrom->ppu_read(0x1234) == 0x22);
+    CHECK(nrom->ppu_read(0x1FFF) == 0x33);
+    CHECK(nrom->ppu_read(0x1233) == 0);
+    /* RAM is per board: a second one starts empty. */
+    auto other = Nrom::create(cartridge(16384, true));
+
+    CHECK(other != nullptr && other->ppu_read(0x1234) == 0);
+    return true;
+}
+
+bool mirroring_is_the_headers() {
+    Cartridge cart = cartridge(16384, false);
+    auto vertical = Nrom::create(cart);
+
+    cart.mirroring = Mirroring::horizontal;
+    auto horizontal = Nrom::create(cart);
+    CHECK(vertical != nullptr && vertical->mirroring() == Mirroring::vertical);
+    CHECK(horizontal != nullptr && horizontal->mirroring() == Mirroring::horizontal);
+    return true;
+}
+
+bool unsupported_boards_are_refused() {
+    Cartridge cart = cartridge(16384, false);
+
+    cart.mapper = 1;
+    CHECK(Nrom::create(cart) == nullptr);
+    CHECK(Nrom::create(cartridge(8192, false)) == nullptr);
+    cart = cartridge(16384, false);
+    cart.chr.resize(16384);
+    CHECK(Nrom::create(cart) == nullptr);
+    CHECK(Nrom::create(cartridge(16384, false)) != nullptr);
+    return true;
+}
+
+}  // namespace
+
+bool test_nrom() {
+    return prg_32k_is_mapped_straight() && prg_16k_repeats_in_the_upper_half() &&
+           below_the_prg_the_board_drives_nothing() && writes_to_the_prg_rom_change_nothing() &&
+           chr_rom_reads_and_ignores_writes() && chr_ram_is_written_and_read_back() &&
+           mirroring_is_the_headers() && unsupported_boards_are_refused();
+}

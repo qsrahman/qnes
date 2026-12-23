@@ -1,18 +1,18 @@
 #ifndef TEST_COMMON_H
 #define TEST_COMMON_H
 
-#include <stdio.h>
+#include <cstdio>
 
-#define CHECK(expression)                                                    \
-    do {                                                                     \
-        if (!(expression)) {                                                 \
-            fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expression); \
-            return 0;                                                        \
-        }                                                                    \
+#define CHECK(expression)                                                         \
+    do {                                                                          \
+        if (!(expression)) {                                                      \
+            std::fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expression); \
+            return false;                                                         \
+        }                                                                         \
     } while (0)
 
-/* Each test returns 1 when it passes and 0 when a CHECK fails. */
-int test_ines_loader(void);
-int test_nrom(void);
+/* Each test returns true when it passes and false when a CHECK fails. */
+bool test_ines_loader();
+bool test_nrom();
 
 #endif

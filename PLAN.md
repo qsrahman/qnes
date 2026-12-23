@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `cpu_init` creates the 2A03 and a test runs it on a flat 64 KB bus; `ines_parse` locates the parts of an iNES image (NES 2.0 is rejected) and NROM sits behind the mapper interface. The console itself is not started.
+Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `cpu_init` creates the 2A03 and a test runs it on a flat 64 KB bus; `ines_parse` locates the parts of an iNES image (NES 2.0 is rejected) and NROM sits behind the mapper interface. The code was then converted from C17 to C++17 (the CPU library stays C). The console itself is not started.
 
 ## Steps
 
@@ -86,7 +86,7 @@ Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` 
 
 ### 6. Interactive frontend
 
-- [ ] **6.1 — wxWidgets window:** An optional C++17 target in `frontend/` (`find_package(wxWidgets
+- [ ] **6.1 — wxWidgets window:** An optional target in `frontend/` (`find_package(wxWidgets
   COMPONENTS core base)`, skipped with a message when wxWidgets is absent; 3.4.0 is installed on the
   development machine). A frame with a panel that draws the caller-owned frame buffer, scaled with
   nearest-neighbor, driven at 60 Hz by a timer, and a File > Open for a ROM.
@@ -112,7 +112,7 @@ Steps 0.1, 0.2, 1.1 and 1.2 are done (2026-12-23): `qnes_core` and `qnes_tests` 
   lock-free sample ring (`ma_pcm_rb`); the emulation thread fills the ring and never runs in the
   callback. The core stays unaware of miniaudio and only fills a sample buffer.
   **Gate:** Sound plays without underruns on a test ROM; the default build still has no dependency
-  beyond a C compiler, and the frontend builds without miniaudio's backends being needed at link time
+  beyond the compilers, and the frontend builds without miniaudio's backends being needed at link time
   beyond the platform's own audio frameworks.
 
 ### 8. Mappers

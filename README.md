@@ -1,6 +1,6 @@
 # qnes
 
-A Nintendo Entertainment System emulator in C17. The CPU is the cycle-stepped Ricoh 2A03 core of the
+A Nintendo Entertainment System emulator in C++17. The CPU is the cycle-stepped Ricoh 2A03 core of the
 sibling `mos65xx` library (`../mos65xx`, with `decimal_disabled` set); everything else is written
 here.
 
@@ -15,4 +15,4 @@ ctest --test-dir build
 ```
 
 The mos65xx checkout is found at `../mos65xx`; point `-DQNES_M6502_DIR=<path>` elsewhere if it lives
-somewhere else. The default build needs no network and no libraries beyond a C compiler.
+somewhere else. The default build needs no network and no libraries beyond a C and a C++ compiler (the CPU library is C).

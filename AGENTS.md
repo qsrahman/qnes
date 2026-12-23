@@ -14,13 +14,20 @@
 
 ## Project constraints
 
-- The core and its tests are C17 with CMake/CTest and no compiler extensions. The interactive
-  frontend uses wxWidgets, so it is C++17 in its own optional target (`frontend/`); nothing in the
-  core includes C++ or wxWidgets headers. The CPU comes from `../mos65xx` through its public header
-  `m6502.h` only. Never modify `../mos65xx` from here: a CPU bug or missing feature is reported to the
+- The core, its tests and the frontend are C++17 with CMake/CTest and no compiler extensions. The
+  CPU is the C library `../mos65xx`, used through its public header `m6502.h` only (it has
+  `extern "C"` guards). The interactive frontend uses wxWidgets in its own optional target
+  (`frontend/`); nothing in the core includes wxWidgets headers. Never modify `../mos65xx` from here: a CPU bug or missing feature is reported to the
   user, who decides where it is fixed.
+- Style: everything lives in `namespace qnes`; types are `PascalCase`, functions, variables and
+  enumerators `snake_case`, data members end in `_`; `enum class` for enumerations. Use the standard
+  library (`std::vector`, `std::array`, `std::optional`, `std::unique_ptr`) before writing a helper,
+  and `constexpr` before `#define`. Components with variants (mappers) are classes with a virtual
+  interface. No exceptions are thrown by the core: errors are return values (`enum class` codes,
+  `std::optional`, or a null `std::unique_ptr`); allocation failure is the one thing not handled.
+  No RTTI. Do not use C++20 features (`std::span`, designated initializers, concepts).
 - Configure the CPU as a Ricoh 2A03: NMOS 6502 with `decimal_disabled` set.
-- The emulation core (CPU glue, bus, PPU, APU, cartridge, mappers, input) is portable C with no
+- The emulation core (CPU glue, bus, PPU, APU, cartridge, mappers, input) is portable C++ with no
   window, audio, file-system or OS API. The caller gives it ROM bytes, controller state, a frame
   buffer and an audio sample buffer. Frontends (wxWidgets, image dumps, test runners) live outside the
   core and depend on it, never the reverse.
