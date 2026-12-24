@@ -191,13 +191,17 @@ the rest; the numbers stay as they are.
   stops the run) on the first three; `frontend` builds the window on a Mac with Homebrew's
   wxWidgets. The CPU library is checked out beside this one, assumed to be `<owner>/mos65xx`.
   The ROM suites are not in CI (the ROMs are not in either repository, and none are downloaded).
-  Run here, on Apple clang only: the workflow's own Release commands in a side-by-side layout
-  (strict, 365 unit tests, no warnings), and the sanitizer build with the unit tests, nestest and
-  the 21 blargg ROM checks, clean but for the known `10-even_odd_timing` (no leak check: Apple's
-  ASan has none). **Not run:** GCC, Linux Clang, MSVC, the Linux sanitizer builds, the frontend job
-  with a clean Homebrew, and the workflow itself (neither repository has a remote yet), so the
-  first run may find warnings the other compilers give (GCC's `-Wconversion` and MSVC's `/W4`
-  are the likeliest).
+  Run here: on Apple clang, the workflow's own Release commands in a side-by-side layout (strict,
+  365 unit tests, no warnings) and the sanitizer build with the unit tests, nestest and the 21
+  blargg ROM checks, clean but for the known `10-even_odd_timing` (no leak check: Apple's ASan has
+  none). On GCC 14.4 and 16.2 in Docker (the `gcc` images, compiled by hand with CMake's flags, as
+  the images have no CMake): strict Release and strict ASan+UBSan, 365 tests each, and with 14.4
+  nestest and the 21 ROM checks, the same results as Apple clang. That run found two things, both
+  fixed: GCC's `-Wconversion` rejected `Apu::peek_status` (a `uint8_t` OR-ed with `unsigned`
+  literals), and GCC 16's `-Warray-bounds` flagged `vector::insert` in `test_dmc.cpp` (a false
+  positive on a 15-element vector, avoided with a `reserve`). **Not run:** Linux Clang, MSVC, GCC
+  13 (ubuntu-latest's), the frontend job with a clean Homebrew, and the workflow itself (neither
+  repository has a remote yet), so the first run may still find warnings, MSVC's `/W4` the likeliest.
 
 ## Open decisions
 

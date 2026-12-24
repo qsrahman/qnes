@@ -534,6 +534,7 @@ bool sample_goes_on_after_oam_dma(unsigned padding, bool odd) {
     std::vector<std::uint8_t> program = {0xA9, 0x0F, 0x8D, 0x10, 0x40, 0xA9, 0xFF, 0x8D,
                                          0x13, 0x40, 0xA9, 0x10, 0x8D, 0x15, 0x40};
 
+    program.reserve(program.size() + padding + 10);  // room for the rest, too
     program.insert(program.end(), padding, 0xEA);
     if (odd) {
         program.insert(program.end(), {0xA5, 0x00});  // LDA $00

@@ -448,7 +448,7 @@ void Apu::write(std::uint16_t address, std::uint8_t value) {
 }
 
 std::uint8_t Apu::peek_status() const {
-    std::uint8_t status = 0;
+    unsigned status = 0;
 
     status |= pulse_[0].length_active() ? 0x01U : 0U;
     status |= pulse_[1].length_active() ? 0x02U : 0U;
@@ -457,7 +457,7 @@ std::uint8_t Apu::peek_status() const {
     status |= dmc_.active() ? 0x10U : 0U;
     status |= frame_irq_ ? 0x40U : 0U;
     status |= dmc_.irq() ? 0x80U : 0U;
-    return status;
+    return static_cast<std::uint8_t>(status);
 }
 
 std::uint8_t Apu::read_status() {
