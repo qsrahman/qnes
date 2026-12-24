@@ -91,27 +91,37 @@ TEST(with_rendering_every_other_frame_is_one_dot_short) {
     return true;
 }
 
-/* The skip looks at the rendering switch when it reaches the dot, not before. */
-TEST(the_skip_follows_the_rendering_switch_at_the_last_moment) {
+/* Whether the first frame's last dot is skipped, with $2001 set to `value` when the beam is at
+ * (dot, 261) after it was `before`. */
+bool skipped_with_switch(std::uint8_t before, std::uint8_t value, unsigned dot) {
     Ppu ppu;
 
-    for (std::uint64_t i = 0; i < full_frame - 3; ++i) {
+    ppu.write_register(1, before);
+    while (ppu.scanline() != 261 || ppu.dot() != dot) {
         ppu.tick();
     }
-    CHECK(ppu.scanline() == 261 && ppu.dot() == 338);
-    ppu.write_register(1, 0x10);
-    ppu.tick();
-    ppu.tick();
-    CHECK(ppu.scanline() == 0 && ppu.dot() == 0 && ppu.dots() == full_frame - 1);  // skipped
+    ppu.write_register(1, value);
+    do {
+        ppu.tick();
+    } while (ppu.scanline() != 0);
+    return ppu.dots() == full_frame - 1;
+}
 
-    Ppu late;  // switched on once dot 339 has run, at (340,261): the frame is a whole one
-    for (std::uint64_t i = 0; i < full_frame - 1; ++i) {
-        late.tick();
-    }
-    CHECK(late.scanline() == 261 && late.dot() == 340);
-    late.write_register(1, 0x08);
-    late.tick();
-    CHECK(late.scanline() == 0 && late.dot() == 0 && late.dots() == full_frame);
+/*
+ * The skip sees a $2001 write 3 dots after it, turning rendering on or off alike: a switch made at
+ * dot 337 of the pre-render line is seen by the skip at dot 339, one at dot 338 is not. These
+ * are the one-dot steps of blargg's `10-even_odd_timing` (its tests 2 to 5).
+ */
+TEST(the_skip_sees_a_rendering_switch_three_dots_late) {
+    CHECK(skipped_with_switch(0x00, 0x08, 337));
+    CHECK(!skipped_with_switch(0x00, 0x08, 338));
+    CHECK(skipped_with_switch(0x00, 0x10, 337));
+    CHECK(!skipped_with_switch(0x00, 0x10, 338));
+    CHECK(!skipped_with_switch(0x08, 0x00, 337));
+    CHECK(skipped_with_switch(0x08, 0x00, 338));
+    CHECK(!skipped_with_switch(0x10, 0x00, 337));
+    CHECK(skipped_with_switch(0x10, 0x00, 338));
+    CHECK(!skipped_with_switch(0x00, 0x08, 340));  // switched on once the dot would have run
     return true;
 }
 

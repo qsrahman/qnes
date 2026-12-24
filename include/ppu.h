@@ -33,6 +33,8 @@ public:
     static constexpr unsigned vblank_line = 241;
     static constexpr unsigned pre_render_line = 261;
     static constexpr unsigned nmi_rise_delay = 2;
+    /* How many dots after a $2001 write the odd-frame skip sees the new mask. */
+    static constexpr unsigned skip_mask_lag = 3;
     /* 600 ms of dots (5,369,318 a second): the wiki and blargg's ppu_open_bus say about that, and
      * that it varies from console to console and with the temperature. */
     static constexpr std::uint64_t io_decay_dots = 3'221'591;
@@ -63,8 +65,7 @@ public:
 
     std::uint8_t ctrl() const { return ctrl_; }  // $2000
     std::uint8_t mask() const { return mask_; }  // $2001
-    /* Whether the background (mask bit 3) or the sprites (bit 4) are on, which decides the
-     * odd-frame skip. */
+    /* Whether the background (mask bit 3) or the sprites (bit 4) are on. */
     bool rendering_enabled() const { return (mask_ & 0x18) != 0; }
     /* The write toggle ("w") $2005 and $2006 share: set by the first of a pair of writes, cleared
      * by the second and by a $2002 read. */
@@ -147,6 +148,10 @@ private:
     bool rendering_now() const {
         return rendering_enabled() && (scanline_ < frame_height || scanline_ == pre_render_line);
     }
+    /* The mask as the odd-frame skip sees it: what it was skip_mask_lag dots ago. */
+    std::uint8_t skip_mask() const {
+        return dots_ - mask_written_ >= skip_mask_lag ? mask_ : mask_before_;
+    }
     void evaluate_sprites();
     void fetch_sprite();
     bool in_sprite_range(std::uint8_t y) const;
@@ -161,6 +166,10 @@ private:
     bool vblank_suppressed_ = false;
     std::uint8_t ctrl_ = 0;
     std::uint8_t mask_ = 0;
+    /* The mask before the last $2001 write, and the dot of that write: the odd-frame skip sees the
+     * old one until skip_mask_lag dots have run. */
+    std::uint8_t mask_before_ = 0;
+    std::uint64_t mask_written_ = 0;
     std::uint8_t io_bus_ = 0;
     std::array<std::uint64_t, 8> io_refreshed_{};  // the dot each bit of io_bus_ was last set at
     bool write_toggle_ = false;

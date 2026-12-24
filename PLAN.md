@@ -18,7 +18,7 @@ timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a
 frame, and into RGB), and NROM cartridges are in, with `qnes_dump` to write a frame as a PPM and `qnes`, a window that runs NROM ROMs
 (keys, pause, reset and size).
 The blargg `ppu_vbl_nmi` gate runs with `QNES_BLARGG_DIR` (the ten ROMs are kept outside the
-repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open decisions).
+repository): all 10 pass (`10-even_odd_timing` since 2026-12-24, see Open decisions).
 `ONBOARDING.md` walks through what exists.
 
 ## Steps
@@ -178,7 +178,8 @@ the rest; the numbers stay as they are.
 - [x] **9.2 — PPU timing suites:** blargg `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`.
   Done: `ppu_open_bus`, `oam_read` and `oam_stress` (downloaded, with the user's approval, from
   christopherpow/nes-test-roms into `../nes-test-roms/`, 40,976 bytes each) pass under
-  `qnes_blargg`; `ppu_vbl_nmi` passes but for the open `10-even_odd_timing`. `oam_read` and
+  `qnes_blargg`; `ppu_vbl_nmi` passed but for `10-even_odd_timing`, which passes since the skip
+  sees `$2001` 3 dots late (Open decisions). `oam_read` and
   `oam_stress` passed as they were. `ppu_open_bus` failed its test 3 until the PPU's I/O latch
   decayed (the one finding, in `Ppu`); the decay is 600 ms, the readme's figure, and the real
   value varies by console and temperature.
@@ -239,11 +240,17 @@ the rest; the numbers stay as they are.
 - Which frame is odd at power-on, and the PPU's initial dot and line (step 3.1). The wiki states
   neither; the PPU starts at line 0, dot 0 (where the nestest log starts) in an even frame, so the
   first pre-render line to be shortened is the one that ends the first frame. Test 09 passes with
-  it; `10-even_odd_timing` fails its test 3 ("skipped too late, relative to enabling BG": the run
-  prints `08 07`, the ROM wants `08 08`). Tried without success: deciding the skip one dot later,
-  and acting on the `$2001` write 1-6 dots late (test 3 still fails with a lag of 1 or 2 and test 2
-  fails from 3, so no whole-dot lag passes both). Still open; do not guess further, look at what the
-  PPU does with the rendering flags (the write's lag and the skip's exact dot).
+  it. `10-even_odd_timing` (the ROM's source is in `../nes-test-roms/ppu_vbl_nmi/source/`) passes
+  only if the skip sees a `$2001` write 3 dots after it, turning rendering on and off alike
+  (`Ppu::skip_mask_lag`, `skip_mask`); it fails its test 3 without the lag (`08 07`, wants `08 08`).
+  Found by sweeping the lag for enabling (0-6), the lag for disabling (0-6) and the dot the skip
+  looks at (337-339) on a scratch copy: that is the one combination that passes, printing the
+  `08 08 09 07` of the ROM's header; the 3 is inside the wiki's "3-4 dots later" for a `$2001`
+  write. The lag is applied to the skip only: the rest of rendering still follows a write at once
+  (see the unmodeled list below), as the ROM does not show that it lags. Not shown by it: whether
+  sprites alone (bit 4) enable the skip as the background does (both do here), and which frame is
+  odd at power-on, which stays provisional. Across 600 frames of the 35 ROMs that load, frames and
+  audio are identical with and without the lag.
 - The PPU ignores writes to `$2000`, `$2001`, `$2005` and `$2006` for about 29,658 CPU cycles after
   power-on or reset. Not done in step 3.2: the wiki gives the cycle count, not a dot, and says the
   window ends at the pre-render line. Do it with a test ROM (blargg `ppu_vbl_nmi` or the power-up

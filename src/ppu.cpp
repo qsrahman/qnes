@@ -102,9 +102,10 @@ void Ppu::tick() {
      * The skip is the jump from the pre-render line's dot 339 to dot 0 of line 0 when the frame it
      * leads into is odd and rendering is enabled. The wiki does not say whether the first frame
      * after power-on is odd or even, so it is taken as even here, which makes the next one the
-     * first to be short: provisional, to be settled with a test ROM (PLAN.md, Open decisions).
+     * first to be short. `10-even_odd_timing` fixes the rest: it passes only if the skip sees a
+     * $2001 write 3 dots late, for turning rendering on and off alike (PLAN.md, Open decisions).
      */
-    if (scanline_ == pre_render_line && dot_ == 339 && !odd_frame_ && rendering_enabled()) {
+    if (scanline_ == pre_render_line && dot_ == 339 && !odd_frame_ && (skip_mask() & 0x18) != 0) {
         dot_ = 0;
         scanline_ = 0;
         odd_frame_ = true;
@@ -632,7 +633,9 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         break;
     }
     case port::mask:
+        mask_before_ = skip_mask();
         mask_ = value;
+        mask_written_ = dots_;
         break;
     case port::oam_address:
         oam_addr_ = value;
@@ -676,6 +679,7 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
 void Ppu::reset() {
     ctrl_ = 0;
     mask_ = 0;
+    mask_before_ = 0;
     write_toggle_ = false;
     nmi_line_ = false;
     nmi_delay_ = 0;
@@ -730,6 +734,8 @@ void Ppu::state(StateIo& io) {
     io.value(sprite_zero_hit_pending_);
     io.value(sprite_overflow_);
     io.value(odd_frame_);
+    io.value(mask_before_);
+    io.value(mask_written_);
     /* What the evaluation indexes the OAM and the secondary OAM with while it runs. */
     io.require(eval_phase_ == Evaluation::done || eval_addr_ < oam_.size());
     io.require((eval_phase_ != Evaluation::scan && eval_phase_ != Evaluation::copy) ||

@@ -162,11 +162,13 @@ are vblank and 261 is the pre-render line. The `vblank` flag is set by the tick 
 
 The odd-frame skip: when the frame the beam is about to enter is odd and rendering is on, the tick at
 line 261, dot 339 lands on line 0, dot 0, so dot 340 of the pre-render line is never run and the
-frame is 89,341 dots instead of 89,342. The switch is read at that tick, as the wiki says it must
-be on, and `rendering_enabled` is `$2001` bit 3 or bit 4 (`rendering_now` adds that the beam is on a
-visible or the pre-render line, where the PPU uses `v` and the OAM itself). The initial position (line 0, dot 0) and an
-even first frame are provisional; the wiki does not state them (see the open decisions in
-`PLAN.md`).
+frame is 89,341 dots instead of 89,342. The switch it reads is `$2001` bit 3 or bit 4 as it was
+`skip_mask_lag` (3) dots before, which `skip_mask` gives from `mask_`, `mask_before_` and the dot of
+the last write, `mask_written_`: blargg's `10-even_odd_timing` passes only with that lag, for
+turning rendering on and off alike. `rendering_enabled` is the plain bit 3 or 4 (`rendering_now`
+adds that the beam is on a visible or the pre-render line, where the PPU uses `v` and the OAM
+itself). The initial position (line 0, dot 0) and an even first frame are provisional; the wiki does
+not state them (see the open decisions in `PLAN.md`).
 
 The registers are reached through `read_register` and `write_register` with the number 0-7; `CpuBus`
 passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FFF`.
@@ -859,7 +861,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `vblank_rises_at_241_1_and_falls_at_261_1` | The dot of each vblank event over two frames, 6820 dots apart, one frame between repeats |
 | `without_rendering_no_frame_is_short` | Five frames, each 89,342 dots, with rendering off |
 | `with_rendering_every_other_frame_is_one_dot_short` | The 89,341 and 89,342 alternation, and (339,261) followed by (0,0) |
-| `the_skip_follows_the_rendering_switch_at_the_last_moment` | Switching on before dot 339 skips; after it, no |
+| `the_skip_sees_a_rendering_switch_three_dots_late` | A switch on or off at dot 337 of the pre-render line is seen by the skip, one at dot 338 is not; one at dot 340 does nothing |
 | `rendering_is_on_with_background_or_sprites` | Mask bits 3 and 4 turn rendering on; the other six bits do not |
 | `control_and_mask_keep_what_was_written` | `$2000` and `$2001` hold their bytes independently |
 | `the_latch_decays_to_zero` | A latch of `$FF` still reads `$FF` at `io_decay_dots` and 0 a dot later |
