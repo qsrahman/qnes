@@ -4,6 +4,7 @@
 #include <ines.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 
 namespace qnes {
@@ -27,6 +28,10 @@ public:
     /* The nametable arrangement now: fixed on some boards, set by registers on others. */
     virtual Mirroring mirroring() const = 0;
 };
+
+/* The board the image's mapper number names, or null when this has none like it (another mapper,
+ * or sizes the board never had). */
+std::unique_ptr<Mapper> make_mapper(Cartridge cart);
 
 }  // namespace qnes
 

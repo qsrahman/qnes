@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.5, 5.1 to 5.3, 6.1 and 6.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2 and 8.1 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
@@ -129,7 +129,9 @@ the rest; the numbers stay as they are.
 
 ### 8. Mappers
 
-- [ ] **8.1 — UxROM (2), CNROM (3), AxROM (7).**
+- [x] **8.1 — UxROM (2), CNROM (3), AxROM (7).** `make_mapper` picks the board by number. No
+  bus conflicts, bank numbers wrap, bank 0 at reset: the wiki gives none of the last two and no
+  default for mapper 3's conflicts (see Open decisions).
 - [ ] **8.2 — MMC1 (1):** serial writes, mirroring and bank modes, PRG RAM.
 - [ ] **8.3 — MMC3 (4):** bank registers, the scanline IRQ counter driven by PPU A12, PRG RAM.
   **Gate for each:** Unit tests on bank selection, plus a mapper test ROM where one exists
@@ -181,6 +183,12 @@ the rest; the numbers stay as they are.
   does not double-step (it does here); turning rendering off mid-frame can corrupt OAM and, with v in
   `$3C00`-`$3FFF`, the palette. The wiki gives no dot for the shift registers and latches decaying
   after about 2 frames.
+- Latch boards (step 8.1): bus conflicts are not modeled on mappers 2, 3 and 7. The wiki: mapper 7
+  has none, emulators commonly have none for mapper 2, the original CNROM has AND-type conflicts but
+  no default is given for mapper 3 without a submapper. Games that work with conflicts write the
+  value the ROM holds, so they work without. A bank number past the ROM wraps and the power-on bank
+  is 0: not stated. AxROM bit 4 clear is CIRAM A, as the wiki does not say which is which. NES 2.0
+  submappers are not read (the loader refuses NES 2.0).
 - OAM DMA (step 5.2): the wiki says the DMA is 513 or 514 cycles, 514 when the halt lands on the
   other half of the APU clock, and that this half is random at power-on and is not "odd or even CPU
   cycle". Here a write on an odd CPU cycle number (as `m6502_cycle_info_t::cycle` counts) takes 514.

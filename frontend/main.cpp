@@ -6,7 +6,7 @@
 #include <console.h>
 #include <controller.h>
 #include <ines.h>
-#include <nrom.h>
+#include <mapper.h>
 
 #include <wx/file.h>
 #include <wx/filename.h>
@@ -164,11 +164,11 @@ public:
         if (qnes::parse_ines(image, cart) != qnes::InesError::ok) {
             return fail(path + " is not an iNES image");
         }
-        auto nrom = qnes::Nrom::create(std::move(cart));
-        if (!nrom) {
-            return fail(path + " needs a board this does not have yet (only NROM runs)");
+        auto board = qnes::make_mapper(std::move(cart));
+        if (!board) {
+            return fail(path + " needs a board this does not have yet");
         }
-        console_ = std::make_unique<qnes::Console>(std::move(nrom));
+        console_ = std::make_unique<qnes::Console>(std::move(board));
         frames_done_ = 0;
         clock_.Start(0);
         if (paused_) {

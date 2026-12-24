@@ -16,8 +16,9 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
-| `include/mapper.h` | `Mapper`, the interface of a cartridge board |
+| `include/mapper.h`, `src/mapper.cpp` | `Mapper`, the interface of a cartridge board, and `make_mapper`, which picks the board by mapper number |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
+| `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3 and 7 (`Uxrom`, `Cnrom`, `Axrom`) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
 | `tests/test_controller.cpp` | The controller and its ports |
@@ -33,6 +34,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
+| `tests/test_discrete.cpp` | UxROM, CNROM and AxROM, through `make_mapper` |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
@@ -325,6 +327,20 @@ drives nothing. CHR ROM is read from the
 cartridge and ignores writes; with no CHR ROM the board has 8 KB of RAM in a `std::array`, zero at
 start. Mirroring is whatever the header said.
 
+### The latch boards (`discrete.h`)
+
+`make_mapper(cart)` switches on `cart.mapper` (0, 2, 3, 7) and calls that board's `create`, which like
+`Nrom::create` returns null for sizes the board never had; `qnes_dump` and the window use it, so
+they run any of these. Each board has one register, written by any write to `$8000`-`$FFFF`, no PRG
+RAM (reads below `$8000` are open bus) and no bus conflicts (the class comment says why). A bank
+number past the ROM wraps with `%`, and every board starts on bank 0; neither is given on the wiki.
+- `Uxrom`: `bank_` (16 KB) shows at `$8000`-`$BFFF`; `$C000`-`$FFFF` is always the last bank. CHR is
+  8 KB of RAM, or of ROM if the image has exactly 8 KB.
+- `Cnrom`: PRG is read as NROM's is (16 KB repeats). `bank_` (8 KB) picks the CHR ROM at `$0000`;
+  CHR writes are ignored.
+- `Axrom`: bits 0-2 pick a 32 KB bank over all of `$8000`-`$FFFF`; bit 4 makes `mirroring()` return
+  `single_high` instead of `single_low`, and the PPU follows it at once. CHR is 8 KB of RAM.
+
 ## The nestest runner (`tests/nestest.cpp`)
 
 An executable, `qnes_nestest ROM LOG`, built only when `QNES_NESTEST_ROM` and `QNES_NESTEST_LOG` are
@@ -364,7 +380,7 @@ which set the client size to that multiple of 256 x 240.
 
 ## The image dump (`tools/dump.cpp`)
 
-`qnes_dump rom.nes frames out.ppm` builds a `Console` from an NROM image and ticks it until the beam
+`qnes_dump rom.nes frames out.ppm` builds a `Console` from an image of any board `make_mapper` knows and ticks it until the beam
 has left the visible lines `frames` times (the scanline goes from below 240 to 240 or more), then
 writes `copy_rgb` of the PPU's frame as a binary PPM (`P6`, 256 x 240). No controller yet, so it
 shows what a game draws by itself. Exit status 0, or 2 for bad input. Not covered by a CTest test:
@@ -553,4 +569,20 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `chr_rom_reads_and_ignores_writes` | CHR ROM bytes, and that a PPU write does not change them |
 | `chr_ram_is_written_and_read_back` | CHR RAM starts at zero, keeps what is written, and is per board |
 | `mirroring_is_the_headers` | The arrangement comes from the cartridge |
+| `uxrom_starts_on_bank_0_and_fixes_the_last_at_c000` | Reset bank, the fixed last bank, the bytes at the seams |
+| `uxrom_register_switches_8000_bank_from_any_address_in_rom_space` | Writes at `$8000`, `$A123` and `$FFFF` all switch `$8000`; `$C000` stays |
+| `uxrom_with_16_banks_uses_four_bits` | Bank 12 of 16 (UOROM) |
+| `uxrom_bank_numbers_wrap_and_writes_below_8000_do_nothing` | 9 of 8 is 1; writes at `$7FFF` and `$6000` change nothing and read as open bus |
+| `uxrom_chr_is_ram_and_the_header_decides_mirroring` | CHR RAM keeps a write; mirroring is the header's |
+| `uxrom_refuses_other_images` | Wrong mapper, one bank, 16 KB of CHR ROM; 8 KB of CHR ROM is accepted |
+| `cnrom_prg_is_unbanked_and_a_16k_rom_repeats` | 32 KB straight, 16 KB repeated, the register leaves PRG alone |
+| `cnrom_register_selects_the_8k_chr_bank` | Each bank's first and last byte; the high bits drop away |
+| `cnrom_chr_is_rom_and_the_header_decides_mirroring` | A PPU write changes nothing |
+| `cnrom_refuses_other_images` | Wrong mapper, 64 KB of PRG, CHR RAM |
+| `axrom_register_selects_a_32k_bank_and_ignores_the_other_bits` | Banks 0-2, bits 7-5 and 3 ignored, wrap, open bus below `$8000` |
+| `axrom_uses_three_bits_for_up_to_8_banks_and_not_bit_3` | Bank 5 of 8; bit 3 ignored, also on a 16-bank image |
+| `axrom_bit_4_picks_the_single_screen_table` | `single_low` at start, `single_high` with bit 4, and back |
+| `axrom_chr_is_ram` | A CHR write is read back |
+| `axrom_refuses_other_images` | Wrong mapper, PRG not a multiple of 32 KB, CHR ROM of 16 KB |
+| `make_mapper_picks_the_board_by_number_and_refuses_the_rest` | 0 gives a board; 1, 4 and 66 give null |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |

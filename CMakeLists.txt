@@ -40,6 +40,8 @@ add_library(qnes_core STATIC
     src/qnes.cpp
     src/ines.cpp
     src/nrom.cpp
+    src/discrete.cpp
+    src/mapper.cpp
     src/cpu_bus.cpp
     src/console.cpp
     src/ppu.cpp
@@ -80,6 +82,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_ppu_sprites.cpp
         tests/test_ppu_mirroring.cpp
         tests/test_mapper.cpp
+        tests/test_discrete.cpp
         tests/test_palette.cpp
     )
     target_compile_options(qnes_tests PRIVATE ${QNES_WARNING_FLAGS})

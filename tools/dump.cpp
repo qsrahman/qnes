@@ -8,7 +8,7 @@
  */
 #include <console.h>
 #include <ines.h>
-#include <nrom.h>
+#include <mapper.h>
 
 #include <cstdint>
 #include <cstdio>
@@ -38,13 +38,13 @@ int main(int argc, char** argv) {
         std::fputs("cannot read the ROM as an iNES image\n", stderr);
         return 2;
     }
-    auto nrom = qnes::Nrom::create(std::move(cart));
-    if (!nrom) {
-        std::fputs("the ROM is not an NROM board\n", stderr);
+    auto board = qnes::make_mapper(std::move(cart));
+    if (!board) {
+        std::fputs("the ROM needs a board this does not have\n", stderr);
         return 2;
     }
 
-    qnes::Console console(std::move(nrom));
+    qnes::Console console(std::move(board));
 
     for (unsigned long done = 0; done < frames; ++done) {
         console.run_frame();
