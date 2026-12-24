@@ -185,6 +185,72 @@ TEST(chr_ram_is_banked_in_eight_1k_banks) {
     return true;
 }
 
+/* A board of the given mapper: 64 banks of CHR ROM, or the given number. */
+std::unique_ptr<qnes::Mmc3> clone(std::uint8_t mapper, std::size_t chr_banks) {
+    Cartridge cart = cartridge(32, chr_banks);
+
+    cart.mapper = mapper;
+    return qnes::Mmc3::create(std::move(cart));
+}
+
+/* Mapper 74: CHR banks 8 and 9 are two 1 KB pages of RAM, and the rest is ROM. */
+TEST(mapper_74_puts_ram_in_chr_banks_8_and_9) {
+    auto m = clone(74, 64);
+
+    CHECK(m != nullptr);
+    set_bank(*m, 2, 8);
+    set_bank(*m, 3, 9);
+    m->ppu_write(0x1000, 0x11);  // R2 at $1000, R3 at $1400
+    m->ppu_write(0x1400, 0x22);
+    m->ppu_write(0x17FF, 0x33);
+    CHECK(m->ppu_read(0x1000) == 0x11 && m->ppu_read(0x1400) == 0x22);
+    CHECK(m->ppu_read(0x17FF) == 0x33);
+    set_bank(*m, 2, 9);  // the same page from the other window
+    CHECK(m->ppu_read(0x1000) == 0x22);
+    set_bank(*m, 2, 7);  // ROM on both sides: a write is lost
+    set_bank(*m, 3, 10);
+    m->ppu_write(0x1000, 0x55);
+    m->ppu_write(0x1400, 0x56);
+    CHECK(m->ppu_read(0x1000) == 0x87 && m->ppu_read(0x1400) == 0x8A);
+    set_bank(*m, 3, 8);
+    CHECK(m->ppu_read(0x1400) == 0x11);  // the RAM kept what it had
+    return true;
+}
+
+/* Mapper 191: a bank number with bit 7 set is RAM, 2 KB of it, whose page the low bit picks. */
+TEST(mapper_191_puts_ram_where_the_bank_number_has_bit_7) {
+    auto m = clone(191, 128);
+
+    CHECK(m != nullptr);
+    set_bank(*m, 2, 0x80);
+    set_bank(*m, 3, 0x81);
+    m->ppu_write(0x1000, 0x11);
+    m->ppu_write(0x1400, 0x22);
+    CHECK(m->ppu_read(0x1000) == 0x11 && m->ppu_read(0x1400) == 0x22);
+    set_bank(*m, 2, 0xFF);  // odd: the second page
+    CHECK(m->ppu_read(0x1000) == 0x22);
+    set_bank(*m, 2, 0x82);  // even: the first page again
+    CHECK(m->ppu_read(0x1000) == 0x11);
+    set_bank(*m, 2, 0x7F);  // the last ROM bank
+    m->ppu_write(0x1000, 0x77);
+    CHECK(m->ppu_read(0x1000) == 0xFF);
+    return true;
+}
+
+TEST(only_mapper_4_has_all_its_chr_as_rom_and_the_clones_need_their_sizes) {
+    auto plain = clone(4, 64);
+
+    CHECK(plain != nullptr);
+    set_bank(*plain, 2, 8);
+    plain->ppu_write(0x1000, 0x55);
+    CHECK(plain->ppu_read(0x1000) == 0x88);  // ROM: the write was lost
+    CHECK(clone(74, 64) != nullptr && clone(74, 16) != nullptr);
+    CHECK(clone(74, 0) == nullptr && clone(191, 0) == nullptr);  // they have CHR ROM
+    CHECK(clone(191, 128) != nullptr);
+    CHECK(clone(191, 64) == nullptr && clone(191, 256) == nullptr);
+    return true;
+}
+
 TEST(a000_sets_the_mirroring_unless_the_board_is_four_screen) {
     auto m = board();
     Cartridge four = cartridge(32, 64);

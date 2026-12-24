@@ -585,6 +585,29 @@ TEST(every_board_gives_back_its_registers_and_ram) {
     return true;
 }
 
+/* The 2 KB of CHR RAM of mappers 74 and 191 is in the state too. */
+TEST(the_clones_chr_ram_comes_back) {
+    for (const std::uint8_t number : {std::uint8_t{74}, std::uint8_t{191}}) {
+        auto made = qnes::make_mapper(cartridge(number, 8, 16));
+
+        CHECK(made != nullptr);
+        Mapper& mapper = *made;
+        Console console(std::move(made));
+        const std::uint8_t bank = number == 74 ? 8 : 0x80;
+
+        poke(mapper, 0x8000, 2);  // R2 is at $1000
+        poke(mapper, 0x8001, bank);
+        mapper.ppu_write(0x1010, 0x6B);
+        const std::vector<std::uint8_t> saved = console.save_state();
+
+        mapper.ppu_write(0x1010, 0x00);
+        CHECK(mapper.ppu_read(0x1010) == 0);
+        CHECK(console.load_state(saved));
+        CHECK(mapper.ppu_read(0x1010) == 0x6B);
+    }
+    return true;
+}
+
 /* The PRG RAM that Nrom has is in the state too. */
 TEST(the_prg_ram_comes_back) {
     auto made = qnes::make_mapper(cartridge(0, 2, 1));

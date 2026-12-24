@@ -26,7 +26,8 @@ struct Entry {
 constexpr Entry boards[] = {
     {0, "NROM", make<Nrom>},   {1, "MMC1", make<Mmc1>},   {2, "UxROM", make<Uxrom>},
     {3, "CNROM", make<Cnrom>}, {4, "MMC3", make<Mmc3>},   {7, "AxROM", make<Axrom>},
-    {66, "GxROM", make<Gxrom>},
+    {66, "GxROM", make<Gxrom>}, {74, "Waixing MMC3", make<Mmc3>},
+    {191, "Xianfeng MMC3", make<Mmc3>},
 };
 
 }  // namespace

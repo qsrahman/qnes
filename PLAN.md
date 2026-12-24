@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2 and 8.1 to 8.4 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2 and 8.1 to 8.5 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
@@ -138,11 +138,11 @@ the rest; the numbers stay as they are.
   (optional, external).
 - [x] **8.4 — Battery RAM persistence** through caller-supplied load and save of the bytes. Only
   `Mmc1` has any yet (MMC3 and NROM with a battery would add theirs); the window keeps `game.sav`.
-- [ ] **8.5 — More boards.** `make_mapper` refuses any mapper but 0, 1, 2, 3, 4, 7 and 66, and a
+- [x] **8.5 — More boards.** `make_mapper` refuses any mapper but 0, 1, 2, 3, 4, 7, 66, 74 and 191, and a
   window shows "uses mapper N, or a size of one, that qnes does not run yet". A new board is a
   line in the table in `mapper.cpp` (the window and `qnes_dump` take its names and the list of
   numbers from there) and uses the helpers of `board.h`. Of the 33 ROMs in
-  `roms/` two were still refused after mapper 66, needing two boards:
+  `roms/` two were refused after mapper 66; all load now:
   - **Mapper 66 (GxROM): done.** `Gxrom` in `discrete.h`, from the wiki's GxROM page: the register
     `xxPP xxCC` at `$8000`-`$FFFF`, bits 4-5 a 32 KB PRG bank and bits 0-1 an 8 KB CHR ROM bank,
     mirroring fixed by the header, no RAM. The wiki says it has bus conflicts without naming the
@@ -152,12 +152,23 @@ the rest; the numbers stay as they are.
     out-of-range read; a redundant CHR-RAM test in `create`, as in `Cnrom::create`, is equivalent
     for a loaded image); and Doraemon and Dragon Power show their title screens and Gumshoe plays
     its demo, with the graphics changing by stage. Not run: a long play of any of them.
-  - **Mapper 74** (1 ROM, 256 KB PRG, 256 KB CHR) and **mapper 191** (1 ROM, 192 KB PRG, 128 KB
-    CHR, battery RAM): Chinese boards built on the MMC3 that are said to put CHR RAM in some of
-    the CHR bank range. Not read up on yet: research the nesdev wiki's pages for each (the
-    chip's exact RAM banks and size) before writing anything, and document the evidence and the
-    chosen behavior. They would extend `Mmc3` or wrap it, not copy it. The iNES header alone does
-    not say the RAM size (an NES 2.0 header would; the loader refuses those, see Open decisions).
+  - **Mappers 74 and 191: done**, as `Mmc3` with a rule for which CHR bank numbers are RAM
+    (`Mmc3::chr_ram_page`). From the wiki's INES_Mapper_074 and _191 pages: 74 (Waixing; the
+    43-393/43-406/860908C boards) redirects 1 KB CHR banks 8 and 9 to 2 KB of CHR RAM; 191 (Xianfeng,
+    a Chinese translation of a Technos RPG) puts a 2 KB CHR RAM where the MMC3's CHR A17 is set, which
+    with its 128 KB of CHR ROM is any bank number with bit 7 set. The pages do not say how a bank
+    number maps onto the RAM, whether it is battery-backed, or the header's RAM size. Chosen: the
+    low bit of a 191 number picks the 1 KB page (so `$80`, `$82`... are one page and `$81`, `$83`...
+    the other); the RAM is not saved to the `.sav`; the iNES header needs nothing. The one 191 ROM
+    here shows the choice matters and is supported by it: with no RAM its menu glyphs are garbage,
+    and with `bank & 3` its menu's bottom labels disappear, while `& 1` draws them. Mapper 191's
+    256 KB CHR form (submapper 1) has an outer bank register at `$90AA` that moves the fixed PRG banks
+    and disables the RAM; it is not modeled, and such an image is refused. Gate: 3 board tests, a
+    state test and the table test (388 tests in all); nine mutations of the bank sets, the page, the
+    write path and the size checks all caught; the mapper 74 ROM plays a cutscene with Chinese
+    subtitles and the 191 one gets past its credits to the game and its item menu (with a script
+    tapping Start and A); frames and audio of the other 35 ROMs over 600 frames are identical
+    to before. Not run: a long play of either, or a 256 KB 191 image.
   Only noted, at the owner's request, not started. Each board needs its own
   `state` function (step 9.3) and tests like the others, and `ONBOARDING.md` updated in the same
   change. Other boards (MMC2 and 4, MMC5, the Konami VRC family and so on) have no ROM here to

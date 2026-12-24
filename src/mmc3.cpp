@@ -1,4 +1,5 @@
-/* Mapper 4: https://www.nesdev.org/wiki/MMC3 */
+/* Mapper 4: https://www.nesdev.org/wiki/MMC3, and its clones 74 and 191, which differ in what part
+ * of the CHR bank numbers is RAM. */
 #include <board.h>
 #include <mmc3.h>
 #include <state.h>
@@ -14,8 +15,16 @@ using namespace board;
 }  // namespace
 
 std::unique_ptr<Mmc3> Mmc3::create(Cartridge cart) {
-    if (cart.mapper != 4 || cart.prg.size() < 2 * prg_8k || cart.prg.size() % prg_8k != 0 ||
+    const bool clone = cart.mapper == 74 || cart.mapper == 191;
+
+    if ((cart.mapper != 4 && !clone) || cart.prg.size() < 2 * prg_8k ||
+        cart.prg.size() % prg_8k != 0 ||
         (cart.chr_ram ? !cart.chr.empty() : cart.chr.empty() || cart.chr.size() % chr_1k != 0)) {
+        return nullptr;
+    }
+    /* The clones have CHR ROM; 191 only in the 128 KB size the wiki gives its plain behavior for
+     * (a 256 KB one has an outer bank register, which is not modeled). */
+    if (clone && (cart.chr_ram || (cart.mapper == 191 && cart.chr.size() != 128 * chr_1k))) {
         return nullptr;
     }
     return std::unique_ptr<Mmc3>(new Mmc3(std::move(cart)));
@@ -98,28 +107,58 @@ void Mmc3::cpu_write(std::uint16_t address, std::uint8_t value) {
     }
 }
 
-std::size_t Mmc3::chr_index(std::uint16_t address) const {
-    const std::size_t size = cart_.chr_ram ? chr_8k : cart_.chr.size();
-    const std::size_t banks = size / chr_1k;
+/* The 1 KB CHR bank the window at address shows, before it wraps to the size of the memory. */
+std::size_t Mmc3::chr_bank(std::uint16_t address) const {
     const unsigned slot = (address >> 10) & 7U;  // the eight 1 KB windows
     /* With the inversion bit the two halves of the pattern space trade their bank registers. */
     const unsigned window = (select_ & 0x80U) ? slot ^ 4U : slot;
-    std::size_t bank = 0;
 
     if (window < 4) {  // R0 and R1: 2 KB banks, the low bit of the number left out
-        bank = (bank_[window >> 1] & 0xFEU) + (window & 1U);
-    } else {  // R2 to R5
-        bank = bank_[window - 2];
+        return (bank_[window >> 1] & 0xFEU) + (window & 1U);
     }
-    return (bank % banks) * chr_1k + (address & (chr_1k - 1));
+    return bank_[window - 2];  // R2 to R5
+}
+
+/*
+ * Where the clones put their 2 KB of CHR RAM, a page of 1 KB each, in the bank numbers. Mapper 74:
+ * banks 8 and 9. Mapper 191: the numbers with bit 7 set (the CHR A17 line), of which the low bit
+ * names the page; the wiki does not say how a bank number maps to the RAM, so that is a choice.
+ */
+std::optional<std::size_t> Mmc3::chr_ram_page(std::size_t bank) const {
+    if (cart_.mapper == 74 && (bank == 8 || bank == 9)) {
+        return bank - 8;
+    }
+    if (cart_.mapper == 191 && (bank & 0x80U) != 0) {
+        return bank & 1U;
+    }
+    return std::nullopt;
+}
+
+std::size_t Mmc3::chr_index(std::size_t bank, std::uint16_t address) const {
+    const std::size_t size = cart_.chr_ram ? chr_8k : cart_.chr.size();
+
+    return (bank % (size / chr_1k)) * chr_1k + (address & (chr_1k - 1));
 }
 
 std::uint8_t Mmc3::ppu_read(std::uint16_t address) {
-    return chr_byte(cart_, chr_ram_, chr_index(address & 0x1FFFU));
+    const std::uint16_t at = address & 0x1FFFU;
+    const std::size_t bank = chr_bank(at);
+
+    if (const auto page = chr_ram_page(bank)) {
+        return chr_ram_[*page * chr_1k + (at & (chr_1k - 1))];
+    }
+    return chr_byte(cart_, chr_ram_, chr_index(bank, at));
 }
 
 void Mmc3::ppu_write(std::uint16_t address, std::uint8_t value) {
-    chr_store(cart_, chr_ram_, chr_index(address & 0x1FFFU), value);
+    const std::uint16_t at = address & 0x1FFFU;
+    const std::size_t bank = chr_bank(at);
+
+    if (const auto page = chr_ram_page(bank)) {
+        chr_ram_[*page * chr_1k + (at & (chr_1k - 1))] = value;
+        return;
+    }
+    chr_store(cart_, chr_ram_, chr_index(bank, at), value);
 }
 
 void Mmc3::ppu_address(std::uint16_t address, std::uint64_t dot) {

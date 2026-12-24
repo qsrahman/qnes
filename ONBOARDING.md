@@ -25,7 +25,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/board.h` | What the boards share: the memory sizes and addresses, `chr_byte` and `chr_store` (CHR that is ROM or RAM), and `battery_ram` and `load_battery_ram`; header only, used by the board sources |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
-| `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter |
+| `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter, and mappers 74 and 191, which are it with 2 KB of CHR RAM in some bank numbers |
 | `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3, 7 and 66 (`Uxrom`, `Cnrom`, `Axrom`, `Gxrom`) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
@@ -42,7 +42,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface, and the table of boards |
-| `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches |
+| `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches; the CHR RAM of mappers 74 and 191 |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
@@ -510,6 +510,14 @@ each quarter of `$8000`-`$FFFF` (the last two banks fixed, R6 swapping with the 
 PRG mode); `chr_index` cuts the pattern space in eight 1 KB windows, swaps the halves when
 inverted, and takes R0 and R1 as 2 KB banks (low bit left out) and R2-R5 as 1 KB ones. Numbers
 wrap with `%`. The reasons for the unstated choices are in the class comment.
+
+Mappers 74 and 191 are the same class: `create` takes the three numbers, and `chr_ram_page` says
+whether a 1 KB bank number is a page of the board's 2 KB of CHR RAM (banks 8 and 9 on 74, any number
+with bit 7 set on 191, whose low bit picks the page). `chr_bank` gives the number a window shows
+(split out of `chr_index` for it); `ppu_read` and `ppu_write` go to `chr_ram_` for a RAM page and to
+the ROM otherwise, where a write is lost. The RAM is the same 8 KB array mapper 4 uses for a CHR RAM
+board, so the state already holds it. A 191 image must have exactly 128 KB of CHR ROM: the 256 KB
+board has an outer register that is not modeled. Both need CHR ROM.
 
 The counter: `ppu_address` sees A12 of each address. On a rise it clocks (`clock_counter`) if A12 was
 low at least `a12_low_dots` (9, three CPU cycles) since it was first seen low; the dots come from
@@ -1016,6 +1024,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `chr_inversion_swaps_the_halves` | The same registers at the other halves |
 | `chr_ram_is_8k_and_keeps_writes` | CHR RAM |
 | `chr_ram_is_banked_in_eight_1k_banks` | R2 = 5 writes a byte that R2 = 1 does not see; 13 wraps to 5 |
+| `mapper_74_puts_ram_in_chr_banks_8_and_9` | Banks 8 and 9 hold what is written, bank 9 seen from another window is the same page, banks 7 and 10 are ROM and lose a write |
+| `mapper_191_puts_ram_where_the_bank_number_has_bit_7` | `$80` and `$81` are two pages, `$FF` is the second and `$82` the first, `$7F` is ROM |
+| `only_mapper_4_has_all_its_chr_as_rom_and_the_clones_need_their_sizes` | Mapper 4's bank 8 is ROM; 74 and 191 refuse CHR RAM, and 191 refuses 64 and 256 banks of 1 KB |
 | `a000_sets_the_mirroring_unless_the_board_is_four_screen` | 0 horizontal, 1 vertical; four-screen stays |
 | `prg_ram_has_an_enable_and_a_write_protect_bit` | `$A001`: write protect, disable (open bus), re-enable |
 | `a_board_with_a_battery_saves_and_loads_its_ram` | `save_ram`/`load_ram` with and without the flag |
@@ -1034,7 +1045,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_2006_write_that_raises_a12_clocks_the_counter` | The address `$1000` put on the bus by `$2006` |
 | `mmc3_refuses_other_images` | Another mapper, 8 KB of PRG; CHR RAM accepted |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
-| `the_board_table_names_every_board_and_only_those` | 7 numbers have a name (0, 1, 2, 3, 4, 7, 66), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7 and 66" |
+| `the_board_table_names_every_board_and_only_those` | 9 numbers have a name (0, 1, 2, 3, 4, 7, 66, 74, 191), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7, 66, 74 and 191" |
 | `state_io_gives_back_what_it_was_given` | Integers of three widths, bools and an array written and read back; little-endian bytes |
 | `a_reader_fails_when_short_or_when_a_value_is_out_of_range` | Too few bytes, leftovers (`done`), a bound, a bool of 2 and an enumeration out of range |
 | `a_state_file_is_a_header_and_a_payload_that_must_be_whole` | A flipped bit anywhere in the header or the payload, an extra byte, a missing one, a short file: all refused |
@@ -1047,6 +1058,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_refused_state_leaves_the_console_as_it_was` | Empty, a wrong magic or version, a byte missing or added, a flipped payload bit: refused, and the console saves as before |
 | `a_state_of_another_cartridge_is_refused_and_undone` | A state of a console whose PRG differs by one byte is read into everything but the board, refused there, and the console put back |
 | `every_board_gives_back_its_registers_and_ram` | For NROM, MMC1, UxROM, CNROM, MMC3, AxROM and GxROM: registers, PRG RAM and CHR RAM set one way, saved, set another way, loaded: the same bytes and the same view of the board (including MMC1's half-made register and one-cycle write rule, and MMC3's A12 filter and counter) |
+| `the_clones_chr_ram_comes_back` | A byte of the CHR RAM of mappers 74 and 191 through a save and a load |
 | `the_prg_ram_comes_back` | A byte of NROM's PRG RAM |
 | `the_ppu_latch_decays_on_schedule_after_a_load` | The latch's bits keep the dot they were set at: half a life after a refresh they still read `$FF` after a load |
 | `the_data_bus_and_the_controllers_come_back` | The data bus, a half-read shift register, and a strobe held high |

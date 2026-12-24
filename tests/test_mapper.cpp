@@ -182,19 +182,20 @@ TEST(unsupported_boards_are_refused) {
 
 /* The table is the one list of boards: the window and the tools say its names and numbers. */
 TEST(the_board_table_names_every_board_and_only_those) {
-    const char* const names[] = {"NROM", "MMC1", "UxROM", "CNROM", "MMC3", "AxROM", "GxROM"};
-    const unsigned numbers[] = {0, 1, 2, 3, 4, 7, 66};
+    const char* const names[] = {"NROM",  "MMC1",         "UxROM",         "CNROM", "MMC3",
+                                 "AxROM", "GxROM", "Waixing MMC3", "Xianfeng MMC3"};
+    const unsigned numbers[] = {0, 1, 2, 3, 4, 7, 66, 74, 191};
     unsigned named = 0;
 
     for (unsigned mapper = 0; mapper < 256; ++mapper) {
         named += qnes::board_name(mapper) != nullptr ? 1U : 0U;
     }
-    CHECK(named == 7);
-    for (unsigned i = 0; i < 7; ++i) {
+    CHECK(named == 9);
+    for (unsigned i = 0; i < 9; ++i) {
         CHECK(std::string(qnes::board_name(numbers[i])) == names[i]);
     }
     CHECK(qnes::board_name(5) == nullptr && qnes::board_name(255) == nullptr);
-    CHECK(qnes::supported_mappers() == "0, 1, 2, 3, 4, 7 and 66");
+    CHECK(qnes::supported_mappers() == "0, 1, 2, 3, 4, 7, 66, 74 and 191");
     return true;
 }
 

@@ -5,6 +5,7 @@
 
 #include <array>
 #include <memory>
+#include <optional>
 
 namespace qnes {
 
@@ -32,6 +33,13 @@ namespace qnes {
  * vector is in the last bank, which is fixed), PRG RAM on and writable, IRQs disabled, mirroring
  * the header's until $A000 is written. Bank numbers past the ROM wrap. Boards 118 and 119, the MMC6
  * and the pirate variants are not this.
+ *
+ * Mappers 74 (https://www.nesdev.org/wiki/INES_Mapper_074) and 191
+ * (https://www.nesdev.org/wiki/INES_Mapper_191) are this board with 2 KB of CHR RAM that some CHR
+ * bank numbers select instead of the ROM: banks 8 and 9 for 74, any number with bit 7 set for 191.
+ * The RAM is not battery-backed here (the wiki does not say). Mapper 191 is the 128 KB CHR ROM
+ * board only; its 256 KB form has an outer bank register at $90AA that is not modeled, so it is
+ * refused.
  */
 class Mmc3 final : public Mapper {
 public:
@@ -59,7 +67,9 @@ private:
 
     void clock_counter();
     std::size_t prg_bank(std::uint16_t address) const;  // of 8 KB, for $8000 and up
-    std::size_t chr_index(std::uint16_t address) const;
+    std::size_t chr_bank(std::uint16_t address) const;
+    std::optional<std::size_t> chr_ram_page(std::size_t bank) const;
+    std::size_t chr_index(std::size_t bank, std::uint16_t address) const;
 
     Cartridge cart_;
     std::array<std::uint8_t, 8192> chr_ram_{};
