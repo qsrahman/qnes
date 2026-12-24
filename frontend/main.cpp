@@ -1,7 +1,8 @@
 /*
  * The window frontend: File > Open a ROM and the picture is drawn, scaled by a whole number with
- * nearest-neighbor, with the console run at the NTSC frame rate from a timer. The core knows
- * nothing of wxWidgets; this gives it a ROM and takes its frame buffer.
+ * nearest-neighbor, with the console run at the NTSC frame rate from a timer, and its sound played
+ * through miniaudio (audio.h). The core knows nothing of wxWidgets or miniaudio; this gives it a
+ * ROM and takes its frame buffer and samples.
  */
 #include <console.h>
 #include <controller.h>
@@ -20,6 +21,7 @@
 #include <string_view>
 #include <vector>
 
+#include "audio.h"
 #include "keypad.h"
 
 namespace qnes {
@@ -225,6 +227,7 @@ public:
         }
         save_battery();  // of the game being left
         console_ = std::make_unique<qnes::Console>(std::move(board));
+        console_->bus().apu().set_sample_rate(AudioOutput::sample_rate);
         load_battery(wxFileName(path));
         frames_done_ = 0;
         clock_.Start(0);
@@ -345,6 +348,7 @@ private:
                 break;
             }
         }
+        audio_.push(console_->bus().apu().take_samples());
         frames_since_save_ += static_cast<unsigned>(count);
         if (frames_since_save_ >= save_every_frames) {
             frames_since_save_ = 0;
@@ -366,6 +370,7 @@ private:
     wxMenuItem* pause_item_ = nullptr;
     bool paused_ = false;
     wxStopWatch clock_;
+    AudioOutput audio_;
     std::unique_ptr<qnes::Console> console_;
     std::uint64_t frames_done_ = 0;
     wxString save_path_;

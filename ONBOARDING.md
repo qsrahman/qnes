@@ -48,6 +48,8 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mixer.cpp` | The mixer's levels, the resampler's means, the output filters, and samples from the `Apu` and the console |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
+| `frontend/audio.h`, `frontend/audio.cpp` | `AudioOutput`: plays the APU's samples through miniaudio; the only file that includes it |
+| `frontend/third_party/` | `miniaudio.h` (v0.11.25, public domain or MIT-0) and `miniaudio-LICENSE.txt` |
 | `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
 | `tests/blargg.cpp` | The optional runner for blargg's test ROMs, its own executable |
@@ -497,7 +499,22 @@ end there. The battery RAM goes in `game.sav` beside `game.nes` (`load_battery` 
 as opening a missing one makes wxWidgets pop up an error): `open` reads it into the new console
 (a file of the wrong size is ignored), and `save_battery` writes it (to `game.sav.tmp`, then a
 rename, so a crash leaves the old save) when another ROM is opened, when the window closes and
-every 3600 frames, and writes nothing for a board without battery RAM. There is no sound yet.
+every 3600 frames, and writes nothing for a board without battery RAM.
+
+Sound: `Frame` owns an `AudioOutput` (`audio.h`), and `open` turns the new console's sampling on at
+its 48,000 Hz (`Apu::set_sample_rate`). At the end of each `run` the samples made are taken
+(`Apu::take_samples`) and `push`ed. `AudioOutput` opens miniaudio's default playback device (mono
+`f32`, which miniaudio converts to what the device wants) with a data callback that only reads an
+`ma_pcm_rb` of 8192 frames: `push` is its one writer, the callback its one reader, so neither locks.
+The callback plays silence until the ring holds 1600 frames (two emulation frames) and again after
+it runs dry, counting that as an underrun; `push` drops what does not fit, counting it. If no
+device opens `ok()` is false and `push` does nothing, so the window still runs. The pacing is the
+timer's, not the device's: the two clocks differ by a few parts in 10,000 at most, so after a
+minute or more one side can run out or fill (a gap, or samples dropped), and pausing leaves a gap
+too. `miniaudio.h` is compiled once, in `audio.cpp`, with its decoding, encoding, generation,
+engine and resource manager turned off; the target gets it as a system include so that the strict
+warnings do not reach it, and links CoreFoundation, CoreAudio and AudioToolbox on a Mac (the
+others: pthreads, `dl`, `m`).
 
 Input: `Keypad` (`keypad.h`) is given a binding of key codes to `button::` bits, and told of key-downs
 and key-ups; `buttons()` is the OR of the buttons whose keys are down (a button with two keys stays

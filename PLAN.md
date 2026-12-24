@@ -117,7 +117,7 @@ the rest; the numbers stay as they are.
   the optional external gate.
 - [x] **7.4 — Mixer and resampling** to the caller's sample rate; frame counter IRQ (done in 7.1).
   **Gate:** Mixer tests; blargg `apu_test` as the optional external gate.
-- [ ] **7.5 — Audio in the frontend:** wxWidgets cannot stream audio (`wxSound` plays short WAV
+- [x] **7.5 — Audio in the frontend:** wxWidgets cannot stream audio (`wxSound` plays short WAV
   clips), so the frontend plays through miniaudio (decided; public domain or MIT-0). Add its single
   header under `frontend/third_party/` with its license text, after the user approves the download
   (name the file, source and size). Open a playback device with a data callback that only drains a
@@ -239,6 +239,18 @@ the rest; the numbers stay as they are.
   in 7.1. Not stated: the triangle's and noise's power-on state beyond the shift register's 1 (all
   else is zero here), and what the shift register does on reset ("not affected": there is no
   APU reset in the console, which only resets the CPU and PPU).
+- Frontend audio (step 7.5): `miniaudio.h` v0.11.25 was copied, with the user's approval, from
+  raylib's bundled copy on this machine (4,108,168 bytes; SHA-256 ac7af4de...cc55c89) and not
+  downloaded; it was not compared with the upstream release, so its identity with it is not
+  established. The license text is the one at the end of the file. The device is mono `f32` at
+  48 kHz, the ring 8192 frames and the start 1600 (two frames), chosen for about 33 ms to start
+  and room for a stalled frame, not measured against anything. Sound was checked headless, not by
+  ear: a program that paces a console like the window does and feeds a real device for 20 s
+  (contra) and 90 s (Mega Man 3) saw 0 underruns and 0 dropped samples, at 47,9xx samples a second
+  and a peak of about 0.34. Known: the timer's and the device's clocks drift apart (a few parts in
+  10,000 at most), which over a long run eventually gives a gap or drops some samples; the proper
+  fix is to pace the emulation by the audio clock or to adjust the sample rate slightly, and it is
+  not done here. There is no mute or volume control.
 - APU mixer and resampling (step 7.4), from the wiki's APU Mixer page. Stated: the two nonlinear
   formulas and their constants, the pulse sum, the DMC's 0-127 range, the zero-group rule, the NES's
   90 Hz first-order high-pass and 14 kHz first-order low-pass (the Famicom's is a 37 Hz high-pass
