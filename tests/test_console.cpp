@@ -59,6 +59,19 @@ bool a_known_program_is_counted_instruction_by_instruction() {
     return true;
 }
 
+/* Power-on is a reset: a console that is never given one still starts at the reset vector. */
+bool a_new_console_starts_by_itself() {
+    auto console = console_with({0xE8});  // 8000 INX
+
+    CHECK(console != nullptr);
+    CHECK(console->step_instruction() == M6502_TICK_RESET_COMPLETE);
+    CHECK(console->cpu_cycles() == 7 && console->ppu_dots() == 21);
+    CHECK(console->cpu().registers().pc == 0x8000);
+    CHECK(console->step_instruction() == M6502_TICK_INSTRUCTION_COMPLETE);
+    CHECK(console->cpu().registers().x == 1);
+    return true;
+}
+
 /* A reset in the middle of the run costs its seven cycles and the dots, and the clock goes on. */
 bool a_later_reset_does_not_restart_the_clock() {
     auto console = console_with({0xEA});
@@ -254,7 +267,8 @@ bool enabling_nmi_in_vblank_gives_an_immediate_nmi() {
 bool test_console() {
     return every_cpu_cycle_brings_three_dots() &&
            a_known_program_is_counted_instruction_by_instruction() &&
-           a_later_reset_does_not_restart_the_clock() && a_program_drives_the_ppu_registers() &&
+           a_later_reset_does_not_restart_the_clock() && a_new_console_starts_by_itself() &&
+           a_program_drives_the_ppu_registers() &&
            the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give() &&
            with_nmi_disabled_no_nmi_comes() && one_nmi_per_vblank() &&
            a_status_read_at_241_1_keeps_the_nmi_from_firing() &&

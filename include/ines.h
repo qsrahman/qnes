@@ -16,11 +16,11 @@ enum class InesError {
 };
 
 enum class Mirroring {
-    horizontal,  // $2000 and $2400 are one table, $2800 and $2C00 the other.
-    vertical,    // $2000 and $2800 are one table, $2400 and $2C00 the other.
-    four_screen,   // The cartridge supplies all four tables.
-    single_low,    // All four are the first of the console's two tables (CIRAM A).
-    single_high    // All four are the second (CIRAM B). A mapper sets these; no header can.
+    horizontal,   // $2000 and $2400 are one table, $2800 and $2C00 the other.
+    vertical,     // $2000 and $2800 are one table, $2400 and $2C00 the other.
+    four_screen,  // The cartridge supplies all four tables.
+    single_low,   // All four are the first of the console's two tables (CIRAM A).
+    single_high   // All four are the second (CIRAM B). A mapper sets these; no header can.
 };
 
 /* What an iNES image holds. It owns copies of its bytes, so the file's buffer can go. */

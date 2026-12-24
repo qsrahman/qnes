@@ -141,8 +141,8 @@ public:
     }
 
     /* False, changing nothing, if the snapshot holds a state the CPU cannot be in. */
-    [[nodiscard]] bool restore(const m6502_snapshot_t& snapshot) {
-        const m6502_error_t error = m6502_set_snapshot(&cpu_, &snapshot);
+    [[nodiscard]] bool restore(const m6502_snapshot_t& state) {
+        const m6502_error_t error = m6502_set_snapshot(&cpu_, &state);
 
         if (error == M6502_ERROR_INVALID_SNAPSHOT) {
             return false;

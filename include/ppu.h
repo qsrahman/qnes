@@ -4,6 +4,7 @@
 #include <mapper.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace qnes {
@@ -83,6 +84,8 @@ private:
     std::uint8_t memory_read(std::uint16_t address);
     std::size_t nametable_index(std::uint16_t address) const;
     void memory_write(std::uint16_t address, std::uint8_t value);
+    /* Moves v on by one access of $2007: 1, or 32 with $2000 bit 2. */
+    void advance_address();
     static Mapper& no_cartridge();
 
     Mapper* mapper_;

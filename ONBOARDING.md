@@ -111,14 +111,14 @@ even first frame are provisional; the wiki does not state them (see the open dec
 
 The registers are reached through `read_register` and `write_register` with the number 0-7; `CpuBus`
 passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FFF`.
-- `$2000` and `$2001` keep the byte written (`ctrl`, `mask`). Their other bits do nothing yet; `$2000`'s
-  NMI-enable bit is step 3.3 and its nametable bits go to `t` at step 3.4.
+- `$2000` and `$2001` keep the byte written (`ctrl`, `mask`). `$2000` bit 7 enables the NMI and
+  bits 1-0 go to `t`; `$2001` bits 3 and 4 turn rendering on. Their other bits do nothing yet.
 - `$2002` is the status. A read returns the vblank flag in bit 7 and the I/O bus latch's low five bits
   in bits 4-0, puts the flag (bits 7-5) onto the latch, clears the flag and clears the write toggle.
   Bits 6 and 5 (sprite 0 and overflow) are always clear until step 4.3. A read also drops the NMI pin.
 - The I/O bus latch (`io_bus`) is loaded by every register write, `$2002`'s included, and is what a read of
-  a write-only port returns. Its decay over milliseconds is not modeled. `$2004` and `$2007`, which
-  are readable, return the latch too until step 3.4.
+  a write-only port returns. Its decay over milliseconds is not modeled. Reads of `$2004` and
+  `$2007` load it with what they return.
 - The write toggle (`write_toggle`, "w") is flipped by each write to `$2005` and `$2006`, and cleared
   by a `$2002` read.
 - `$2003`/`$2004` (OAM): `$2003` sets `oam_addr`; a `$2004` write stores at it and adds 1 (wrapping at
@@ -154,7 +154,7 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   writes are lost. `Console` gives it the real one.
 - The vblank race: a `$2002` read when the PPU is on line 241, dot 0 (the dot before the flag
   rises) returns it clear and the flag is then never set that frame (`vblank_suppressed_`). Reads
-  on the next dots find it set, return it and clear it as usual. What the NMI does is step 3.3. Which
+  on the next dots find it set, return it and clear it as usual (the NMI is below). Which
   dot a CPU read sees depends on the order inside `Console::tick`, which is provisional.
 - The NMI pin (`nmi_line`) is true while the flag and `$2000` bit 7 are both set. It rises
   `nmi_rise_delay` (2) dots after the flag, so a status read within the dots the wiki says suppress
@@ -174,13 +174,15 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
 
 ### `Console` (`src/console.cpp`)
 
-The machine so far: it owns the cartridge (a `Mapper` it is given), the `Ppu`, the `CpuBus` that refers
-to both, and the `Cpu<CpuBus>` that refers to the bus, declared in that order so that they are built
-in that order. It cannot be copied. `tick` is one CPU cycle: it runs the CPU's tick, then three PPU
-dots (NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU), then sets the CPU's NMI
-line to the PPU's pin; `ppu_dots` is the PPU's own count. `step_instruction` ticks until the CPU reports the end of an instruction, an interrupt
-entry or the reset, and returns that result. `reset` schedules the CPU's reset and resets the PPU's
-registers; the clock goes on, as the reset button does not stop the PPU.
+The machine so far: it owns the cartridge (a `Mapper` it is given), the `Ppu`, the `CpuBus` that
+refers to both, and the `Cpu<CpuBus>` that refers to the bus, declared in that order so that they are
+built in that order. It cannot be copied. The constructor schedules the CPU's reset, as power-on is
+one, so a new console starts at the reset vector. `tick` is one CPU cycle: it runs the CPU's tick,
+then three PPU dots (NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU), then sets
+the CPU's NMI line to the PPU's pin; `ppu_dots` is the PPU's own count. `step_instruction` ticks until
+the CPU reports the end of an instruction, an interrupt entry or the reset, and returns that result.
+`reset` schedules the CPU's reset and resets the PPU's registers; the clock goes on, as the reset
+button does not stop the PPU.
 
 The order inside `tick` is a provisional choice: the CPU's access first, then the three dots. Where in
 the cycle the CPU really samples the PPU is not documented, so the choice is kept in this one
@@ -254,6 +256,7 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `a_status_read_at_241_4_is_too_late` | A read at (241,4): the NMI is taken as usual |
 | `enabling_nmi_in_vblank_gives_an_immediate_nmi` | An enable in mid-vblank is taken within a few cycles (entry ends on 27,510), and an off-and-on with a cycle between is a second one |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
+| `a_new_console_starts_by_itself` | Power-on is a reset: no `reset()` call, and the first instruction is the one at the vector |
 | `a_later_reset_does_not_restart_the_clock` | A second reset adds its 7 cycles and 21 dots to the running totals |
 | `starts_at_the_top_left_with_vblank_clear` | Power-on position and the first tick |
 | `a_line_is_341_dots_and_a_frame_262_lines` | The wrap at dot 340 and line 261, and 89,342 dots per frame |

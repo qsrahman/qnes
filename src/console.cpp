@@ -7,12 +7,22 @@
 
 namespace qnes {
 
+namespace {
+
+/* The members below dereference the mapper, so the check has to come first. */
+std::unique_ptr<Mapper> non_null(std::unique_ptr<Mapper> mapper) {
+    assert(mapper != nullptr);
+    return mapper;
+}
+
+}  // namespace
+
 Console::Console(std::unique_ptr<Mapper> mapper)
-    : mapper_(std::move(mapper)),
+    : mapper_(non_null(std::move(mapper))),
       ppu_(*mapper_),
       bus_(*mapper_, ppu_),
       cpu_(bus_, ricoh_2a03_config()) {
-    assert(mapper_ != nullptr);
+    cpu_.reset();  // power-on is a reset
 }
 
 Tick Console::tick() {
@@ -21,7 +31,7 @@ Tick Console::tick() {
      * samples the PPU is not documented (the wiki only says the alignment is fixed per power-up and
      * is one of three), so this is a provisional choice: it matters to register races such as a
      * read of $2002 at the dot vblank starts, and is to be settled with the PPU timing test ROMs
-     * (PLAN.md, step 3.3). This is the one place that decides it.
+     * (PLAN.md, Open decisions). This is the one place that decides it.
      */
     const Tick tick = cpu_.tick();
 

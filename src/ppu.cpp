@@ -4,7 +4,18 @@ namespace qnes {
 
 namespace {
 
-constexpr unsigned status_register = 2;
+/* The eight registers, by the number the CPU's address selects. */
+namespace port {
+constexpr unsigned control = 0;
+constexpr unsigned mask = 1;
+constexpr unsigned status = 2;
+constexpr unsigned oam_address = 3;
+constexpr unsigned oam_data = 4;
+constexpr unsigned scroll = 5;
+constexpr unsigned address = 6;
+constexpr unsigned data = 7;
+}  // namespace port
+
 constexpr std::uint8_t nmi_enable = 0x80;  // $2000 bit 7
 constexpr std::uint8_t increment_by_32 = 0x04;  // $2000 bit 2
 constexpr std::uint16_t address_mask = 0x3FFF;  // the PPU's address space is 14 bits
@@ -127,13 +138,35 @@ void Ppu::memory_write(std::uint16_t address, std::uint8_t value) {
     }
 }
 
+void Ppu::advance_address() {
+    v_ = (v_ + ((ctrl_ & increment_by_32) != 0 ? 32 : 1)) & v_mask;
+}
+
 std::uint8_t Ppu::read_register(unsigned reg) {
-    if (reg == 4) {
+    switch (reg) {
+    case port::status:
+        /* Only the flags go onto the latch (bits 7-5); the low five bits keep what it held. Sprite
+         * 0 and overflow, bits 6 and 5, are clear until sprites exist (PLAN.md, step 4.3). */
+        io_bus_ = static_cast<std::uint8_t>((io_bus_ & 0x1F) | (vblank_ ? 0x80 : 0));
+        vblank_ = false;
+        write_toggle_ = false;
+        nmi_line_ = false;
+        nmi_delay_ = 0;
+        /* A read at the dot before the flag would be set returns it clear and keeps it from being
+         * set. The reads on the dots after it return it set and clear it as usual, and a read in
+         * the first dots also takes the NMI away (see nmi_line). */
+        if (scanline_ == vblank_line && dot_ == 0) {
+            vblank_suppressed_ = true;
+        }
+        break;
+    case port::oam_data: {
         /* Bits 2-4 of a sprite's attribute byte are not stored, and read as 0. */
         const bool attribute = (oam_addr_ & 3) == 2;
 
         io_bus_ = attribute ? oam_[oam_addr_] & 0xE3 : oam_[oam_addr_];
-    } else if (reg == 7) {
+        break;
+    }
+    case port::data: {
         const std::uint16_t address = v_ & address_mask;
 
         if (address >= 0x3F00) {
@@ -148,22 +181,11 @@ std::uint8_t Ppu::read_register(unsigned reg) {
             io_bus_ = read_buffer_;
             read_buffer_ = memory_read(address);
         }
-        v_ = (v_ + ((ctrl_ & increment_by_32) != 0 ? 32 : 1)) & v_mask;
+        advance_address();
+        break;
     }
-    if (reg == status_register) {
-        /* Only the flags go onto the latch (bits 7-5); the low five bits keep what it held. Sprite
-         * 0 and overflow, bits 6 and 5, are clear until sprites exist (PLAN.md, step 4.3). */
-        io_bus_ = static_cast<std::uint8_t>((io_bus_ & 0x1F) | (vblank_ ? 0x80 : 0));
-        vblank_ = false;
-        write_toggle_ = false;
-        nmi_line_ = false;
-        nmi_delay_ = 0;
-        /* A read at the dot before the flag would be set returns it clear and keeps it from being
-         * set. The reads on the dots after it return it set and clear it as usual; what they do to
-         * the NMI is PLAN.md, step 3.3. */
-        if (scanline_ == vblank_line && dot_ == 0) {
-            vblank_suppressed_ = true;
-        }
+    default:
+        break;  // the write-only ports: the latch is the answer
     }
     return io_bus_;
 }
@@ -171,7 +193,7 @@ std::uint8_t Ppu::read_register(unsigned reg) {
 void Ppu::write_register(unsigned reg, std::uint8_t value) {
     io_bus_ = value;
     switch (reg) {
-    case 0: {
+    case port::control: {
         const bool was_enabled = (ctrl_ & nmi_enable) != 0;
 
         ctrl_ = value;
@@ -184,16 +206,16 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         }
         break;
     }
-    case 1:
+    case port::mask:
         mask_ = value;
         break;
-    case 3:
+    case port::oam_address:
         oam_addr_ = value;
         break;
-    case 4:
+    case port::oam_data:
         oam_[oam_addr_++] = value;
         break;
-    case 5:
+    case port::scroll:
         if (!write_toggle_) {
             fine_x_ = value & 7;
             t_ = static_cast<std::uint16_t>((t_ & ~0x001F) | (value >> 3));
@@ -203,9 +225,9 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         }
         write_toggle_ = !write_toggle_;
         break;
-    case 6:
+    case port::address:
         if (!write_toggle_) {
-            /* Bits 14 of t is cleared, and bits 6 and 7 of the byte are not used. */
+            /* Bit 14 of t is cleared, and bits 6 and 7 of the byte are not used. */
             t_ = static_cast<std::uint16_t>((t_ & 0x00FF) | ((value & 0x3F) << 8));
         } else {
             t_ = static_cast<std::uint16_t>((t_ & 0xFF00) | value);
@@ -213,9 +235,9 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         }
         write_toggle_ = !write_toggle_;
         break;
-    case 7:
+    case port::data:
         memory_write(v_, value);
-        v_ = (v_ + ((ctrl_ & increment_by_32) != 0 ? 32 : 1)) & v_mask;
+        advance_address();
         break;
     default:
         break;
@@ -228,6 +250,7 @@ void Ppu::reset() {
     write_toggle_ = false;
     nmi_line_ = false;
     nmi_delay_ = 0;
+    vblank_suppressed_ = false;
 }
 
 }  // namespace qnes

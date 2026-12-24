@@ -12,10 +12,11 @@
 namespace qnes {
 
 /*
- * The NTSC console: the cartridge, the CPU's bus and the CPU, advanced by one master clock. A CPU
- * cycle is the unit of time, and the PPU runs three dots for each: the master clock is divided by
- * 12 for the CPU and by 4 for the PPU (https://www.nesdev.org/wiki/Cycle_reference_chart).
- * Components are never run ahead of it.
+ * The NTSC console: the cartridge, the PPU, the CPU's bus and the CPU, advanced by one master
+ * clock. A CPU cycle is the unit of time, and the PPU runs three dots for each: the master clock
+ * is divided by 12 for the CPU and by 4 for the PPU
+ * (https://www.nesdev.org/wiki/Cycle_reference_chart). Components are never run ahead of it. A new
+ * console has had its power-on reset scheduled, so it starts at the reset vector.
  */
 class Console {
 public:

@@ -18,12 +18,12 @@ namespace qnes {
  *     $4000-$401F  the APU and I/O registers (a placeholder for now)
  *     $4020-$FFFF  the cartridge, through its Mapper
  *
- * The PPU drives the bus when it is read, with its own I/O bus latch (not the CPU's). Where nothing
- * drives the bus, a read returns what the data bus last held. The CPU puts every
- * value it reads or writes on the bus, so that is the byte of the last access of any kind; this
- * is why an absolute read of unmapped space returns the high byte of its address, the last
- * operand byte fetched. Whether a write loads the latch is not stated on the wiki's open bus page;
- * the CPU does drive the bus then, which is what is modeled, and the blargg tests will tell.
+ * The PPU drives the bus when it is read, with its own I/O bus latch (not the CPU's). Where
+ * nothing drives the bus, a read returns what the data bus last held. The CPU puts every value it
+ * reads or writes on the bus, so that is the byte of the last access of any kind; this is why an
+ * absolute read of unmapped space returns the high byte of its address, the last operand byte
+ * fetched. Whether a write loads the latch is not stated on the wiki's open bus page; the CPU
+ * does drive the bus then, which is what is modeled, and the blargg tests will tell.
  */
 class CpuBus {
 public:

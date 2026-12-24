@@ -3,6 +3,8 @@ cmake_minimum_required(VERSION 3.21)
 # C too: the CPU library is C and requires c_std_17 of everything that links it.
 project(qnes VERSION 0.1.0 LANGUAGES C CXX)
 
+set(CMAKE_CXX_EXTENSIONS OFF)
+
 if(PROJECT_IS_TOP_LEVEL)
     include(CTest)
 endif()
@@ -33,23 +35,29 @@ if(QNES_STRICT_WARNINGS)
     endif()
 endif()
 
-add_library(qnes_core STATIC src/qnes.cpp src/ines.cpp src/nrom.cpp src/cpu_bus.cpp src/console.cpp src/ppu.cpp)
-set_target_properties(qnes_core PROPERTIES
-    CXX_STANDARD 17
-    CXX_STANDARD_REQUIRED ON
-    CXX_EXTENSIONS OFF
+add_library(qnes_core STATIC
+    src/qnes.cpp
+    src/ines.cpp
+    src/nrom.cpp
+    src/cpu_bus.cpp
+    src/console.cpp
+    src/ppu.cpp
 )
+target_compile_features(qnes_core PUBLIC cxx_std_17)
 target_include_directories(qnes_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_definitions(qnes_core PRIVATE VERSION="${PROJECT_VERSION}")
 target_compile_options(qnes_core PRIVATE ${QNES_WARNING_FLAGS})
 target_link_libraries(qnes_core PUBLIC m6502)
 
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
-    add_executable(qnes_tests tests/test_main.cpp tests/test_cpu.cpp tests/test_cpu_bus.cpp tests/test_console.cpp tests/test_ines.cpp tests/test_ppu.cpp tests/test_mapper.cpp)
-    set_target_properties(qnes_tests PROPERTIES
-        CXX_STANDARD 17
-        CXX_STANDARD_REQUIRED ON
-        CXX_EXTENSIONS OFF
+    add_executable(qnes_tests
+        tests/test_main.cpp
+        tests/test_cpu.cpp
+        tests/test_cpu_bus.cpp
+        tests/test_console.cpp
+        tests/test_ines.cpp
+        tests/test_ppu.cpp
+        tests/test_mapper.cpp
     )
     target_compile_options(qnes_tests PRIVATE ${QNES_WARNING_FLAGS})
     target_link_libraries(qnes_tests PRIVATE qnes_core)
@@ -57,11 +65,6 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
 
     if(QNES_NESTEST_ROM AND QNES_NESTEST_LOG)
         add_executable(qnes_nestest tests/nestest.cpp)
-        set_target_properties(qnes_nestest PROPERTIES
-            CXX_STANDARD 17
-            CXX_STANDARD_REQUIRED ON
-            CXX_EXTENSIONS OFF
-        )
         target_compile_options(qnes_nestest PRIVATE ${QNES_WARNING_FLAGS})
         target_link_libraries(qnes_nestest PRIVATE qnes_core)
         add_test(NAME qnes_nestest
