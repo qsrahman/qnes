@@ -23,6 +23,7 @@ Console::Console(std::unique_ptr<Mapper> mapper)
       bus_(*mapper_, ppu_),
       cycle_bus_(*this),
       cpu_(cycle_bus_, ricoh_2a03_config()) {
+    add_irq_source(*mapper_);
     cpu_.reset();  // power-on is a reset
 }
 

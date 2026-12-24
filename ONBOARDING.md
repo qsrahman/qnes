@@ -19,6 +19,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/mapper.h`, `src/mapper.cpp` | `Mapper`, the interface of a cartridge board, and `make_mapper`, which picks the board by mapper number |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
+| `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter |
 | `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3 and 7 (`Uxrom`, `Cnrom`, `Axrom`) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
@@ -35,6 +36,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
+| `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM and AxROM, through `make_mapper` |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
@@ -178,6 +180,8 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   7-6 and (with `$2001` bit 0, greyscale) the entry ANDed with `$30`, and the buffer takes the byte
   at the address minus `$1000` (the nametable "underneath"; the wiki pages I read do not give this
   address, it is the commonly implemented one). Writes do not touch the buffer.
+- Every access of `memory_read`/`memory_write`, and the second `$2006` write, tells the cartridge the
+  address on the PPU bus and the dot (`Mapper::ppu_address`), for boards that watch address line A12.
 - The address space (`memory_read`/`memory_write`): `$0000`-`$1FFF` is the cartridge's `ppu_read` and
   `ppu_write`; `$2000`-`$3EFF` is nametable RAM, `$3000`-`$3EFF` repeating `$2000`-`$2EFF`, with the
   four 1 KB tables placed by `nametable_index` as the cartridge's `mirroring()` says, asked at each
@@ -288,8 +292,8 @@ the CPU reports the end of an instruction, an interrupt entry or the reset, and 
 button does not stop the PPU.
 
 IRQ: a device that can raise the CPU's IRQ implements `IrqSource::irq_asserted` (a level, held until
-the program acknowledges the device) and is registered with `Console::add_irq_source`; nothing does
-yet. `run_dots`, after the three dots, sets the CPU's IRQ line to the OR of all sources, so what a
+the program acknowledges the device) and is registered with `Console::add_irq_source`; the cartridge
+is, always (`Mapper` is an `IrqSource`, false unless it overrides), and nothing else yet. `run_dots`, after the three dots, sets the CPU's IRQ line to the OR of all sources, so what a
 source says in a cycle is what the CPU polls at its end, as for NMI.
 
 OAM DMA: `CycleBus::write` notes a write to `$4014` (`CpuBus` itself ignores it) with the page.
@@ -315,7 +319,9 @@ The cartridge board as the console sees it: `cpu_read` and `cpu_write` on the CP
 `mirroring`, the nametable arrangement right now. `cpu_read` returns a `std::optional`: empty means
 the board puts nothing on the bus at that address, so the console can supply the open-bus value
 itself. Mappers are not copyable. `cpu_cycle` (once per CPU cycle, default nothing) is for boards
-that count cycles. `save_ram` and `load_ram` are the battery-backed RAM as bytes: by default there
+that count cycles. `ppu_address(address, dot)` is every address the PPU puts on its bus, for boards
+that watch A12 (`Mmc3`). `irq_asserted` is the board's IRQ level (`Mapper` is an `IrqSource`, and
+`Console` adds it as one). `save_ram` and `load_ram` are the battery-backed RAM as bytes: by default there
 is none (empty, and `load_ram` refuses); `Mmc1` has its 8 KB of PRG RAM when the header's battery
 flag is set, and `load_ram` refuses any other size and changes nothing. `Console::save_ram` and
 `load_ram` pass them on. The core touches no file: the caller keeps the bytes between runs.
@@ -332,6 +338,26 @@ NROM board has none, but the blargg test ROMs report their result there. Below `
 drives nothing. CHR ROM is read from the
 cartridge and ignores writes; with no CHR ROM the board has 8 KB of RAM in a `std::array`, zero at
 start. Mirroring is whatever the header said.
+
+### MMC3 (`mmc3.h`)
+
+`cpu_write` decodes only address bits 14-13 (which of the four pairs) and bit 0 (even or odd):
+`$8000` sets `select_` (register number, PRG mode bit 6, CHR inversion bit 7) and `$8001` loads
+`bank_[select_ & 7]`; `$A000` sets `mirroring_` unless the header is four-screen; `$A001` the PRG
+RAM's enable and write-protect bits (a disabled RAM reads as open bus and ignores writes);
+`$C000`-`$E001` are the IRQ latch, reload, disable and enable. `prg_bank` gives the 8 KB bank for
+each quarter of `$8000`-`$FFFF` (the last two banks fixed, R6 swapping with the second-last by the
+PRG mode); `chr_index` cuts the pattern space in eight 1 KB windows, swaps the halves when
+inverted, and takes R0 and R1 as 2 KB banks (low bit left out) and R2-R5 as 1 KB ones. Numbers
+wrap with `%`. The reasons for the unstated choices are in the class comment.
+
+The counter: `ppu_address` sees A12 of each address. On a rise it clocks (`clock_counter`) if A12 was
+low at least `a12_low_dots` (9, three CPU cycles) since it was first seen low; the dots come from
+the PPU. With background at `$0000` and sprites at `$1000` that is one clock a line at about dot
+260, in the sprite fetches; the nametable fetches between them are too short to count. A clock
+reloads the latch if the counter is 0, else decrements, and `irq_` is set if the result is 0 and IRQs
+are enabled; `$E000` clears it and disables, `$E001` enables, `$C001` zeroes the counter. `irq_` is
+the board's `irq_asserted`, which `Console` ORs into the CPU's IRQ line after each cycle.
 
 ### MMC1 (`mmc1.h`)
 
@@ -635,4 +661,30 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_board_without_a_battery_has_nothing_to_save` | No battery flag, or a board with no RAM to keep: empty and refused |
 | `the_console_passes_the_battery_ram_through` | `Console::load_ram` shows at `$6005`; `save_ram` returns the bytes |
 | `mmc1_refuses_other_images` | Another mapper, 16 KB or 1 MB of PRG |
+| `prg_mode_0_puts_r6_at_8000_r7_at_a000_and_fixes_the_last_two` (MMC3) | Bank for each quarter, byte 0 and the last byte of each |
+| `prg_mode_1_swaps_8000_and_c000` | R6 at `$C000`, the second-last at `$8000` |
+| `prg_numbers_use_six_bits_and_wrap_past_the_rom` | `$C5` is 5; 37 of 32 is 5 |
+| `prg_numbers_reach_the_full_six_bits_on_a_512k_rom` | 37 and 63 on 64 banks |
+| `bank_data_goes_to_the_register_the_last_select_named` | R6 then R7; repeated `$8001` writes |
+| `registers_decode_bit_0_and_bits_13_and_14_only` | `$9FFE` and `$8FFF` act as `$8000` and `$8001` |
+| `chr_without_inversion_puts_the_2k_banks_low_and_the_1k_banks_high` | R0-R5 at their windows, the low bit of R1 ignored |
+| `chr_inversion_swaps_the_halves` | The same registers at the other halves |
+| `chr_ram_is_8k_and_keeps_writes` | CHR RAM |
+| `a000_sets_the_mirroring_unless_the_board_is_four_screen` | 0 horizontal, 1 vertical; four-screen stays |
+| `prg_ram_has_an_enable_and_a_write_protect_bit` | `$A001`: write protect, disable (open bus), re-enable |
+| `a_board_with_a_battery_saves_and_loads_its_ram` | `save_ram`/`load_ram` with and without the flag |
+| `a_latch_of_n_gives_an_irq_on_the_n_plus_1_th_clock` | Latches 1, 2, 5 and 255 |
+| `the_counter_reloads_after_zero_and_the_irq_repeats_each_period_once_acknowledged` | A second period after `$E000` and `$E001` |
+| `a_latch_of_0_gives_an_irq_at_every_clock` | The "new" behavior |
+| `the_irq_stays_asserted_until_e000_and_only_e000_clears_it` | `$E001` and `$C001` do not; disabled after `$E000` |
+| `a_counter_that_hits_zero_while_disabled_raises_nothing_but_keeps_counting` | Then enabled: the next period |
+| `c001_clears_the_counter_so_the_next_clock_reloads_the_latch` | 5 clocks after `$C001` with latch 4 |
+| `c000_does_not_touch_the_counter_until_the_next_reload` | The latch changes, the count goes on |
+| `a_rise_needs_a12_to_have_been_low_for_9_dots` | 8 dots low gives no clock, 9 does |
+| `a12_staying_high_or_low_does_not_clock_and_only_rises_do` | Only the rise counts |
+| `the_counter_sees_pattern_addresses_and_nametable_addresses_alike` | A nametable address is A12 low |
+| `rendering_with_sprites_at_1000_clocks_once_a_line_near_dot_260` | Console and PPU: latch 5 gives the IRQ on line 5 near dot 260 |
+| `the_irq_reaches_the_cpu_through_the_console` | The CPU's IRQ line follows the board |
+| `a_2006_write_that_raises_a12_clocks_the_counter` | The address `$1000` put on the bus by `$2006` |
+| `mmc3_refuses_other_images` | Another mapper, 8 KB of PRG; CHR RAM accepted |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |

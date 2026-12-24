@@ -493,6 +493,7 @@ std::size_t Ppu::nametable_index(std::uint16_t address) const {
 
 std::uint8_t Ppu::memory_read(std::uint16_t address) {
     address &= address_mask;
+    mapper_->ppu_address(address, dots_);
     if (address < 0x2000) {
         return mapper_->ppu_read(address);
     }
@@ -504,6 +505,7 @@ std::uint8_t Ppu::memory_read(std::uint16_t address) {
 
 void Ppu::memory_write(std::uint16_t address, std::uint8_t value) {
     address &= address_mask;
+    mapper_->ppu_address(address, dots_);
     if (address < 0x2000) {
         mapper_->ppu_write(address, value);
     } else if (address < 0x3F00) {
@@ -622,6 +624,7 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         } else {
             t_ = static_cast<std::uint16_t>((t_ & 0xFF00) | value);
             v_ = t_;
+            mapper_->ppu_address(v_ & address_mask, dots_);  // v is on the address bus now
         }
         write_toggle_ = !write_toggle_;
         break;

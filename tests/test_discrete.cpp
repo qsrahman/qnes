@@ -220,7 +220,7 @@ TEST(make_mapper_picks_the_board_by_number_and_refuses_the_rest) {
     CHECK(qnes::make_mapper(cartridge(0, 2, 16384, 1)) != nullptr);
     CHECK(qnes::make_mapper(cartridge(1, 2, 16384, 1)) != nullptr);
     CHECK(qnes::make_mapper(cartridge(5, 2, 16384, 1)) == nullptr);
-    CHECK(qnes::make_mapper(cartridge(4, 2, 16384, 1)) == nullptr);
+    CHECK(qnes::make_mapper(cartridge(9, 2, 16384, 1)) == nullptr);
     CHECK(qnes::make_mapper(cartridge(66, 2, 16384, 1)) == nullptr);
     return true;
 }

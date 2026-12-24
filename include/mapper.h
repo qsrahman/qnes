@@ -2,6 +2,7 @@
 #define MAPPER_H
 
 #include <ines.h>
+#include <irq_source.h>
 
 #include <cstdint>
 #include <memory>
@@ -14,7 +15,7 @@ namespace qnes {
  * What a cartridge board does, as the console sees it. The CPU side is the cartridge's part of the
  * CPU bus ($4020 to $FFFF); the PPU side is the pattern tables ($0000 to $1FFF).
  */
-class Mapper {
+class Mapper : public IrqSource {
 public:
     Mapper() = default;
     Mapper(const Mapper&) = delete;
@@ -28,6 +29,14 @@ public:
     virtual void ppu_write(std::uint16_t address, std::uint8_t value) = 0;
     /* Called once per CPU cycle, after the cycle's bus access. Most boards do not care. */
     virtual void cpu_cycle() {}
+    /* Every address the PPU puts on its bus (fetches, and $2006 and $2007 accesses), with the
+     * PPU's dot count at that moment; for boards that watch the address lines. Most do not. */
+    virtual void ppu_address(std::uint16_t address, std::uint64_t dot) {
+        (void)address;
+        (void)dot;
+    }
+    /* Whether the board pulls the CPU's IRQ line low: false but for the boards with a counter. */
+    bool irq_asserted() const override { return false; }
     /* The contents of the battery-backed RAM, for the caller to keep between runs; empty when the
      * board has none. */
     virtual std::vector<std::uint8_t> save_ram() const { return {}; }

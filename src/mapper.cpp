@@ -2,6 +2,7 @@
 
 #include <discrete.h>
 #include <mmc1.h>
+#include <mmc3.h>
 #include <nrom.h>
 
 #include <utility>
@@ -18,6 +19,8 @@ std::unique_ptr<Mapper> make_mapper(Cartridge cart) {
         return Uxrom::create(std::move(cart));
     case 3:
         return Cnrom::create(std::move(cart));
+    case 4:
+        return Mmc3::create(std::move(cart));
     case 7:
         return Axrom::create(std::move(cart));
     default:
