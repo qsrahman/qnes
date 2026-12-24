@@ -11,11 +11,11 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.4 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
-frame, and into RGB), and NROM cartridges are in.
+frame, and into RGB), and NROM cartridges are in, with `qnes_dump` to write a frame as a PPM.
 The blargg `ppu_vbl_nmi` gate runs with `QNES_BLARGG_DIR` (the ten ROMs are kept outside the
 repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open decisions).
 `ONBOARDING.md` walks through what exists.
@@ -80,7 +80,7 @@ repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open d
   test and a rendered frame; blargg `sprite_hit_tests` as the optional external gate.
 - [x] **4.4 — Palette and output:** The 64-color palette to RGB, emphasis bits, greyscale; a frame
   buffer owned by the caller. **Gate:** Palette tests.
-- [ ] **4.5 — Image dump runner:** A frontend that runs N frames of a ROM and writes the last one as
+- [x] **4.5 — Image dump runner:** A frontend that runs N frames of a ROM and writes the last one as
   a PPM. The first way to see a game. **Gate:** Run a ROM, inspect the image by eye.
 
 ### 5. DMA, input and interrupts

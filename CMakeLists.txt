@@ -51,6 +51,12 @@ target_compile_definitions(qnes_core PRIVATE VERSION="${PROJECT_VERSION}")
 target_compile_options(qnes_core PRIVATE ${QNES_WARNING_FLAGS})
 target_link_libraries(qnes_core PUBLIC m6502)
 
+if(PROJECT_IS_TOP_LEVEL)
+    add_executable(qnes_dump tools/dump.cpp)
+    target_compile_options(qnes_dump PRIVATE ${QNES_WARNING_FLAGS})
+    target_link_libraries(qnes_dump PRIVATE qnes_core)
+endif()
+
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     add_executable(qnes_tests
         tests/test_main.cpp

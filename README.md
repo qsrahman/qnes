@@ -5,7 +5,8 @@ sibling `mos65xx` library (`../mos65xx`, with `decimal_disabled` set); everythin
 here.
 
 The window frontend uses wxWidgets (optional, built only when found). Status: the CPU, PPU
-timing and registers, and NROM cartridges work and are tested; nothing is drawn yet. `PLAN.md` lists
+timing and registers, the picture (background, sprites, colors) and NROM cartridges work and are
+tested; there is no window or sound yet, and no controller, so games do not run far. `PLAN.md` lists
 the steps and where they stand; `AGENTS.md` says how work on it is done.
 
 ## Build
@@ -22,3 +23,9 @@ somewhere else. To also compare the CPU with nestest, configure with
 them. `-DQNES_BLARGG_DIR=<dir>` adds one CTest test for each blargg `.nes` ROM in a directory (the
 `ppu_vbl_nmi` singles, for now). The default build needs no network and no libraries beyond a C and a C++ compiler (the CPU
 library is C).
+
+`qnes_dump` runs a ROM and writes a frame as an image, the way to see what is drawn so far:
+
+```sh
+build/qnes_dump game.nes 120 out.ppm   # the picture after 120 frames, as a binary PPM
+```

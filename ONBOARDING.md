@@ -30,6 +30,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
+| `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
 | `tests/blargg.cpp` | The optional runner for blargg's test ROMs, its own executable |
 | `tests/test_common.h` | The `CHECK` macro, the `board()` helper that builds an NROM board around a program, and the `TEST` macro and the registry |
@@ -300,6 +301,14 @@ dot, compares them with the CPU's registers, the cycle count and the `Ppu`'s lin
 instruction, and runs one instruction with `Console::step_instruction`. The disassembly is not compared. The first difference ends
 the run with both lines printed. At the end the ROM's own verdict, `$02` (official opcodes) and
 `$03` (unofficial ones), must be zero. Exit status: 0 for a match, 1 for a mismatch, 2 for bad input.
+
+## The image dump (`tools/dump.cpp`)
+
+`qnes_dump rom.nes frames out.ppm` builds a `Console` from an NROM image and ticks it until the beam
+has left the visible lines `frames` times (the scanline goes from below 240 to 240 or more), then
+writes `copy_rgb` of the PPU's frame as a binary PPM (`P6`, 256 x 240). No controller yet, so it
+shows what a game draws by itself. Exit status 0, or 2 for bad input. Not covered by a CTest test:
+it is checked by looking at the image of a ROM.
 
 ## The blargg runner (`tests/blargg.cpp`)
 
