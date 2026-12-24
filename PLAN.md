@@ -109,7 +109,7 @@ the rest; the numbers stay as they are.
 
 ### 7. Audio
 
-- [ ] **7.1 — APU frame counter and length/envelope units; pulse channels.**
+- [x] **7.1 — APU frame counter and length/envelope units; pulse channels.**
   **Gate:** Register and sequencing tests.
 - [ ] **7.2 — Triangle and noise.** **Gate:** Output sequence tests.
 - [ ] **7.3 — DMC and its DMA** (cycle stealing through RDY, including its interaction with
@@ -206,6 +206,25 @@ the rest; the numbers stay as they are.
   value the ROM holds, so they work without. A bank number past the ROM wraps and the power-on bank
   is 0: not stated. AxROM bit 4 clear is CIRAM A, as the wiki does not say which is which. NES 2.0
   submappers are not read (the loader refuses NES 2.0).
+- APU frame counter and pulse channels (step 7.1), from the wiki's APU, APU Frame Counter, APU Pulse,
+  APU Envelope and APU Length Counter pages. Stated: the step numbers (in APU cycles; here doubled
+  to CPU cycles, plus one for the quarter and half frame clocks, which the page says come a cycle
+  late), the frame flag set on three cycles of the 4-step mode only with inhibit clear and never in
+  5-step mode, the `$4015` read clearing it, a `$4017` write with bit 7 clocking both units, the
+  `$4017` effect 3 or 4 CPU cycles after the write, the waveforms, the length table, the envelope and
+  sweep algorithms, pulse 1's one's complement negate, the mutes. Chosen, not stated: which CPU
+  cycle parity gets the 3-cycle delay (an even cycle count here, as the page says only "during an
+  APU cycle"); the clocks of a `$4017` write with bit 7 come at the delayed reset, not at the write;
+  the timer starts at 0 and the phase resets to 0 on a `$4003` write; the sweep divider, a divider
+  reloading on a write to `$4001`; power-on state is all zero, with the frame counter in 4-step mode,
+  uninhibited, counting from the console's first cycle ($4017 and $4015 are not written at power-on:
+  the wiki does not give their power-on value); a read of `$4015` leaves bit 5 as the data bus has
+  it and does not load the bus. Not modeled: a flag set on the very cycle of a `$4015` read being
+  kept (the page says it reads 1 and is not cleared; here the read clears it and the next cycle's
+  set puts it back, which is the same for the cycles after the first), the length counter and
+  sweep reloading on the cycle of a half-frame clock, the pulse channels' output (that is, no mixer
+  or sound yet: step 7.4), and the sweep's clamp of a negative target, which no register value can
+  reach. Famiclone duty tables are not modeled.
 - OAM DMA (step 5.2): the wiki says the DMA is 513 or 514 cycles, 514 when the halt lands on the
   other half of the APU clock, and that this half is random at power-on and is not "odd or even CPU
   cycle". Here a write on an odd CPU cycle number (as `m6502_cycle_info_t::cycle` counts) takes 514.

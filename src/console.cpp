@@ -24,6 +24,7 @@ Console::Console(std::unique_ptr<Mapper> mapper)
       cycle_bus_(*this),
       cpu_(cycle_bus_, ricoh_2a03_config()) {
     add_irq_source(*mapper_);
+    add_irq_source(bus_.apu());
     cpu_.reset();  // power-on is a reset
 }
 
@@ -95,6 +96,7 @@ void Console::run_dots() {
         ppu_.tick();
         cpu_.set_nmi(ppu_.nmi_line());
     }
+    bus_.apu().tick();
     bool irq = false;
 
     for (const IrqSource* source : irq_sources_) {

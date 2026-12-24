@@ -44,6 +44,7 @@ add_library(qnes_core STATIC
     src/mmc1.cpp
     src/mmc3.cpp
     src/mapper.cpp
+    src/apu.cpp
     src/cpu_bus.cpp
     src/console.cpp
     src/ppu.cpp
@@ -74,6 +75,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_controller.cpp
         tests/test_keypad.cpp
         tests/test_console.cpp
+        tests/test_apu.cpp
         tests/test_dma.cpp
         tests/test_irq.cpp
         tests/test_ines.cpp

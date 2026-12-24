@@ -13,6 +13,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/irq_source.h` | `IrqSource`, what an IRQ-raising device implements for `Console::add_irq_source` |
 | `include/controller.h` | `Controller`, a standard controller's shift register, and the `button::` bits |
+| `include/apu.h`, `src/apu.cpp` | `Apu`: the frame counter, `$4015` and `$4017`, and `Pulse`, one of the two square channels |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
@@ -41,6 +42,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_discrete.cpp` | UxROM, CNROM and AxROM, through `make_mapper` |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
+| `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, and the pulse channels' length, envelope, sweep and waveform |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
@@ -108,7 +110,9 @@ the data bus, and refers to the cartridge's `Mapper`. `read` and `write` choose 
 | `$0000`-`$1FFF` | RAM at `address & $7FF` | RAM at `address & $7FF` |
 | `$2000`-`$3FFF` | `Ppu::read_register(address & 7)` | `Ppu::write_register(address & 7, value)` |
 | `$4016`, `$4017` | The controller in port 1 or 2 (`Controller::read`) in bit 0, the bus in bits 7-5 | `$4016` bit 0 is the strobe of both controllers |
-| the rest of `$4000`-`$401F` | APU and I/O: a placeholder, so open bus | ignored here; `Console` sees `$4014` |
+| `$4015` | `Apu::read_status` (clears the frame flag), bit 5 from the bus, which it does not load | `Apu::write` |
+| `$4000`-`$4013`, `$4017` | `$4017` reads as the controller above; the rest, open bus | `Apu::write` |
+| the rest of `$4000`-`$401F` | I/O: open bus | ignored here; `Console` sees `$4014` |
 | `$4020`-`$FFFF` | `Mapper::cpu_read`, or open bus if it answers nothing | `Mapper::cpu_write` |
 
 Open bus is one byte, `data_bus_`: a read that something drives loads it with the value, and a read
@@ -116,7 +120,7 @@ of nothing returns it unchanged. A write loads it with the written value too, wh
 wiki's open bus page does not say that for writes; the CPU does drive the bus then, so it is
 modeled, and the blargg tests will tell.) This is also why `LDA $5000` reads `$50`: the operand
 fetch of the address's high byte was the last access. A read of the PPU returns the PPU's own I/O
-bus latch, not the CPU's, and that value then goes onto the CPU's bus; the APU placeholder returns the
+bus latch, not the CPU's, and that value then goes onto the CPU's bus; the unused I/O addresses return the
 CPU's latch. RAM starts as zero, though the real RAM's contents are undefined. The access kind is ignored, so dummy
 reads reach the bus as they should. `peek(address)` is a read with no effects, for a debugger or a
 test that watches memory (the blargg runner reads `$6000` with it): RAM and the cartridge answer, and
@@ -126,7 +130,7 @@ The controllers (`controller.h`): `CpuBus` owns two `Controller`s, reached with 
 (and `Console::controller(port)`); the caller sets the held buttons with `set_buttons`, a mask of
 `button::` bits in the order of the serial reads (A, B, Select, Start, Up, Down, Left, Right). A write
 to `$4016` sets the strobe of both from bit 0 (bits 1-2, the expansion port's latches, are ignored;
-`$4017` writes are the APU's and do nothing here). While the strobe is high the register follows the
+`$4017` writes are the APU's). While the strobe is high the register follows the
 buttons and a read gives A without shifting; after it falls a read gives the next bit and shifts a 1
 in behind, so a ninth read and on give 1, as official controllers do. A read of `$4016` or `$4017`
 is that bit 0 with bits 4-1 clear (a standard controller drives only D0) and bits 7-5 from the data
@@ -277,6 +281,30 @@ With rendering on, on each visible line:
   `$2000`, `$2001`, `$2005` and `$2006` (the wiki gives only the cycle count, not a dot), and the
   power-on values the wiki calls random (the flag starts clear here).
 
+### `Apu` (`src/apu.cpp`)
+
+`CpuBus` owns one (`CpuBus::apu()`) and `run_dots`, once per CPU cycle after the bus access, calls
+`Apu::tick`. Registers: `write(address, value)` takes `$4000`-`$4013`, `$4015` and `$4017`; only
+`$4000`-`$4007` and the two pulse enables are used so far. `read_status` is `$4015` (bits 0-1 the
+pulse length counters, bit 6 the frame flag, which it clears); `peek_status` does not clear.
+The frame counter counts CPU cycles since its reset in `frame_cycle_` and acts at the cycles listed
+at the top of `apu.cpp`: quarter-frame clocks (the envelopes) and half-frame clocks (the length
+counters and sweeps), and in 4-step mode the flag. A `$4017` write sets the mode and inhibit at once
+(inhibit also clears the flag) and resets the counter 3 or 4 cycles later by `cycles_`'s parity
+(`reset_delay_`); a reset into 5-step mode makes a quarter and a half clock. The flag is `Apu`'s
+`irq_asserted`. `$4015` writes call `Pulse::set_enabled`.
+
+`Pulse` is one square channel. `write(reg, value)` takes `$4000`+reg: the duty, halt/loop,
+constant-volume and volume bits, the sweep byte, the timer low byte, and the length index with the
+timer high bits (which also loads the length counter if enabled, restarts the envelope and sets the
+sequencer step to 0). `clock_timer` is called every other CPU cycle; the timer counts `period_`
+down and steps the sequencer through the duty table from 7 to 0. `clock_quarter_frame` runs the
+envelope; `clock_half_frame` the length counter and then the sweep, whose target is the period
+shifted, added or negated (pulse 1's negate is one more, a one's complement). `output()` is 0 when
+the duty bit is low, the length counter is 0, or the channel is muted (period under 8, or target over
+`$7FF`), else the constant volume or the envelope's decay, 0-15. Nothing reads `output()` yet: the
+mixer is step 7.4.
+
 ### `Console` (`src/console.cpp`)
 
 The machine so far: it owns the cartridge (a `Mapper` it is given), the `Ppu`, the `CpuBus` that
@@ -293,7 +321,7 @@ button does not stop the PPU.
 
 IRQ: a device that can raise the CPU's IRQ implements `IrqSource::irq_asserted` (a level, held until
 the program acknowledges the device) and is registered with `Console::add_irq_source`; the cartridge
-is, always (`Mapper` is an `IrqSource`, false unless it overrides), and nothing else yet. `run_dots`, after the three dots, sets the CPU's IRQ line to the OR of all sources, so what a
+is, always (`Mapper` is an `IrqSource`, false unless it overrides), and so is the `Apu` (its frame interrupt). `run_dots`, after the three dots, sets the CPU's IRQ line to the OR of all sources, so what a
 source says in a cycle is what the CPU polls at its end, as for NMI.
 
 OAM DMA: `CycleBus::write` notes a write to `$4014` (`CpuBus` itself ignores it) with the page.
@@ -516,6 +544,43 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_cpu_takes_an_irq_while_the_line_is_held_and_not_after` | The handler re-enters while held, stops once cleared |
 | `a_pulse_of_one_cycle_gives_one_irq_if_it_is_seen` | A short pulse that the CPU's poll sees gives exactly one entry |
 | `the_i_flag_masks_the_line` | Held through SEI, no entry; taken after CLI |
+| `four_step_quarter_frame_clocks_fall_at_7457_14913_22371_and_29829` | The envelope's decay level steps at each of the four cycles |
+| `four_step_half_frame_clocks_fall_at_14913_and_29829` | The length counter drops at those two |
+| `the_four_step_sequence_repeats_every_29830_cycles` | `frame_cycle` wraps; the next frame clocks again |
+| `the_frame_interrupt_flag_is_set_at_29828_29829_and_29830` | Clear at 29827, set at 29828, held as a level |
+| `a_status_read_clears_the_flag_but_the_flag_is_set_again_over_the_next_two_cycles` | A read at 29828 clears; the two following cycles set it again; then it stays clear |
+| `peeking_at_the_status_does_not_clear_the_flag` | `peek_status` twice |
+| `inhibit_stops_the_flag_and_clears_it` | A `$4017` write with bit 6 clears at once and no flag follows; clearing it brings the flag back |
+| `the_flag_comes_again_every_frame_once_acknowledged` | A second frame sets it again |
+| `five_step_mode_has_no_flag_and_clocks_at_7457_14913_22371_and_37281` | The reset's own clocks, the steps, the gap at 29829, the extra clock at 37281, never a flag |
+| `in_five_step_mode_the_sequence_is_37282_cycles` | `frame_cycle` wraps at 37282 |
+| `a_4017_write_resets_the_counter_3_or_4_cycles_later_by_parity` | Even and odd cycle counts at the write |
+| `a_4017_write_with_bit_7_clocks_both_units_at_the_reset` | The length counter drops at the reset, not at the write |
+| `the_length_table_has_the_wikis_32_entries` | Every index, on both channels |
+| `a_disabled_channel_ignores_its_length_load_and_a_cleared_enable_empties_it` | And enabling again does not give it back |
+| `the_status_bits_follow_each_channels_length_counter` | Bit 0 pulse 1, bit 1 pulse 2 |
+| `the_halt_flag_stops_the_length_counter` | 40,000 cycles with it, then without |
+| `the_length_counter_stops_at_zero` | A load of 2, three frames |
+| `constant_volume_is_the_output_and_the_envelope_decays_otherwise` | `output()` for each, and the divider period V+1 |
+| `the_envelope_loops_to_15_with_the_halt_flag_and_stops_at_0_without` | 16 quarter clocks with V = 0 |
+| `a_write_to_the_high_period_register_restarts_the_envelope` | The decay level returns to 15 |
+| `the_duty_waveforms_come_out_as_the_wiki_gives_them` | All four, step by step, 17 timer clocks apart |
+| `the_sequencer_steps_every_period_plus_1_apu_cycles` | The one high entry of duty 0 lasts 18 CPU cycles at period 8 |
+| `a_period_under_8_silences_the_channel` | 7 is silent, 8 sounds |
+| `negate_adds_the_ones_complement_on_pulse_1_and_the_twos_complement_on_pulse_2` | The new period after one sweep clock |
+| `a_sweep_that_adds_raises_the_period_by_period_shifted` | `$100` to `$140` |
+| `the_sweep_divider_runs_period_plus_1_half_frames_and_reloads_on_a_write` | Divider period 2: changes at the 1st and 4th clocks |
+| `a_shift_of_0_or_a_disabled_sweep_never_changes_the_period` | Five half-frame clocks |
+| `a_target_above_7ff_silences_the_channel_and_blocks_the_update` | The period stays, the output is 0 |
+| `a_sweep_write_reloads_the_divider_at_the_next_half_frame` | A `$4001` write mid-count restarts the divider count |
+| `a_target_of_exactly_800_silences_but_7ff_does_not` | Periods `$3FF` and `$400` with shift 0 |
+| `a_length_counter_of_zero_silences_the_channel` | `set_enabled(false)` takes the output to 0 |
+| `a_period_high_write_restarts_the_sequencer_and_the_envelope_divider` | Back to step 0; the divider reloaded |
+| `status_reads_leave_bit_5_to_the_data_bus_and_do_not_load_it` | Through the bus: bit 5 from the latch, and the latch unchanged |
+| `a_4017_read_is_still_the_second_controller` | A button of controller 2 reads through `$4017` |
+| `register_writes_on_the_bus_reach_the_apu` | `$4007` and `$4015` |
+| `the_frame_interrupt_reaches_the_cpu_once_a_frame_when_it_is_acknowledged` | A handler that reads `$4015` and counts runs twice in two frames |
+| `with_the_inhibit_bit_set_the_cpu_is_never_interrupted` | `$4017` = `$40` then CLI: the handler never runs |
 | `a_dma_stalls_the_cpu_for_513_or_514_cycles_by_parity` | Two programs whose `STA $4014` fall on cycles of each parity: 513 held cycles on even, 514 on odd |
 | `the_program_resumes_after_the_dma_and_the_dots_kept_running` | 3 dots per held cycle; the instruction after the write then runs (LDX sets X) |
 | `the_page_is_copied_to_oam_from_oamaddr_and_wraps` | A RAM page with OAMADDR `$10`: 256 bytes in order with wrap, OAMADDR back at `$10` |

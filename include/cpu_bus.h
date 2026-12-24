@@ -1,6 +1,7 @@
 #ifndef CPU_BUS_H
 #define CPU_BUS_H
 
+#include <apu.h>
 #include <controller.h>
 #include <cpu.h>
 #include <mapper.h>
@@ -43,6 +44,9 @@ public:
     /* The controllers in ports 1 and 2 (`$4016` and `$4017`); the caller sets their buttons. */
     Controller& controller(unsigned port) { return controllers_[port]; }
 
+    /* The APU, which the bus owns with the RAM and the controllers; the console clocks it. */
+    Apu& apu() { return apu_; }
+
     /* The value now on the data bus. */
     std::uint8_t data_bus() const { return data_bus_; }
 
@@ -51,6 +55,7 @@ private:
     Ppu& ppu_;
     std::array<std::uint8_t, 2048> ram_{};  // zero at start; the real RAM's contents are undefined
     std::array<Controller, 2> controllers_{};
+    Apu apu_;
     std::uint8_t data_bus_ = 0;
 };
 

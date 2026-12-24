@@ -1,0 +1,666 @@
+/* The APU: its frame counter, the pulse channels' units, and its registers on the CPU bus. */
+#include <apu.h>
+#include <console.h>
+
+#include <cstdint>
+#include <memory>
+
+#include "test_common.h"
+
+namespace {
+
+using qnes::Apu;
+using qnes::Pulse;
+
+void tick(Apu& apu, unsigned cycles) {
+    for (unsigned i = 0; i < cycles; ++i) {
+        apu.tick();
+    }
+}
+
+/* Pulse 1 enabled, with a long length counter (254), envelope on, period 0x100. */
+void start_pulse_1(Apu& apu, std::uint8_t volume_byte = 0x00) {
+    apu.write(0x4015, 0x01);
+    apu.write(0x4000, volume_byte);
+    apu.write(0x4001, 0x08);  // sweep off, and negate so that it never mutes
+    apu.write(0x4002, 0x00);
+    apu.write(0x4003, 0x09);  // length index 1 (254), period high 1
+}
+
+/* The frame counter */
+
+TEST(four_step_quarter_frame_clocks_fall_at_7457_14913_22371_and_29829) {
+    Apu apu;
+
+    start_pulse_1(apu);  // envelope period 1 (V = 0): the decay level falls at each quarter clock
+    CHECK(apu.pulse(0).envelope_decay() == 0);
+    tick(apu, 7456);
+    CHECK(apu.pulse(0).envelope_decay() == 0);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).envelope_decay() == 15);  // the start flag: reload to 15
+    tick(apu, 14913 - 7457 - 1);
+    CHECK(apu.pulse(0).envelope_decay() == 15);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).envelope_decay() == 14);
+    tick(apu, 22371 - 14913 - 1);
+    CHECK(apu.pulse(0).envelope_decay() == 14);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).envelope_decay() == 13);
+    tick(apu, 29829 - 22371 - 1);
+    CHECK(apu.pulse(0).envelope_decay() == 13);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).envelope_decay() == 12);
+    return true;
+}
+
+TEST(four_step_half_frame_clocks_fall_at_14913_and_29829) {
+    Apu apu;
+
+    start_pulse_1(apu);
+    CHECK(apu.pulse(0).length_counter() == 254);
+    tick(apu, 14912);
+    CHECK(apu.pulse(0).length_counter() == 254);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).length_counter() == 253);
+    tick(apu, 29828 - 14913);
+    CHECK(apu.pulse(0).length_counter() == 253);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).length_counter() == 252);
+    return true;
+}
+
+TEST(the_four_step_sequence_repeats_every_29830_cycles) {
+    Apu apu;
+
+    start_pulse_1(apu);
+    tick(apu, 29829);
+    CHECK(apu.frame_cycle() == 29829);
+    tick(apu, 1);
+    CHECK(apu.frame_cycle() == 0);
+    tick(apu, 14913);
+    CHECK(apu.pulse(0).length_counter() == 254 - 2 - 1);  // the half clocks of both frames
+    return true;
+}
+
+TEST(the_frame_interrupt_flag_is_set_at_29828_29829_and_29830) {
+    Apu apu;
+
+    tick(apu, 29827);
+    CHECK(!apu.irq_asserted());
+    tick(apu, 1);
+    CHECK(apu.irq_asserted());
+    CHECK(apu.peek_status() == 0x40);
+    tick(apu, 5);
+    CHECK(apu.irq_asserted());  // a level: it stays until read or inhibited
+    return true;
+}
+
+TEST(a_status_read_clears_the_flag_but_the_flag_is_set_again_over_the_next_two_cycles) {
+    Apu apu;
+
+    tick(apu, 29828);
+    CHECK(apu.read_status() == 0x40);
+    CHECK(!apu.irq_asserted());
+    tick(apu, 1);
+    CHECK(apu.irq_asserted());  // 29829 sets it again, and 29830 once more
+    CHECK(apu.read_status() == 0x40);
+    tick(apu, 1);
+    CHECK(apu.irq_asserted());
+    CHECK(apu.read_status() == 0x40);
+    tick(apu, 1);
+    CHECK(!apu.irq_asserted());  // the counter wrapped: no more until the next frame
+    return true;
+}
+
+TEST(peeking_at_the_status_does_not_clear_the_flag) {
+    Apu apu;
+
+    tick(apu, 29900);
+    CHECK(apu.peek_status() == 0x40 && apu.peek_status() == 0x40 && apu.irq_asserted());
+    return true;
+}
+
+TEST(inhibit_stops_the_flag_and_clears_it) {
+    Apu apu;
+
+    tick(apu, 29900);
+    CHECK(apu.irq_asserted());
+    apu.write(0x4017, 0x40);
+    CHECK(!apu.irq_asserted());  // at once, not after the 3 or 4 cycles
+    tick(apu, 70000);
+    CHECK(!apu.irq_asserted());
+    apu.write(0x4017, 0x00);
+    tick(apu, 29830 + 8);
+    CHECK(apu.irq_asserted());
+    return true;
+}
+
+TEST(the_flag_comes_again_every_frame_once_acknowledged) {
+    Apu apu;
+
+    tick(apu, 29900);
+    (void)apu.read_status();
+    tick(apu, 29830 - 29900 % 29830 + 29830 - 70);  // to just before the second frame's flag
+    (void)apu.read_status();
+    CHECK(!apu.irq_asserted());
+    tick(apu, 200);
+    CHECK(apu.irq_asserted());
+    return true;
+}
+
+TEST(five_step_mode_has_no_flag_and_clocks_at_7457_14913_22371_and_37281) {
+    Apu apu;
+
+    start_pulse_1(apu);
+    apu.write(0x4017, 0x80);
+    tick(apu, 3);  // the write's delay, and the clocks it makes at once
+    CHECK(apu.pulse(0).length_counter() == 253);  // a half-frame clock
+    CHECK(apu.pulse(0).envelope_decay() == 15);   // and a quarter one: the start flag
+    tick(apu, 7457);
+    CHECK(apu.pulse(0).envelope_decay() == 14);
+    tick(apu, 14913 - 7457);
+    CHECK(apu.pulse(0).length_counter() == 252);
+    tick(apu, 29829 - 14913);  // where the 4-step mode would clock again
+    CHECK(apu.pulse(0).length_counter() == 252 && !apu.irq_asserted());
+    tick(apu, 37281 - 29829 - 1);
+    CHECK(apu.pulse(0).length_counter() == 252);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).length_counter() == 251);
+    tick(apu, 1000);
+    CHECK(!apu.irq_asserted());
+    return true;
+}
+
+TEST(in_five_step_mode_the_sequence_is_37282_cycles) {
+    Apu apu;
+
+    apu.write(0x4017, 0x80);
+    tick(apu, 3);
+    tick(apu, 37281);
+    CHECK(apu.frame_cycle() == 37281);
+    tick(apu, 1);
+    CHECK(apu.frame_cycle() == 0);
+    return true;
+}
+
+TEST(a_4017_write_resets_the_counter_3_or_4_cycles_later_by_parity) {
+    for (unsigned lead : {10U, 11U}) {
+        Apu apu;
+
+        tick(apu, lead);
+        apu.write(0x4017, 0x00);
+        const unsigned delay = lead % 2 == 0 ? 3 : 4;
+
+        tick(apu, delay - 1);
+        CHECK(apu.frame_cycle() == lead + delay - 1);
+        tick(apu, 1);
+        CHECK(apu.frame_cycle() == 0);
+        tick(apu, 5);
+        CHECK(apu.frame_cycle() == 5);
+    }
+    return true;
+}
+
+TEST(a_4017_write_with_bit_7_clocks_both_units_at_the_reset) {
+    Apu apu;
+
+    start_pulse_1(apu);
+    apu.write(0x4017, 0x80);
+    tick(apu, 2);
+    CHECK(apu.pulse(0).length_counter() == 254);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).length_counter() == 253);
+    return true;
+}
+
+/* The pulse channels */
+
+TEST(the_length_table_has_the_wikis_32_entries) {
+    const std::uint8_t expected[32] = {10, 254, 20, 2,  40, 4,  80, 6,  160, 8,  60,
+                                       10, 14,  12, 26, 14, 12, 16, 24, 18,  48, 20,
+                                       96, 22,  192, 24, 72, 26, 16, 28, 32,  30};
+
+    for (unsigned i = 0; i < 32; ++i) {
+        Apu apu;
+
+        apu.write(0x4015, 0x01);
+        apu.write(0x4003, static_cast<std::uint8_t>(i << 3));
+        CHECK(apu.pulse(0).length_counter() == expected[i]);
+        apu.write(0x4015, 0x02);
+        apu.write(0x4007, static_cast<std::uint8_t>(i << 3));
+        CHECK(apu.pulse(1).length_counter() == expected[i]);
+    }
+    return true;
+}
+
+TEST(a_disabled_channel_ignores_its_length_load_and_a_cleared_enable_empties_it) {
+    Apu apu;
+
+    apu.write(0x4003, 0x08);  // not enabled yet
+    CHECK(apu.pulse(0).length_counter() == 0 && apu.peek_status() == 0);
+    apu.write(0x4015, 0x01);
+    CHECK(apu.pulse(0).length_counter() == 0);  // enabling does not load
+    apu.write(0x4003, 0x08);
+    CHECK(apu.pulse(0).length_counter() == 254 && apu.peek_status() == 0x01);
+    apu.write(0x4015, 0x00);
+    CHECK(apu.pulse(0).length_counter() == 0 && apu.peek_status() == 0);
+    apu.write(0x4015, 0x01);
+    CHECK(apu.pulse(0).length_counter() == 0);  // it is not given back
+    return true;
+}
+
+TEST(the_status_bits_follow_each_channels_length_counter) {
+    Apu apu;
+
+    apu.write(0x4015, 0x03);
+    apu.write(0x4003, 0x08);
+    CHECK(apu.peek_status() == 0x01);
+    apu.write(0x4007, 0x08);
+    CHECK(apu.peek_status() == 0x03);
+    apu.write(0x4015, 0x01);
+    CHECK(apu.peek_status() == 0x01);
+    return true;
+}
+
+TEST(the_halt_flag_stops_the_length_counter) {
+    Apu apu;
+
+    start_pulse_1(apu, 0x20);  // halt, which is also the envelope's loop
+    tick(apu, 40000);
+    CHECK(apu.pulse(0).length_counter() == 254);
+    apu.write(0x4000, 0x00);
+    tick(apu, 29830);
+    CHECK(apu.pulse(0).length_counter() < 254);
+    return true;
+}
+
+TEST(the_length_counter_stops_at_zero) {
+    Apu apu;
+
+    apu.write(0x4015, 0x01);
+    apu.write(0x4003, 0x18);  // index 3: 2
+    tick(apu, 29830 * 3);
+    CHECK(apu.pulse(0).length_counter() == 0);
+    CHECK(apu.peek_status() == (0x40 | 0));
+    return true;
+}
+
+TEST(constant_volume_is_the_output_and_the_envelope_decays_otherwise) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0xBF);  // duty 2, halt, constant volume, V = 15
+    pulse.write(1, 0x08);
+    pulse.write(2, 0x00);
+    pulse.write(3, 0x09);  // period 0x100
+    CHECK(pulse.output() == 0);  // duty 2 begins at entry 0, a low one
+    pulse.clock_timer();  // the timer starts at 0: the first clock steps to entry 7, a high one
+    CHECK(pulse.output() == 15);
+    pulse.write(0, 0xAA);  // duty 2, halt, no constant volume, V = 10: the decay level
+    pulse.clock_quarter_frame();  // the start flag set by the $4003 write: the level is 15
+    pulse.write(3, 0x09);         // restarts the sequencer at entry 0
+    pulse.clock_quarter_frame();
+    for (unsigned i = 0; i < 0x101; ++i) {
+        pulse.clock_timer();  // the timer runs 0x100 down, then the step to entry 7
+    }
+    CHECK(pulse.envelope_decay() == 15 && pulse.output() == 15);
+    for (unsigned i = 0; i < 11; ++i) {
+        pulse.clock_quarter_frame();  // the divider has period 11
+    }
+    CHECK(pulse.envelope_decay() == 14 && pulse.output() == 14);
+    return true;
+}
+
+TEST(the_envelope_loops_to_15_with_the_halt_flag_and_stops_at_0_without) {
+    Pulse looping(true);
+    Pulse stopping(true);
+
+    for (Pulse* pulse : {&looping, &stopping}) {
+        pulse->set_enabled(true);
+        pulse->write(0, pulse == &looping ? 0x20 : 0x00);  // V = 0: a step each quarter clock
+        pulse->write(3, 0x08);
+        pulse->clock_quarter_frame();  // start
+    }
+    for (unsigned i = 0; i < 15; ++i) {
+        looping.clock_quarter_frame();
+        stopping.clock_quarter_frame();
+    }
+    CHECK(looping.envelope_decay() == 0 && stopping.envelope_decay() == 0);
+    looping.clock_quarter_frame();
+    stopping.clock_quarter_frame();
+    CHECK(looping.envelope_decay() == 15);
+    CHECK(stopping.envelope_decay() == 0);
+    return true;
+}
+
+TEST(a_write_to_the_high_period_register_restarts_the_envelope) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0x03);
+    pulse.write(3, 0x08);
+    pulse.clock_quarter_frame();
+    for (unsigned i = 0; i < 4; ++i) {
+        pulse.clock_quarter_frame();
+    }
+    CHECK(pulse.envelope_decay() == 14);
+    pulse.write(3, 0x08);
+    pulse.clock_quarter_frame();
+    CHECK(pulse.envelope_decay() == 15);
+    return true;
+}
+
+/* The waveform: the sequencer reads the stored table from entry 0, then 7 down to 1. */
+TEST(the_duty_waveforms_come_out_as_the_wiki_gives_them) {
+    const std::uint8_t waveform[4][8] = {{0, 1, 0, 0, 0, 0, 0, 0},
+                                         {0, 1, 1, 0, 0, 0, 0, 0},
+                                         {0, 1, 1, 1, 1, 0, 0, 0},
+                                         {1, 0, 0, 1, 1, 1, 1, 1}};
+
+    for (unsigned duty = 0; duty < 4; ++duty) {
+        Pulse pulse(true);
+
+        pulse.set_enabled(true);
+        pulse.write(0, static_cast<std::uint8_t>((duty << 6) | 0x30 | 0x0F));  // halt, constant 15
+        pulse.write(1, 0x08);
+        pulse.write(2, 0x10);  // period 16
+        pulse.write(3, 0x08);
+        for (unsigned step = 0; step < 8; ++step) {
+            /* The timer starts at 0, so the first step comes at once; the rest take 16 + 1. */
+            for (unsigned i = 0; i < (step == 0 ? 0U : step == 1 ? 1U : 17U); ++i) {
+                pulse.clock_timer();
+            }
+            CHECK((pulse.output() != 0) == (waveform[duty][step] != 0));
+        }
+    }
+    return true;
+}
+
+TEST(the_sequencer_steps_every_period_plus_1_apu_cycles) {
+    Apu apu;
+
+    apu.write(0x4015, 0x01);
+    apu.write(0x4000, 0x3F);  // duty 0, halt, constant 15
+    apu.write(0x4001, 0x08);
+    apu.write(0x4002, 0x08);  // period 8
+    apu.write(0x4003, 0x08);
+    unsigned high_run = 0;
+    unsigned longest = 0;
+
+    for (unsigned cycle = 0; cycle < 400; ++cycle) {
+        apu.tick();
+        if (apu.pulse(0).output() != 0) {
+            ++high_run;
+            longest = high_run > longest ? high_run : longest;
+        } else {
+            high_run = 0;
+        }
+    }
+    CHECK(longest == 2 * (8 + 1));  // the one high entry lasts 9 APU cycles, 18 CPU cycles
+    return true;
+}
+
+TEST(a_period_under_8_silences_the_channel) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0xBF);
+    pulse.write(1, 0x08);
+    pulse.write(2, 0x07);
+    pulse.write(3, 0x08);
+    for (unsigned i = 0; i < 100; ++i) {
+        pulse.clock_timer();
+        CHECK(pulse.output() == 0);
+    }
+    pulse.write(2, 0x08);
+    bool heard = false;
+
+    for (unsigned i = 0; i < 100; ++i) {
+        pulse.clock_timer();
+        heard = heard || pulse.output() != 0;
+    }
+    CHECK(heard);
+    return true;
+}
+
+/* The sweep */
+
+TEST(negate_adds_the_ones_complement_on_pulse_1_and_the_twos_complement_on_pulse_2) {
+    Pulse one(true);
+    Pulse two(false);
+
+    for (Pulse* pulse : {&one, &two}) {
+        pulse->set_enabled(true);
+        pulse->write(0, 0x3F);
+        pulse->write(1, 0x89);  // enabled, period 0, negate, shift 1
+        pulse->write(2, 0x00);
+        pulse->write(3, 0x09);  // period 0x100
+        pulse->clock_half_frame();
+    }
+    CHECK(one.period() == 0x100 - 0x80 - 1);
+    CHECK(two.period() == 0x100 - 0x80);
+    return true;
+}
+
+TEST(a_sweep_that_adds_raises_the_period_by_period_shifted) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0x3F);
+    pulse.write(1, 0x82);  // enabled, add, shift 2
+    pulse.write(2, 0x00);
+    pulse.write(3, 0x09);  // 0x100
+    pulse.clock_half_frame();
+    CHECK(pulse.period() == 0x140);
+    return true;
+}
+
+TEST(the_sweep_divider_runs_period_plus_1_half_frames_and_reloads_on_a_write) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0x3F);
+    pulse.write(1, 0xA2);  // enabled, divider period 2, add, shift 2
+    pulse.write(2, 0x00);
+    pulse.write(3, 0x09);
+    pulse.clock_half_frame();  // the divider is 0: the period changes, and the divider loads 2
+    CHECK(pulse.period() == 0x140);
+    pulse.clock_half_frame();  // 1
+    pulse.clock_half_frame();  // 0
+    CHECK(pulse.period() == 0x140);
+    pulse.clock_half_frame();  // at 0 again: the period changes by the new period shifted
+    CHECK(pulse.period() == 0x140 + (0x140 >> 2));
+    return true;
+}
+
+TEST(a_shift_of_0_or_a_disabled_sweep_never_changes_the_period) {
+    Pulse zero(true);
+    Pulse off(true);
+
+    for (Pulse* pulse : {&zero, &off}) {
+        pulse->set_enabled(true);
+        pulse->write(0, 0x3F);
+        pulse->write(1, pulse == &zero ? 0x80 : 0x02);  // enabled with shift 0; disabled
+        pulse->write(2, 0x00);
+        pulse->write(3, 0x09);
+        for (unsigned i = 0; i < 5; ++i) {
+            pulse->clock_half_frame();
+        }
+        CHECK(pulse->period() == 0x100);
+    }
+    return true;
+}
+
+TEST(a_target_above_7ff_silences_the_channel_and_blocks_the_update) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0xBF);
+    pulse.write(1, 0x80);  // enabled, add, shift 0: the target is twice the period
+    pulse.write(2, 0x00);
+    pulse.write(3, 0x0D);  // 0x500: target 0xA00
+    for (unsigned i = 0; i < 300; ++i) {
+        pulse.clock_timer();
+        CHECK(pulse.output() == 0);
+    }
+    pulse.clock_half_frame();
+    pulse.clock_half_frame();
+    CHECK(pulse.period() == 0x500);
+    return true;
+}
+
+TEST(a_sweep_write_reloads_the_divider_at_the_next_half_frame) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0x3F);
+    pulse.write(1, 0xB2);  // enabled, divider period 3, add, shift 2
+    pulse.write(2, 0x00);
+    pulse.write(3, 0x09);
+    pulse.clock_half_frame();  // changes the period and loads the divider with 3
+    pulse.clock_half_frame();  // 2
+    CHECK(pulse.period() == 0x140);
+    pulse.write(1, 0xB2);      // again: the reload flag is set, though the divider is not 0
+    pulse.clock_half_frame();  // reloads (no change)
+    pulse.clock_half_frame();  // 2
+    pulse.clock_half_frame();  // 1
+    pulse.clock_half_frame();  // 0
+    CHECK(pulse.period() == 0x140);
+    pulse.clock_half_frame();  // at 0
+    CHECK(pulse.period() > 0x140);
+    return true;
+}
+
+TEST(a_target_of_exactly_800_silences_but_7ff_does_not) {
+    for (unsigned period : {0x3FFU, 0x400U}) {
+        Pulse pulse(true);
+
+        pulse.set_enabled(true);
+        pulse.write(0, 0xBF);  // duty 2, halt, constant volume 15
+        pulse.write(1, 0x00);  // add, shift 0: the target is twice the period
+        pulse.write(2, static_cast<std::uint8_t>(period & 0xFF));
+        pulse.write(3, static_cast<std::uint8_t>(0x08 | (period >> 8)));
+        pulse.clock_timer();  // to entry 7 of duty 2, a high one
+        CHECK((pulse.output() != 0) == (period == 0x3FF));
+    }
+    return true;
+}
+
+TEST(a_length_counter_of_zero_silences_the_channel) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0xBF);
+    pulse.write(1, 0x08);
+    pulse.write(2, 0x20);
+    pulse.write(3, 0x18);  // length 2
+    pulse.clock_timer();
+    CHECK(pulse.output() == 15);
+    pulse.set_enabled(false);
+    CHECK(pulse.output() == 0);
+    return true;
+}
+
+TEST(a_period_high_write_restarts_the_sequencer_and_the_envelope_divider) {
+    Pulse pulse(true);
+
+    pulse.set_enabled(true);
+    pulse.write(0, 0x93);  // duty 2, constant volume 3
+    pulse.write(1, 0x08);
+    pulse.write(2, 0x20);
+    pulse.write(3, 0x08);
+    pulse.clock_timer();  // entry 7 of duty 2
+    CHECK(pulse.output() == 3);
+    pulse.write(3, 0x08);  // back to entry 0, a low one
+    CHECK(pulse.output() == 0);
+    pulse.write(0, 0x83);  // the envelope, V = 3: the divider counts 4
+    pulse.clock_quarter_frame();  // the start flag: decay 15, the divider loads 3
+    for (unsigned i = 0; i < 3; ++i) {
+        pulse.clock_quarter_frame();
+        CHECK(pulse.envelope_decay() == 15);
+    }
+    pulse.clock_quarter_frame();
+    CHECK(pulse.envelope_decay() == 14);
+    return true;
+}
+
+/* The registers on the CPU bus, and the interrupt in the console */
+
+TEST(status_reads_leave_bit_5_to_the_data_bus_and_do_not_load_it) {
+    auto nrom = board({0xEA});
+    qnes::Console console(std::move(nrom));
+    qnes::CpuBus& bus = console.bus();
+
+    bus.write(0x0000, 0x20, qnes::Access::data);  // 0x20 on the data bus
+    CHECK((bus.read(0x4015, qnes::Access::data) & 0x20) == 0x20);
+    CHECK(bus.data_bus() == 0x20);
+    bus.write(0x0000, 0x00, qnes::Access::data);
+    CHECK((bus.read(0x4015, qnes::Access::data) & 0x20) == 0);
+    bus.write(0x0000, 0xFF, qnes::Access::data);
+    bus.write(0x4015, 0x01, qnes::Access::data);
+    bus.write(0x4003, 0x08, qnes::Access::data);
+    bus.write(0x0000, 0x00, qnes::Access::data);
+    CHECK(bus.read(0x4015, qnes::Access::data) == 0x01);  // the length counter, nothing else
+    CHECK(bus.data_bus() == 0x00);
+    return true;
+}
+
+TEST(a_4017_read_is_still_the_second_controller) {
+    auto nrom = board({0xEA});
+    qnes::Console console(std::move(nrom));
+    qnes::CpuBus& bus = console.bus();
+
+    console.controller(1).set_buttons(qnes::button::a);
+    bus.write(0x4016, 1, qnes::Access::data);
+    bus.write(0x4016, 0, qnes::Access::data);
+    CHECK((bus.read(0x4017, qnes::Access::data) & 1) == 1);
+    return true;
+}
+
+TEST(register_writes_on_the_bus_reach_the_apu) {
+    auto nrom = board({0xEA});
+    qnes::Console console(std::move(nrom));
+    qnes::CpuBus& bus = console.bus();
+
+    bus.write(0x4015, 0x02, qnes::Access::data);
+    bus.write(0x4007, 0x08, qnes::Access::data);
+    CHECK(bus.apu().pulse(1).length_counter() == 254);
+    bus.write(0x4017, 0x40, qnes::Access::data);
+    return true;
+}
+
+/* LDA $4015; INC $10; RTI: acknowledges the interrupt and counts it. */
+std::unique_ptr<qnes::Console> console_with_irq_handler(bool inhibit) {
+    const std::uint8_t first = inhibit ? 0xA9 : 0x58;  // LDA #$40 ... or CLI
+    // inhibit: LDA #$40; STA $4017; CLI; JMP *   else: CLI; JMP *
+    std::vector<std::uint8_t> program =
+        inhibit ? std::vector<std::uint8_t>{first, 0x40, 0x8D, 0x17, 0x40, 0x58, 0x4C, 0x06, 0x80}
+                : std::vector<std::uint8_t>{first, 0x4C, 0x01, 0x80};
+    auto nrom = board(program, {}, {0xAD, 0x15, 0x40, 0xE6, 0x10, 0x40});
+
+    return nrom ? std::make_unique<qnes::Console>(std::move(nrom)) : nullptr;
+}
+
+TEST(the_frame_interrupt_reaches_the_cpu_once_a_frame_when_it_is_acknowledged) {
+    auto console = console_with_irq_handler(false);
+
+    CHECK(console != nullptr);
+    for (unsigned i = 0; i < 29830 * 2 + 1000; ++i) {
+        (void)console->tick();
+    }
+    CHECK(console->bus().peek(0x0010) == 2);
+    return true;
+}
+
+TEST(with_the_inhibit_bit_set_the_cpu_is_never_interrupted) {
+    auto console = console_with_irq_handler(true);
+
+    CHECK(console != nullptr);
+    for (unsigned i = 0; i < 29830 * 3; ++i) {
+        (void)console->tick();
+    }
+    CHECK(console->bus().peek(0x0010) == 0);
+    return true;
+}
+
+}  // namespace
