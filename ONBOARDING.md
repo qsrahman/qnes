@@ -46,6 +46,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
+| `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
 | `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, the pulse channels' length, envelope, sweep and waveform, and the triangle and noise |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
@@ -53,6 +54,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_debugger.cpp` | The observer's accesses and cycle events, the breakpoints and the watchpoints, and that an idle debugger changes nothing |
 | `tests/test_state.cpp` | `StateIo`, the state file, and the console and every board saved and loaded back (with helpers that compare two consoles' bus traffic cycle by cycle and make a console run to another point to load into) |
 | `tests/test_mixer.cpp` | The mixer's levels, the resampler's means, the output filters, and samples from the `Apu` and the console |
+| `tests/test_save_files.cpp` | `SaveFiles`: the names, and reading and writing on a scratch folder (the test target includes `frontend/` for the header) |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
 | `frontend/audio.h`, `frontend/audio.cpp` | `AudioOutput`: plays the APU's samples through miniaudio; the only file that includes it |
@@ -571,13 +573,18 @@ it wraps the bytes in a `wxImage`, scales it with nearest-neighbor by the larges
 fits and draws it centered on black (see View, below). `Frame` owns the `Console` (null until a ROM is opened) and a
 `wxTimer` of 8 ms; on each tick `run` asks a `wxStopWatch` how many frames are due at 60.0988 a
 second, runs them with `Console::run_frame` (at most 4, dropping the rest if behind) and shows the
-last. `open` reads a file with `wxFile`, parses it as iNES, makes an `Nrom` and a new `Console`,
-and shows an error box if any of that fails. File > Open and a ROM path on the command line both
-end there. The battery RAM goes in `game.sav` beside `game.nes` (`load_battery` checks that the file exists first,
-as opening a missing one makes wxWidgets pop up an error): `open` reads it into the new console
-(a file of the wrong size is ignored), and `save_battery` writes it (to `game.sav.tmp`, then a
-rename, so a crash leaves the old save) when another ROM is opened, when the window closes and
-every 3600 frames, and writes nothing for a board without battery RAM.
+last. `open` reads the file (`SaveFiles::read`), parses it as iNES, makes the board with `make_mapper` and
+a new `Console`, and shows an error box if any of that fails. File > Open and a ROM path on the command line both
+end there. The files kept for a game are `SaveFiles` (`save_files.h`, no wxWidgets in it, so it has tests):
+it names them from the ROM's path and reads and writes them. `Frame` keeps one, `saves_`, which
+`open` points at the ROM's absolute path and Close ROM clears; paths pass between wxWidgets and
+`std::filesystem` as UTF-8 (`to_path`, `to_wx`), so a name that is not ASCII works. The battery RAM
+goes in `game.sav` beside `game.nes` (`SaveFiles::battery`): `open` reads it into the new console
+(`load_battery`; a missing file or one of the wrong size is ignored), and `save_battery` writes it
+(`SaveFiles::write_atomically`: to `game.sav.tmp`, then a rename, so a crash leaves the old save)
+when another ROM is opened, when the window closes and every 3600 frames, and writes nothing for a
+board without battery RAM. The constructor is three calls: `load_settings`, `build_menus` and
+`bind_events`.
 
 Sound: `Frame` owns an `AudioOutput` (`audio.h`), and `open` turns the new console's sampling on at
 its 48,000 Hz (`Apu::set_sample_rate`). At the end of each `run` the samples made are taken
@@ -616,10 +623,10 @@ reports why a ROM is refused by the `InesError` (NES 2.0, no PRG, truncated, no 
 mapper number a board is not built for.
 
 State and feedback: Machine > Save state (F5) and Load state (F7) write and read the current slot's
-file, `game.state1` to `game.state10` beside the ROM (`state_path`; the slot is picked in Machine >
+file, `game.state1` to `game.state10` beside the ROM (`SaveFiles::state`; the slot is picked in Machine >
 State slot or by F6 for the next, shown in the menu as "Slot 3 - 24 Dec 14:02" or "empty" from the
-file's time by `update_slot_labels` each time a menu opens, and kept in the settings), through `Console::save_state` and `load_state` (the same temporary file and rename as the
-battery RAM, `write_atomically`); a refused state says so and leaves the game as it was. Every such
+file's time by `update_slot_labels` each time a menu opens, and kept in the settings), through `Console::save_state` and `load_state` (written the same way as the
+battery RAM); a refused state says so and leaves the game as it was. Every such
 action, pause, reset and load puts a line in the status bar's first field with `say`, which a
 timer tick (`update_status`) takes down after 4 seconds, back to the game's name, board and mapper.
 The second field says No ROM, Running or Paused and the third the frames a second measured over the
@@ -698,6 +705,14 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_port_read_has_the_bus_in_bits_7_to_5_and_zeros_in_bits_4_to_1` | `$E1`, `$E0`, `$40`: the data bus above bit 0 |
 | `the_strobe_is_bit_0_only_and_a_write_to_4017_does_not_reach_the_controllers` | Bit 0 clear is no strobe; `$4017` writes change nothing |
 | `peek_does_not_shift_the_controller` | `peek` of `$4016` twice leaves A and B to read |
+| `the_files_are_named_for_the_rom_beside_it` | SaveFiles: `.sav`, `.resume`, `.state1` for slot 0 and `.state10` for slot 9, the stem, `clear` |
+| `only_the_last_extension_is_replaced_and_a_missing_one_is_added` | `game.v2.nes` gives `game.v2.state3`; `game` gives `game.sav` |
+| `a_name_that_is_not_ascii_is_kept_whole` | A name of two Chinese characters keeps them in the paths and the stem |
+| `what_is_written_is_read_back_and_a_second_write_replaces_it` | Round trip, a second write, no temporary left |
+| `a_temporary_left_by_a_crash_is_overwritten_not_appended_to` | A stale `a.sav.tmp` of 8 bytes does not leak into the next write |
+| `an_empty_file_is_a_file` | Zero bytes written and read, `exists` |
+| `a_file_that_is_not_there_or_not_a_file_cannot_be_read` | A missing file and a folder |
+| `a_write_that_fails_leaves_no_temporary_and_the_target_alone` | A folder in the target's place, and a missing directory |
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
 | `a_tap_shorter_than_a_frame_is_still_seen_once` | `sample` reports a press and release between frames once, a held key each time |
 | `a_key_that_is_not_bound_is_not_taken` | Unbound key: not taken, no buttons |

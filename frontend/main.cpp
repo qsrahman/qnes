@@ -13,7 +13,6 @@
 #include <wx/aboutdlg.h>
 #include <wx/config.h>
 #include <wx/dnd.h>
-#include <wx/file.h>
 #include <wx/filehistory.h>
 #include <wx/dcgraph.h>
 #include <wx/filename.h>
@@ -23,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string_view>
@@ -30,6 +30,7 @@
 
 #include "audio.h"
 #include "keypad.h"
+#include "save_files.h"
 
 namespace qnes {
 
@@ -113,6 +114,18 @@ wxString help_text() {
         "  Boards: mappers ";
     text += qnes::supported_mappers() + ".\n";
     return text;
+}
+
+/* Paths cross between wxWidgets' strings and std::filesystem's as UTF-8, so a name that is not
+ * ASCII survives. */
+std::filesystem::path to_path(const wxString& text) {
+    return std::filesystem::u8path(text.utf8_str().data());
+}
+
+wxString to_wx(const std::filesystem::path& path) {
+    const std::string text = path.u8string();
+
+    return wxString::FromUTF8(text.data(), text.size());
 }
 
 /* How the picture is laid out in the window. */
@@ -308,6 +321,77 @@ public:
           timer_(this),
           keypad_(bindings()),
           history_(recent_roms) {
+        load_settings();
+        build_menus();
+        bind_events();
+        screen_->set_options(options_);
+        SetClientSize(Screen::size_for(scale_, options_));
+        SetMinClientSize(wxSize(width, height));
+        show_welcome();
+        update_state_field();
+        screen_->SetFocus();
+        timer_.Start(timer_milliseconds);
+    }
+
+    /* Loads the ROM and starts it; false, with the reason shown, if it is not one this runs. */
+    bool open(const wxString& path) {
+        std::vector<std::uint8_t> image;
+
+        if (!SaveFiles::read(to_path(path), image)) {
+            return fail("Cannot read " + path);
+        }
+        qnes::Cartridge cart;
+        const wxString name = wxFileName(path).GetFullName();
+
+        switch (qnes::parse_ines(image, cart)) {
+        case qnes::InesError::ok:
+            break;
+        case qnes::InesError::nes2:
+            return fail(name + " has an NES 2.0 header, which qnes does not read yet.");
+        case qnes::InesError::no_prg:
+            return fail(name + " declares no program ROM.");
+        case qnes::InesError::truncated:
+            return fail(name + " is shorter than its header says; the file may be damaged.");
+        default:
+            return fail(name + " is not an iNES ROM (it has no NES header).");
+        }
+        const int mapper = cart.mapper;
+        auto board = qnes::make_mapper(std::move(cart));
+
+        if (!board) {
+            return fail(wxString::Format(
+                "%s uses mapper %d, or a size of one, that qnes does not run yet.\n\n"
+                "It runs mappers %s.",
+                name, mapper, qnes::supported_mappers()));
+        }
+        save_resume();  // of the game being left
+        save_battery();
+        console_ = std::make_unique<qnes::Console>(std::move(board));
+        console_->bus().apu().set_sample_rate(AudioOutput::sample_rate);
+        saves_.set_rom(std::filesystem::absolute(to_path(path)).lexically_normal());
+        load_battery();
+        frames_done_ = 0;
+        clock_.Start(0);
+        if (paused_) {
+            clock_.Pause();
+        }
+        update_slot_labels();
+        idle_text_ = wxString::Format("%s - %s (mapper %d)", name, qnes::board_name(static_cast<unsigned>(mapper)), mapper);
+        SetTitle("qnes - " + name);
+        history_.AddFileToHistory(to_wx(saves_.rom()));
+        fps_frames_ = 0;
+        fps_clock_.Start(0);
+        screen_->show(blank());
+        update_state_field();
+        say(resume() ? "Resumed where you left off (Machine > Reset starts over)"
+                     : "Loaded " + name);
+        return true;
+    }
+
+private:
+    /* What the last run left in the configuration: the view, the sound, the Machine menu's options
+     * and the state slot. */
+    void load_settings() {
         wxConfigBase* config = wxConfigBase::Get();
 
         options_.fit = config->ReadBool("/View/Fit", false);
@@ -322,7 +406,9 @@ public:
         resume_ = config->ReadBool("/Machine/Resume", true);
         slot_ = std::clamp(static_cast<int>(config->ReadLong("/State/Slot", 0)), 0,
                            state_slots - 1);
+    }
 
+    void build_menus() {
         auto* file = new wxMenu;
         auto* recent = new wxMenu;
 
@@ -332,6 +418,8 @@ public:
         file->Append(id_screenshot, "Save &Screenshot\tF12");
         file->AppendSeparator();
         file->Append(wxID_EXIT);
+        wxConfigBase* config = wxConfigBase::Get();
+
         config->SetPath("/Recent");
         history_.Load(*config);
         config->SetPath("/");
@@ -404,7 +492,9 @@ public:
         const int widths[] = {-1, 80, 90};
 
         SetStatusWidths(3, widths);
+    }
 
+    void bind_events() {
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { choose_rom(); }, wxID_OPEN);
         Bind(wxEVT_MENU,
              [this](wxCommandEvent& event) { open_recent(event.GetId() - wxID_FILE1); }, wxID_FILE1,
@@ -477,80 +567,8 @@ public:
             event.Skip();
         });
         SetDropTarget(new FileDrop([this](const wxArrayString& names) { return drop(names); }));
-        screen_->set_options(options_);
-        SetClientSize(Screen::size_for(scale_, options_));
-        SetMinClientSize(wxSize(width, height));
-        show_welcome();
-        update_state_field();
-        screen_->SetFocus();
-        timer_.Start(timer_milliseconds);
     }
 
-    /* Loads the ROM and starts it; false, with the reason shown, if it is not one this runs. */
-    bool open(const wxString& path) {
-        wxFile file(path);
-
-        if (!file.IsOpened()) {
-            return fail("Cannot read " + path);
-        }
-        std::vector<std::uint8_t> image(static_cast<std::size_t>(file.Length()));
-
-        if (file.Read(image.data(), image.size()) != static_cast<ssize_t>(image.size())) {
-            return fail("Cannot read " + path);
-        }
-        qnes::Cartridge cart;
-        const wxString name = wxFileName(path).GetFullName();
-
-        switch (qnes::parse_ines(image, cart)) {
-        case qnes::InesError::ok:
-            break;
-        case qnes::InesError::nes2:
-            return fail(name + " has an NES 2.0 header, which qnes does not read yet.");
-        case qnes::InesError::no_prg:
-            return fail(name + " declares no program ROM.");
-        case qnes::InesError::truncated:
-            return fail(name + " is shorter than its header says; the file may be damaged.");
-        default:
-            return fail(name + " is not an iNES ROM (it has no NES header).");
-        }
-        const int mapper = cart.mapper;
-        auto board = qnes::make_mapper(std::move(cart));
-
-        if (!board) {
-            return fail(wxString::Format(
-                "%s uses mapper %d, or a size of one, that qnes does not run yet.\n\n"
-                "It runs mappers %s.",
-                name, mapper, qnes::supported_mappers()));
-        }
-        save_resume();  // of the game being left
-        save_battery();
-        console_ = std::make_unique<qnes::Console>(std::move(board));
-        console_->bus().apu().set_sample_rate(AudioOutput::sample_rate);
-        load_battery(wxFileName(path));
-        frames_done_ = 0;
-        clock_.Start(0);
-        if (paused_) {
-            clock_.Pause();
-        }
-        rom_ = wxFileName(path);
-        rom_.MakeAbsolute();
-        update_slot_labels();
-        idle_text_ = wxString::Format("%s - %s (mapper %d)", name, qnes::board_name(static_cast<unsigned>(mapper)), mapper);
-        SetTitle("qnes - " + name);
-        wxFileName absolute(path);
-
-        absolute.MakeAbsolute();
-        history_.AddFileToHistory(absolute.GetFullPath());
-        fps_frames_ = 0;
-        fps_clock_.Start(0);
-        screen_->show(blank());
-        update_state_field();
-        say(resume() ? "Resumed where you left off (Machine > Reset starts over)"
-                     : "Loaded " + name);
-        return true;
-    }
-
-private:
     void choose_rom() {
         wxFileDialog dialog(this, "Open a ROM", "", "", "NES ROMs (*.nes)|*.nes|All files|*",
                             wxFD_OPEN | wxFD_FILE_MUST_EXIST);
@@ -563,7 +581,7 @@ private:
     void open_recent(int index) {
         const wxString path = history_.GetHistoryFile(static_cast<std::size_t>(index));
 
-        if (!wxFile::Exists(path)) {
+        if (!SaveFiles::exists(to_path(path))) {
             history_.RemoveFileFromHistory(static_cast<std::size_t>(index));
             (void)fail(path + " is not there any more.");
         } else {
@@ -588,8 +606,7 @@ private:
         save_resume();
         save_battery();
         console_.reset();
-        save_path_.clear();
-        rom_.Clear();
+        saves_.clear();
         update_slot_labels();
         idle_text_.clear();
         SetTitle("qnes");
@@ -608,7 +625,8 @@ private:
         wxFileName path(wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Pictures), "");
 
         path.AppendDir("qnes");
-        path.SetFullName(rom_.GetName() + wxDateTime::Now().Format("-%Y%m%d-%H%M%S") + ".png");
+        path.SetFullName(to_wx(saves_.rom_stem()) + wxDateTime::Now().Format("-%Y%m%d-%H%M%S") +
+                         ".png");
         if (path.Mkdir(wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL) &&
             screen_->snapshot().SaveFile(path.GetFullPath(), wxBITMAP_TYPE_PNG)) {
             say("Screenshot saved: " + path.GetFullName());
@@ -626,31 +644,12 @@ private:
 
     /* The battery RAM lives beside the ROM, as game.sav. A file of the wrong size is left alone
      * and the game starts with empty RAM. */
-    void load_battery(wxFileName rom) {
-        rom.SetExt("sav");
-        save_path_ = rom.GetFullPath();
-        if (!wxFile::Exists(save_path_)) {  // opening a missing file would pop up an error
-            return;
-        }
-        wxFile file(save_path_);
+    void load_battery() {
+        std::vector<std::uint8_t> bytes;
 
-        if (!file.IsOpened()) {
-            return;
-        }
-        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(file.Length()));
-
-        if (file.Read(bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size())) {
+        if (SaveFiles::read(saves_.battery(), bytes)) {
             (void)console_->load_ram(bytes);
         }
-    }
-
-    /* Written to a temporary file and renamed, so that a crash leaves the old save whole. */
-    bool write_atomically(const wxString& path, const std::vector<std::uint8_t>& bytes) {
-        const wxString temporary = path + ".tmp";
-        wxFile file(temporary, wxFile::write);
-
-        return file.IsOpened() && file.Write(bytes.data(), bytes.size()) == bytes.size() &&
-               file.Close() && wxRenameFile(temporary, path, true);
     }
 
     void save_battery() {
@@ -658,26 +657,18 @@ private:
                                                          : std::vector<std::uint8_t>();
 
         if (!bytes.empty()) {
-            (void)write_atomically(save_path_, bytes);
+            (void)SaveFiles::write_atomically(saves_.battery(), bytes);
         }
-    }
-
-    /* The file of a slot beside the ROM: game.state1 to game.state10. */
-    wxString state_path(int slot) const {
-        wxFileName path = rom_;
-
-        path.SetExt(wxString::Format("state%d", slot + 1));
-        return path.GetFullPath();
     }
 
     /* "Slot 3 - 24 Dec 14:02", or "Slot 3 - empty", for the menu. */
     wxString slot_label(int slot) const {
         wxString label = wxString::Format("Slot %d", slot + 1);
 
-        if (!rom_.IsOk() || !wxFile::Exists(state_path(slot))) {
+        if (!saves_.has_rom() || !SaveFiles::exists(saves_.state(slot))) {
             return label + " - empty";
         }
-        const wxDateTime saved = wxFileName(state_path(slot)).GetModificationTime();
+        const wxDateTime saved = wxFileName(to_wx(saves_.state(slot))).GetModificationTime();
 
         return label + " - " + saved.Format("%d %b %H:%M");
     }
@@ -695,32 +686,15 @@ private:
         slot_menu_->Check(id_slot_1 + slot, true);
         update_slot_labels();
         say(wxString::Format("State slot %d: ", slot + 1) +
-            (console_ && wxFile::Exists(state_path(slot)) ? "in use" : "empty"));
+            (console_ && SaveFiles::exists(saves_.state(slot)) ? "in use" : "empty"));
         screen_->SetFocus();
-    }
-
-    static bool read_all(const wxString& path, std::vector<std::uint8_t>& bytes) {
-        wxFile file(path);
-
-        if (!file.IsOpened()) {
-            return false;
-        }
-        bytes.resize(static_cast<std::size_t>(file.Length()));
-        return file.Read(bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size());
     }
 
     /* Where the game was left, game.resume beside the ROM: written when the game is left (quit,
      * Close ROM, another ROM) and read when the ROM is opened again. */
-    wxString resume_path() const {
-        wxFileName path = rom_;
-
-        path.SetExt("resume");
-        return path.GetFullPath();
-    }
-
     void save_resume() {
         if (console_ && resume_) {
-            (void)write_atomically(resume_path(), console_->save_state());
+            (void)SaveFiles::write_atomically(saves_.resume(), console_->save_state());
         }
     }
 
@@ -729,8 +703,7 @@ private:
     bool resume() {
         std::vector<std::uint8_t> bytes;
 
-        if (!resume_ || !wxFile::Exists(resume_path()) || !read_all(resume_path(), bytes) ||
-            !console_->load_state(bytes)) {
+        if (!resume_ || !SaveFiles::read(saves_.resume(), bytes) || !console_->load_state(bytes)) {
             return false;
         }
         show_frame();
@@ -740,10 +713,10 @@ private:
     void save_state() {
         if (!console_) {
             say("No ROM to save a state of");
-        } else if (write_atomically(state_path(slot_), console_->save_state())) {
+        } else if (SaveFiles::write_atomically(saves_.state(slot_), console_->save_state())) {
             say(wxString::Format("State saved to slot %d", slot_ + 1));
         } else {
-            say("Could not write " + wxFileName(state_path(slot_)).GetFullName());
+            say("Could not write " + to_wx(saves_.state(slot_).filename()));
         }
     }
 
@@ -752,16 +725,16 @@ private:
             say("No ROM to load a state into");
             return;
         }
-        const wxString path = state_path(slot_);
+        const std::filesystem::path path = saves_.state(slot_);
 
-        if (!wxFile::Exists(path)) {
+        if (!SaveFiles::exists(path)) {
             say(wxString::Format("Slot %d is empty (F5 saves to it)", slot_ + 1));
             return;
         }
         std::vector<std::uint8_t> bytes;
 
-        if (!read_all(path, bytes)) {
-            say("Could not read " + wxFileName(path).GetFullName());
+        if (!SaveFiles::read(path, bytes)) {
+            say("Could not read " + to_wx(path.filename()));
         } else if (console_->load_state(bytes)) {
             show_frame();
             say(wxString::Format("State loaded from slot %d", slot_ + 1));
@@ -1027,8 +1000,7 @@ private:
     AudioOutput audio_;
     std::unique_ptr<qnes::Console> console_;
     std::uint64_t frames_done_ = 0;
-    wxString save_path_;
-    wxFileName rom_;  // the open ROM, absolute; not ok when there is none
+    SaveFiles saves_;  // the files beside the open ROM, which it names; none without a ROM
     wxString idle_text_;  // what the status bar says when it has no message
     unsigned frames_since_save_ = 0;
     static constexpr unsigned save_every_frames = 3600;  // a minute

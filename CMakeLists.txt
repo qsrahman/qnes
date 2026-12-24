@@ -76,6 +76,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_cpu_bus.cpp
         tests/test_controller.cpp
         tests/test_keypad.cpp
+        tests/test_save_files.cpp
         tests/test_console.cpp
         tests/test_apu.cpp
         tests/test_dmc.cpp
