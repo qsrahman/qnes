@@ -22,6 +22,27 @@ bool near(double a, double b, double tolerance) {
 
 /* The mixer */
 
+/* The tables give exactly what the wiki's formulas do, for every level the channels can have. */
+TEST(the_tabulated_mixer_is_the_formula_for_every_level) {
+    for (unsigned pulses = 0; pulses <= 30; ++pulses) {
+        const double pulse_out = pulses == 0 ? 0.0 : 95.88 / (8128.0 / pulses + 100.0);
+
+        for (unsigned dmc = 0; dmc < 128; ++dmc) {
+            for (unsigned noise = 0; noise < 16; ++noise) {
+                for (unsigned triangle = 0; triangle < 16; ++triangle) {
+                    const double sum = triangle / 8227.0 + noise / 12241.0 + dmc / 22638.0;
+                    const double tnd_out = sum == 0.0 ? 0.0 : 159.79 / (1.0 / sum + 100.0);
+                    const unsigned pulse_1 = pulses > 15 ? 15 : pulses;
+
+                    CHECK(Apu::mix(pulse_1, pulses - pulse_1, triangle, noise, dmc) ==
+                          static_cast<float>(pulse_out + tnd_out));
+                }
+            }
+        }
+    }
+    return true;
+}
+
 TEST(silence_mixes_to_zero_and_a_group_of_zeros_is_zero_not_a_division) {
     CHECK(Apu::mix(0, 0, 0, 0, 0) == 0.0F);
     CHECK(near(Apu::mix(15, 0, 0, 0, 0), Apu::mix(0, 15, 0, 0, 0), 1e-9));

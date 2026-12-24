@@ -353,8 +353,13 @@ the output unit runs on whatever the buffer holds. `output()` is the level, 0-12
 
 Sound: `Apu::mix(pulse_1, pulse_2, triangle, noise, dmc)` is the wiki's nonlinear formula,
 `95.88 / (8128 / (p1 + p2) + 100)` plus `159.79 / (1 / (t / 8227 + n / 12241 + d / 22638) + 100)`,
-each group 0 when its inputs are all 0; `mix()` takes the channels' `output()`s, so it is 0.0 to
-1.0. The triangle sits at its last level when stopped, so a console at power-on mixes 0.2464, which
+each group 0 when its inputs are all 0, read from tables (`MixTables` in `apu.cpp`, built at compile
+time): the pulse group by the sum of the two levels, and the terms `t / 8227`, `n / 12241` and
+`d / 22638` by each level, added in the formula's order so the result is the formula's bits. (The
+wiki's 203-entry table for the second group is a linear approximation and is not used.) The tables
+are indexed by the channels' levels, so the state loader bounds the four fields that reach
+`output()` (`Pulse::volume_`, `Noise::volume_`, `Envelope::decay_` below 16, `Dmc::level_` below
+128). `mix()` takes the channels' `output()`s, so it is 0.0 to 1.0. The triangle sits at its last level when stopped, so a console at power-on mixes 0.2464, which
 the high-pass takes out. `set_sample_rate(hz)` turns sampling on (0 off); then each `tick` adds the
 cycle's `mix()` to the `Resampler`, a box filter: a sample is the mean of the `cpu_hz / hz` cycles
 it spans, a cycle on the boundary split in proportion. `take_samples()` returns the samples made
@@ -817,6 +822,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_fetched_bytes_are_the_ones_at_the_sample_address` | The buffer holds the PRG byte at `$C001` after the second fetch |
 | `a_dma_on_a_controller_read_clocks_it_twice` | The halt's read and the CPU's own: 6 zeros left of 8 |
 | `the_sample_goes_on_after_an_oam_dma_wherever_it_lands` | 180 placements of the OAM DMA among the fetch requests |
+| `the_tabulated_mixer_is_the_formula_for_every_level` | `Apu::mix` equals the formulas, as a float, for all 31 x 16 x 16 x 128 levels |
 | `silence_mixes_to_zero_and_a_group_of_zeros_is_zero_not_a_division` | 0 for all zeros, and a group of zeros adds nothing |
 | `the_mixer_gives_the_wikis_levels_for_each_channel_alone_and_all_at_full` | 0.1494, 0.2585, 0.2464, 0.1744, 0.5743, and 1.0 with everything at full |
 | `the_pulse_channels_enter_as_their_sum_and_the_mix_is_not_linear` | 7+3 is 5+5, and 15+15 is less than twice 15 |
@@ -1047,6 +1053,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
 | `the_board_table_names_every_board_and_only_those` | 9 numbers have a name (0, 1, 2, 3, 4, 7, 66, 74, 191), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7, 66, 74 and 191" |
 | `state_io_gives_back_what_it_was_given` | Integers of three widths, bools and an array written and read back; little-endian bytes |
+| `a_channel_level_past_what_the_mixer_tables_hold_is_refused` | The pulse, noise and DMC levels and the envelope's decay load below 16 (128 for the DMC) and are refused at it and above |
 | `a_reader_fails_when_short_or_when_a_value_is_out_of_range` | Too few bytes, leftovers (`done`), a bound, a bool of 2 and an enumeration out of range |
 | `a_state_file_is_a_header_and_a_payload_that_must_be_whole` | A flipped bit anywhere in the header or the payload, an extra byte, a missing one, a short file: all refused |
 | `a_loaded_state_runs_exactly_as_the_saved_console_did` | A program using the PPU, all five channels and OAM DMA, saved 14,000 cycles into a frame with the top drawn and loaded into a console run elsewhere, runs 3 frames with the same pictures, registers, RAM, channel outputs and bus; and the saving console loaded back does too |

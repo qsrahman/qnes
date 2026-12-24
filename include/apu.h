@@ -316,7 +316,8 @@ public:
 
     /*
      * The mixer's output for channel levels (pulse 0-15 each, triangle and noise 0-15, DMC 0-127),
-     * 0.0 to about 1.0, by the wiki's nonlinear formulas (https://www.nesdev.org/wiki/APU_Mixer).
+     * 0.0 to about 1.0, by the wiki's nonlinear formulas (https://www.nesdev.org/wiki/APU_Mixer),
+     * which are tabulated: a level outside the ranges is not allowed.
      */
     static float mix(unsigned pulse_1, unsigned pulse_2, unsigned triangle, unsigned noise,
                      unsigned dmc);

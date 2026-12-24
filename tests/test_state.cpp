@@ -1,4 +1,5 @@
 /* Save states: StateIo, the file frame, and the console and every board saved and loaded back. */
+#include <apu.h>
 #include <console.h>
 #include <mapper.h>
 #include <state.h>
@@ -55,6 +56,85 @@ TEST(state_io_gives_back_what_it_was_given) {
     in.value(list2);
     CHECK(in.done());
     CHECK(a2 == a && b2 == b && c2 == c && yes2 && !no2 && list2 == list);
+    return true;
+}
+
+/* The mixer indexes its tables with a channel's level, so a state must not load one past them. */
+template <class Channel>
+std::vector<std::uint8_t> saved_bytes(Channel& channel) {
+    std::vector<std::uint8_t> bytes;
+    StateIo out(bytes);
+
+    channel.state(out);
+    return bytes;
+}
+
+/* Loads bytes into a channel made by make; true if the reader took all of them. */
+template <class Channel, class Make>
+bool loads(Make make, const std::vector<std::uint8_t>& bytes) {
+    Channel channel = make();
+    StateIo in(bytes.data(), bytes.size());
+
+    channel.state(in);
+    return in.done();
+}
+
+/* Two channels that differ in one level only give states that differ in one byte, which is that
+ * level: it loads below the limit and is refused at it and above. */
+template <class Channel, class Make>
+bool level_is_bounded(Make make, std::uint8_t write_a, std::uint8_t write_b, unsigned reg,
+                      unsigned limit) {
+    Channel a = make();
+    Channel b = make();
+
+    a.write(reg, write_a);
+    b.write(reg, write_b);
+    std::vector<std::uint8_t> bytes = saved_bytes(a);
+    const std::vector<std::uint8_t> other = saved_bytes(b);
+    std::size_t at = bytes.size();
+    unsigned differing = 0;
+
+    if (bytes.size() != other.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        if (bytes[i] != other[i]) {
+            at = i;
+            ++differing;
+        }
+    }
+    if (differing != 1 || !loads<Channel>(make, bytes)) {
+        return false;
+    }
+    bytes[at] = static_cast<std::uint8_t>(limit - 1);
+    if (!loads<Channel>(make, bytes)) {
+        return false;
+    }
+    for (const unsigned bad : {limit, limit + 1, 255U}) {
+        bytes[at] = static_cast<std::uint8_t>(bad);
+        if (loads<Channel>(make, bytes)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+TEST(a_channel_level_past_what_the_mixer_tables_hold_is_refused) {
+    const auto pulse = [] { return qnes::Pulse(true); };
+    const auto noise = [] { return qnes::Noise(); };
+    const auto dmc = [] { return qnes::Dmc(); };
+
+    CHECK((level_is_bounded<qnes::Pulse>(pulse, 0x13, 0x14, 0, 16)));  // constant volume 3 and 4
+    CHECK((level_is_bounded<qnes::Noise>(noise, 0x13, 0x14, 0, 16)));
+    CHECK((level_is_bounded<qnes::Dmc>(dmc, 5, 6, 1, 128)));  // $4011
+    qnes::Envelope envelope;
+    std::vector<std::uint8_t> bytes = saved_bytes(envelope);
+
+    CHECK(bytes.size() == 3);  // start, divider, decay
+    bytes[2] = 15;
+    CHECK(loads<qnes::Envelope>([] { return qnes::Envelope(); }, bytes));
+    bytes[2] = 16;
+    CHECK(!loads<qnes::Envelope>([] { return qnes::Envelope(); }, bytes));
     return true;
 }
 

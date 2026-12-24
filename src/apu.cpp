@@ -402,15 +402,48 @@ std::vector<float> Apu::take_samples() {
     return samples;
 }
 
+namespace {
+
+/*
+ * What the mixer's formulas make of each channel level, worked out once: the pulse group by the sum
+ * of its two levels, and the terms of the triangle, noise and DMC group's sum by each level. They
+ * are the same doubles the formulas give, added in the same order, so the output is the same bits
+ * as computing it each time (the wiki's own 203-entry table for that group is a linear
+ * approximation, which these are not).
+ */
+struct MixTables {
+    std::array<double, 31> pulse{};
+    std::array<double, 16> triangle{};
+    std::array<double, 16> noise{};
+    std::array<double, 128> dmc{};
+
+    constexpr MixTables() {
+        /* Entry 0 stays 0: the formula divides by zero there. */
+        for (unsigned i = 1; i < pulse.size(); ++i) {
+            pulse[i] = 95.88 / (8128.0 / i + 100.0);
+        }
+        for (unsigned i = 0; i < triangle.size(); ++i) {
+            triangle[i] = i / 8227.0;
+            noise[i] = i / 12241.0;
+        }
+        for (unsigned i = 0; i < dmc.size(); ++i) {
+            dmc[i] = i / 22638.0;
+        }
+    }
+};
+
+constexpr MixTables mix_tables;
+
+}  // namespace
+
 float Apu::mix(unsigned pulse_1, unsigned pulse_2, unsigned triangle, unsigned noise,
                unsigned dmc) {
-    /* A group with all inputs zero is 0: the formulas divide by zero there. */
-    const double pulses = pulse_1 + pulse_2;
-    const double pulse_out = pulses == 0.0 ? 0.0 : 95.88 / (8128.0 / pulses + 100.0);
-    const double sum = triangle / 8227.0 + noise / 12241.0 + dmc / 22638.0;
+    const double sum =
+        mix_tables.triangle[triangle] + mix_tables.noise[noise] + mix_tables.dmc[dmc];
+    /* A sum of zero is 0: the formula divides by zero there. */
     const double tnd_out = sum == 0.0 ? 0.0 : 159.79 / (1.0 / sum + 100.0);
 
-    return static_cast<float>(pulse_out + tnd_out);
+    return static_cast<float>(mix_tables.pulse[pulse_1 + pulse_2] + tnd_out);
 }
 
 float Apu::mix() const {
@@ -549,14 +582,14 @@ void LengthCounter::state(StateIo& io) {
 void Envelope::state(StateIo& io) {
     io.value(start_);
     io.value(divider_);
-    io.value(decay_);
+    io.bounded(decay_, 16);  // the mixer indexes its tables with it
 }
 
 void Pulse::state(StateIo& io) {
     io.bounded(duty_, 4);
     io.value(halt_);
     io.value(constant_volume_);
-    io.value(volume_);
+    io.bounded(volume_, 16);
     io.value(sweep_enabled_);
     io.value(sweep_period_);
     io.value(sweep_negate_);
@@ -584,7 +617,7 @@ void Triangle::state(StateIo& io) {
 void Noise::state(StateIo& io) {
     io.value(halt_);
     io.value(constant_volume_);
-    io.value(volume_);
+    io.bounded(volume_, 16);
     io.value(short_mode_);
     io.value(period_);
     io.value(timer_);
@@ -607,7 +640,7 @@ void Dmc::state(StateIo& io) {
     io.value(buffer_);
     io.choice(request_, Dma::reload);
     io.value(load_delay_);
-    io.value(level_);
+    io.bounded(level_, 128);
     io.value(shift_);
     io.bounded(bits_remaining_, 9);
     io.value(silent_);
