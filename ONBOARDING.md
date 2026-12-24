@@ -8,7 +8,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
-| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing and `$2000`-`$2002` so far |
+| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, `$2000`-`$2002` and the NMI pin so far |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
@@ -115,7 +115,7 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   NMI-enable bit is step 3.3 and its nametable bits go to `t` at step 3.4.
 - `$2002` is the status. A read returns the vblank flag in bit 7 and the I/O bus latch's low five bits
   in bits 4-0, puts the flag (bits 7-5) onto the latch, clears the flag and clears the write toggle.
-  Bits 6 and 5 (sprite 0 and overflow) are always clear until step 4.3.
+  Bits 6 and 5 (sprite 0 and overflow) are always clear until step 4.3. A read also drops the NMI pin.
 - The I/O bus latch (`io_bus`) is loaded by every register write, `$2002`'s included, and is what a read of
   a write-only port returns. Its decay over milliseconds is not modeled. `$2004` and `$2007`, which
   are readable, return the latch too until step 3.4.
@@ -125,7 +125,16 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   rises) returns it clear and the flag is then never set that frame (`vblank_suppressed_`). Reads
   on the next dots find it set, return it and clear it as usual. What the NMI does is step 3.3. Which
   dot a CPU read sees depends on the order inside `Console::tick`, which is provisional.
-- `reset` (the button) clears `$2000`, `$2001` and the toggle. The flag and the beam stay.
+- The NMI pin (`nmi_line`) is true while the flag and `$2000` bit 7 are both set. It rises
+  `nmi_rise_delay` (2) dots after the flag, so a status read within the dots the wiki says suppress
+  the NMI (the dot before the flag, and the same and the next) clears the flag and the pending pin
+  together, and a read two or more dots after finds the pin up and only takes it down, too late for
+  the CPU, which has latched the edge. Setting bit 7 while the flag is up raises the pin at once;
+  clearing it drops it; the pre-render clear and `reset` drop it. The 2 dots are the wiki's
+  relative wording turned into a delay: the blargg `ppu_vbl_nmi` tests are to confirm it (see
+  `PLAN.md`). `Console::tick` copies the pin to the CPU's NMI line after each cycle's dots, so a
+  change is seen from the next cycle; the CPU library does the edge detection.
+- `reset` (the button) clears `$2000`, `$2001`, the toggle and the pin. The flag and the beam stay.
 - Not done: the first ~29,658 CPU cycles after power-on or reset, in which the PPU ignores writes to
   `$2000`, `$2001`, `$2005` and `$2006` (the wiki gives only the cycle count, not a dot), and the
   power-on values the wiki calls random (the flag starts clear here).
@@ -135,8 +144,8 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
 The machine so far: it owns the cartridge (a `Mapper` it is given), the `Ppu`, the `CpuBus` that refers
 to both, and the `Cpu<CpuBus>` that refers to the bus, declared in that order so that they are built
 in that order. It cannot be copied. `tick` is one CPU cycle: it runs the CPU's tick, then three PPU
-dots (NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU); `ppu_dots` is the PPU's
-own count. `step_instruction` ticks until the CPU reports the end of an instruction, an interrupt
+dots (NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU), then sets the CPU's NMI
+line to the PPU's pin; `ppu_dots` is the PPU's own count. `step_instruction` ticks until the CPU reports the end of an instruction, an interrupt
 entry or the reset, and returns that result. `reset` schedules the CPU's reset and resets the PPU's
 registers; the clock goes on, as the reset button does not stop the PPU.
 
@@ -205,6 +214,12 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `the_cpu_sees_the_map_through_its_accesses` | A program on the CPU: a store through a RAM mirror, a load back, and `LDX $5000` reading the high address byte |
 | `every_cpu_cycle_brings_three_dots` | After each of 500 ticks, the cycle number is `i` and the dots are `3 * i` |
 | `a_program_drives_the_ppu_registers` | `STA $2001` sets the mask; a `LDA $2002` loop sees the flag within a loop of line 241, dot 1, and the read clears it; reset clears the mask |
+| `the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give` | NMI on from the start: the entry ends on cycle 27,404, the handler's `RTI` returns, and it does not repeat |
+| `with_nmi_disabled_no_nmi_comes` | Three frames, no entry |
+| `one_nmi_per_vblank` | Three entries in three frames, 29,780-29,782 cycles apart |
+| `a_status_read_at_241_1_keeps_the_nmi_from_firing` | A read at (241,1) returns the flag set and the frame has no NMI; the next does |
+| `a_status_read_at_241_4_is_too_late` | A read at (241,4): the NMI is taken as usual |
+| `enabling_nmi_in_vblank_gives_an_immediate_nmi` | An enable in mid-vblank is taken within a few cycles (entry ends on 27,510), and an off-and-on with a cycle between is a second one |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
 | `a_later_reset_does_not_restart_the_clock` | A second reset adds its 7 cycles and 21 dots to the running totals |
 | `starts_at_the_top_left_with_vblank_clear` | Power-on position and the first tick |
@@ -221,6 +236,13 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `the_vblank_race` | A read at (241,0) returns it clear and the flag never rises; at (241,1)-(241,3) it returns it set and clears it; from (240,340) nothing special |
 | `a_status_read_after_the_flag_has_fallen_changes_nothing_else` | A read on the pre-render line, with the flag clear, returns bit 7 clear |
 | `reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam` | What `reset` touches |
+| `the_nmi_line_rises_two_dots_after_the_flag_and_falls_with_it` | The pin down until dot 3 of line 241, up through vblank, down at the pre-render clear |
+| `without_the_enable_bit_the_pin_stays_down` | Two frames with `$2000` bit 7 clear |
+| `a_status_read_in_the_first_three_dots_cancels_the_nmi` | Reads at (241,0), (241,1) and (241,2) keep the pin down for good; at (241,3) it is up and a read drops it |
+| `enabling_nmi_during_vblank_raises_the_pin_at_once` | The write that sets bit 7 raises it, clearing drops it, a new enable is a new edge, and a cleared flag keeps it down |
+| `disabling_before_the_pin_rises_cancels_it` | Clearing bit 7 in the two dots before the pin |
+| `a_write_that_keeps_nmi_enabled_does_not_raise_the_pin_early` | A modeled corner: a write with bit 7 still set in the delay window does not hurry the pin |
+| `reset_drops_the_pin` | `reset` takes the pin down with the flag still up |
 | `a_plain_image_is_located` | Mapper, mirroring, and that `prg` and `chr` hold the right bytes |
 | `no_chr_rom_means_chr_ram` | CHR size 0 gives `chr_ram` and an empty `chr` |
 | `battery_trainer_and_four_screen_flags` | The battery and trainer flags, the trainer bytes, and four-screen over vertical |

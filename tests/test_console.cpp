@@ -10,8 +10,9 @@ namespace {
 
 using qnes::Console;
 
-std::unique_ptr<Console> console_with(const std::vector<std::uint8_t>& program) {
-    auto nrom = board(program);
+std::unique_ptr<Console> console_with(const std::vector<std::uint8_t>& program,
+                                      const std::vector<std::uint8_t>& nmi_handler = {}) {
+    auto nrom = board(program, nmi_handler);
 
     return nrom ? std::make_unique<Console>(std::move(nrom)) : nullptr;
 }
@@ -107,10 +108,156 @@ bool a_program_drives_the_ppu_registers() {
     return true;
 }
 
+/*
+ * The NMI, as the CPU sees it. The program is the NOPs the board is filled with, run from reset,
+ * and the NMI handler at $9000 is a lone RTI; the tests enable NMI and read $2002 through the bus
+ * between ticks, so each happens at a cycle they choose.
+ */
+constexpr std::uint8_t rti = 0x40;
+
+struct Nmis {
+    std::vector<std::uint64_t> completed;  // the cycle on which each NMI entry ended
+};
+
+/* Ticks until the CPU has run `cycles` cycles in all, noting each interrupt entry that ends. */
+void run_to(Console& console, std::uint64_t cycles, Nmis& nmis) {
+    while (console.cpu_cycles() < cycles) {
+        const qnes::Tick tick = console.tick();
+
+        if (tick.result == M6502_TICK_INTERRUPT_COMPLETE) {
+            nmis.completed.push_back(tick.cycle.cycle);
+        }
+    }
+}
+
+constexpr std::uint64_t cycles_per_frame = 29781;  // 89342 dots / 3, near enough for counting
+
+/*
+ * Enabled from the start, the first frame: the flag rises at line 241, dot 1, the pin 2 dots
+ * later, at the 82,184th dot, which the CPU's cycle 27,395 runs (dots 82,183-82,185). The CPU sees
+ * it from cycle 27,396, which is the first cycle of a NOP (they start on even cycles after the
+ * reset's seven). The interrupt poll of the NOP before it, in its first cycle, 27,394, found
+ * nothing; this NOP's, in its first cycle, 27,396, finds the NMI, so the entry's seven cycles are
+ * 27,398-27,404.
+ */
+bool the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give() {
+    auto console = console_with({}, {rti});
+    Nmis nmis;
+
+    CHECK(console != nullptr);
+    console->reset();
+    console->bus().write(0x2000, 0x80, qnes::Access::data);
+    run_to(*console, 27390, nmis);
+    CHECK(nmis.completed.empty() && !console->ppu().nmi_line());
+    run_to(*console, 27404, nmis);
+    CHECK(nmis.completed.size() == 1);
+    CHECK(nmis.completed[0] == 27404);  // 7 cycles from 27,398
+    CHECK(console->cpu().registers().pc == 0x9000);  // about to fetch the handler's RTI
+    run_to(*console, 27420, nmis);
+    CHECK(nmis.completed.size() == 1);  // the RTI returned, and the pin does not trigger it again
+    return true;
+}
+
+bool with_nmi_disabled_no_nmi_comes() {
+    auto console = console_with({}, {rti});
+    Nmis nmis;
+
+    CHECK(console != nullptr);
+    console->reset();
+    run_to(*console, 3 * cycles_per_frame, nmis);
+    CHECK(nmis.completed.empty());
+    return true;
+}
+
+/* One NMI a frame: the pin stays up through vblank, and only its rising edge counts. */
+bool one_nmi_per_vblank() {
+    auto console = console_with({}, {rti});
+    Nmis nmis;
+
+    CHECK(console != nullptr);
+    console->reset();
+    console->bus().write(0x2000, 0x80, qnes::Access::data);
+    run_to(*console, 3 * cycles_per_frame, nmis);
+    CHECK(nmis.completed.size() == 3);
+    CHECK(nmis.completed[0] == 27404);
+    /* A frame is 89,342 dots, 29,780.67 cycles; the entries are 29,780 to 29,782 cycles apart. */
+    CHECK(nmis.completed[1] - nmis.completed[0] >= 29780 &&
+          nmis.completed[1] - nmis.completed[0] <= 29782);
+    return true;
+}
+
+/* A status read as the flag rises, before the pin: the flag is read and the frame has no NMI. */
+bool a_status_read_at_241_1_keeps_the_nmi_from_firing() {
+    auto console = console_with({}, {rti});
+    Nmis nmis;
+
+    CHECK(console != nullptr);
+    console->reset();
+    console->bus().write(0x2000, 0x80, qnes::Access::data);
+    run_to(*console, 27394, nmis);  // 82,182 dots: the beam is at (241,1)
+    CHECK(console->ppu().scanline() == 241 && console->ppu().dot() == 1);
+    CHECK((console->bus().read(0x2002, qnes::Access::data) & 0x80) != 0);
+    CHECK(!console->ppu().vblank());
+    run_to(*console, 28500, nmis);
+    CHECK(nmis.completed.empty());
+    /* The next frame is as usual. */
+    run_to(*console, 27404 + cycles_per_frame + 10, nmis);
+    CHECK(nmis.completed.size() == 1);
+    return true;
+}
+
+/* A read three dots later, (241,4), finds the pin up and the CPU holding the edge: NMI comes. */
+bool a_status_read_at_241_4_is_too_late() {
+    auto console = console_with({}, {rti});
+    Nmis nmis;
+
+    CHECK(console != nullptr);
+    console->reset();
+    console->bus().write(0x2000, 0x80, qnes::Access::data);
+    run_to(*console, 27395, nmis);  // 82,185 dots: (241,4)
+    CHECK(console->ppu().scanline() == 241 && console->ppu().dot() == 4);
+    CHECK((console->bus().read(0x2002, qnes::Access::data) & 0x80) != 0);
+    run_to(*console, 27410, nmis);
+    CHECK(nmis.completed.size() == 1 && nmis.completed[0] == 27404);
+    return true;
+}
+
+/* NMI enabled in the middle of vblank: it comes at once, and again for each new enable. */
+bool enabling_nmi_in_vblank_gives_an_immediate_nmi() {
+    auto console = console_with({}, {rti});
+    Nmis nmis;
+
+    CHECK(console != nullptr);
+    console->reset();
+    run_to(*console, 27500, nmis);
+    CHECK(console->ppu().vblank() && nmis.completed.empty());
+    /* Enabled after cycle 27,500, the first of a NOP (even cycles start them), so the pin is seen
+     * by 27,501, the second. The poll of the next NOP, in its first cycle 27,502, finds it: the
+     * entry is 27,504-27,510. */
+    console->bus().write(0x2000, 0x80, qnes::Access::data);
+    run_to(*console, 27520, nmis);
+    CHECK(nmis.completed.size() == 1);
+    CHECK(nmis.completed[0] == 27510);
+
+    /* Toggling the bit off and on in the same vblank is another edge, if the CPU sees the pin
+     * down for a cycle in between, as it would with two stores. */
+    console->bus().write(0x2000, 0x00, qnes::Access::data);
+    run_to(*console, console->cpu_cycles() + 1, nmis);
+    console->bus().write(0x2000, 0x80, qnes::Access::data);
+    run_to(*console, 27560, nmis);
+    CHECK(nmis.completed.size() == 2);
+    return true;
+}
+
 }  // namespace
 
 bool test_console() {
     return every_cpu_cycle_brings_three_dots() &&
            a_known_program_is_counted_instruction_by_instruction() &&
-           a_later_reset_does_not_restart_the_clock() && a_program_drives_the_ppu_registers();
+           a_later_reset_does_not_restart_the_clock() && a_program_drives_the_ppu_registers() &&
+           the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give() &&
+           with_nmi_disabled_no_nmi_comes() && one_nmi_per_vblank() &&
+           a_status_read_at_241_1_keeps_the_nmi_from_firing() &&
+           a_status_read_at_241_4_is_too_late() &&
+           enabling_nmi_in_vblank_gives_an_immediate_nmi();
 }

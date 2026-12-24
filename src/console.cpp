@@ -25,6 +25,8 @@ Tick Console::tick() {
     for (unsigned i = 0; i < dots_per_cpu_cycle; ++i) {
         ppu_.tick();
     }
+    /* The pin is seen from the next cycle on: the CPU edge-detects it between ticks. */
+    cpu_.set_nmi(ppu_.nmi_line());
     return tick;
 }
 

@@ -5,11 +5,15 @@ namespace qnes {
 namespace {
 
 constexpr unsigned status_register = 2;
+constexpr std::uint8_t nmi_enable = 0x80;  // $2000 bit 7
 
 }  // namespace
 
 void Ppu::tick() {
     ++dots_;
+    if (nmi_delay_ != 0 && --nmi_delay_ == 0) {
+        nmi_line_ = true;
+    }
     /*
      * The skip is the jump from the pre-render line's dot 339 to dot 0 of line 0 when the frame it
      * leads into is odd and rendering is enabled. The wiki does not say whether the first frame
@@ -33,8 +37,13 @@ void Ppu::tick() {
         if (scanline_ == vblank_line) {
             vblank_ = !vblank_suppressed_;
             vblank_suppressed_ = false;
+            if (vblank_ && (ctrl_ & nmi_enable) != 0) {
+                nmi_delay_ = nmi_rise_delay;
+            }
         } else if (scanline_ == pre_render_line) {
             vblank_ = false;
+            nmi_line_ = false;
+            nmi_delay_ = 0;
         }
     }
 }
@@ -46,6 +55,8 @@ std::uint8_t Ppu::read_register(unsigned reg) {
         io_bus_ = static_cast<std::uint8_t>((io_bus_ & 0x1F) | (vblank_ ? 0x80 : 0));
         vblank_ = false;
         write_toggle_ = false;
+        nmi_line_ = false;
+        nmi_delay_ = 0;
         /* A read at the dot before the flag would be set returns it clear and keeps it from being
          * set. The reads on the dots after it return it set and clear it as usual; what they do to
          * the NMI is PLAN.md, step 3.3. */
@@ -59,9 +70,18 @@ std::uint8_t Ppu::read_register(unsigned reg) {
 void Ppu::write_register(unsigned reg, std::uint8_t value) {
     io_bus_ = value;
     switch (reg) {
-    case 0:
+    case 0: {
+        const bool was_enabled = (ctrl_ & nmi_enable) != 0;
+
         ctrl_ = value;
+        if ((value & nmi_enable) == 0) {
+            nmi_line_ = false;
+            nmi_delay_ = 0;
+        } else if (!was_enabled && vblank_) {
+            nmi_line_ = true;
+        }
         break;
+    }
     case 1:
         mask_ = value;
         break;
@@ -78,6 +98,8 @@ void Ppu::reset() {
     ctrl_ = 0;
     mask_ = 0;
     write_toggle_ = false;
+    nmi_line_ = false;
+    nmi_delay_ = 0;
 }
 
 }  // namespace qnes

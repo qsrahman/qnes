@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2, 3.1 and 3.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected), NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given, and so does its PPU column against `Console`'s dot counter (3 dots per CPU cycle). The code was then converted from C17 to C++17 (the CPU library stays C). `Console` is the master clock that runs the CPU and counts the PPU's dots; `Ppu` counts the beam's dots, lines and frames, sets and clears the vblank flag, skips the odd-frame dot, and has `$2000`, `$2001` and `$2002` (with the I/O latch, the write toggle and the vblank race) behind `CpuBus`; nothing is drawn yet.
+Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2 and 3.3 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected), NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given, and so does its PPU column against `Console`'s dot counter (3 dots per CPU cycle). The code was then converted from C17 to C++17 (the CPU library stays C). `Console` is the master clock that runs the CPU and counts the PPU's dots; `Ppu` counts the beam's dots, lines and frames, sets and clears the vblank flag, skips the odd-frame dot, and has `$2000`, `$2001` and `$2002` (with the I/O latch, the write toggle and the vblank race) behind `CpuBus`, and drives the CPU's NMI line; nothing is drawn yet. The blargg `ppu_vbl_nmi` gate has not been run (the ROMs are not on this machine, and the harness needs the `$6000` result protocol, which means PRG RAM on the board).
 
 ## Steps
 
@@ -52,7 +52,7 @@ Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2, 3.1 and 3.2 are done (2026-12-23): `qne
   event over two frames.
 - [x] **3.2 — `$2000/$2001/$2002`:** Control and mask registers, the status read that clears vblank
   and the write toggle. **Gate:** Register tests, including the read-clears-vblank race.
-- [ ] **3.3 — NMI:** NMI from vblank and the enable bit through the CPU's NMI line, including
+- [x] **3.3 — NMI:** NMI from vblank and the enable bit through the CPU's NMI line, including
   enabling NMI during vblank and the read-suppression case. **Gate:** Tests that check the cycle at
   which the CPU enters the handler; blargg `ppu_vbl_nmi` as the optional external gate.
 - [ ] **3.4 — `$2003/$2004` and OAM, `$2005/$2006/$2007`:** Address latches, the shared `t`/`v`
@@ -150,8 +150,12 @@ Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2, 3.1 and 3.2 are done (2026-12-23): `qne
   power-on or reset. Not done in step 3.2: the wiki gives the cycle count, not a dot, and says the
   window ends at the pre-render line. Do it with a test ROM (blargg `ppu_vbl_nmi` or the power-up
   tests), with the power-on values the wiki calls random (the vblank flag starts clear here).
-- Which dots after the flag rises a status read suppresses the NMI on (the wiki gives "the same clock
-  and one after" in its relative wording, not dot numbers): step 3.3.
+- The NMI pin's delay after the flag (step 3.3): the wiki says a status read on the dot before the
+  flag rises, or on the same dot or the one after, keeps the NMI from firing, and one two or more
+  dots after does not, without dot numbers or the CPU's alignment. It is modeled as a pin that rises
+  2 dots after the flag (`Ppu::nmi_rise_delay`), so reads at (241,0), (241,1) and (241,2) cancel it.
+  Settle with `ppu_vbl_nmi`, which needs a harness for blargg's `$6000` output (PRG RAM on the board,
+  and downloading the ROMs, which needs permission).
 - NES 2.0 header support and PAL: after step 9.
 - Pacing and threads: step 6.1 runs the emulation from the UI timer; once audio exists (7.5), decide
   whether the audio ring fill level should pace the emulation instead, and whether it moves to its

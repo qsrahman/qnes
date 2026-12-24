@@ -313,6 +313,142 @@ bool reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam() {
     return true;
 }
 
+/* The pin rises 2 dots after the flag when NMI is enabled, and stays up until the flag goes. */
+bool the_nmi_line_rises_two_dots_after_the_flag_and_falls_with_it() {
+    Ppu ppu;
+
+    ppu.write_register(0, 0x80);
+    CHECK(!ppu.nmi_line());
+    const Trace trace = run(ppu, Ppu::dots_per_line * Ppu::lines_per_frame);
+    CHECK(trace.rises.size() == 1);
+
+    Ppu probe;
+    probe.write_register(0, 0x80);
+    for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 2; ++i) {
+        probe.tick();
+        CHECK(!probe.nmi_line());  // not yet: the flag is up at (241,1), the pin only at (241,3)
+    }
+    CHECK(probe.scanline() == 241 && probe.dot() == 2 && probe.vblank());
+    probe.tick();
+    CHECK(probe.dot() == 3 && probe.nmi_line());
+    while (probe.scanline() != 261 || probe.dot() != 1) {
+        CHECK(probe.nmi_line());  // up through the whole of vblank
+        probe.tick();
+    }
+    CHECK(!probe.vblank() && !probe.nmi_line());  // down with the flag on the pre-render line
+    return true;
+}
+
+bool without_the_enable_bit_the_pin_stays_down() {
+    Ppu ppu;
+    const Trace trace = run(ppu, 2 * Ppu::dots_per_line * Ppu::lines_per_frame);
+
+    CHECK(trace.rises.size() == 2 && !ppu.nmi_line());
+    Ppu probe;
+    for (unsigned i = 0; i < 242 * Ppu::dots_per_line; ++i) {
+        probe.tick();
+        CHECK(!probe.nmi_line());
+    }
+    return true;
+}
+
+/* A status read in the first dots after the flag is set keeps the pin from ever rising. */
+bool a_status_read_in_the_first_three_dots_cancels_the_nmi() {
+    for (unsigned dot = 0; dot <= 2; ++dot) {
+        Ppu ppu = at(241, dot);
+
+        ppu.write_register(0, 0x80);
+        (void)ppu.read_register(2);
+        for (unsigned i = 0; i < 100; ++i) {
+            ppu.tick();
+            CHECK(!ppu.nmi_line());
+        }
+    }
+    /* From the dot after that the pin is up already, and a read only takes it down. */
+    Ppu late = at(241, 3);
+
+    late.write_register(0, 0x80);  // (with the flag up, this raises it at once, as it should)
+    CHECK(late.nmi_line());
+    Ppu enabled_before;
+    enabled_before.write_register(0, 0x80);
+    for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 3; ++i) {
+        enabled_before.tick();
+    }
+    CHECK(enabled_before.nmi_line());
+    (void)enabled_before.read_register(2);
+    CHECK(!enabled_before.nmi_line());
+    return true;
+}
+
+/* Setting bit 7 while the flag is up raises the pin at once; clearing it, or toggling, follows. */
+bool enabling_nmi_during_vblank_raises_the_pin_at_once() {
+    Ppu ppu = at(250, 10);
+
+    CHECK(ppu.vblank() && !ppu.nmi_line());
+    ppu.write_register(0, 0x80);
+    CHECK(ppu.nmi_line());
+    ppu.write_register(0, 0x00);
+    CHECK(!ppu.nmi_line());
+    ppu.write_register(0, 0x81);  // a second enable is a second rising edge
+    CHECK(ppu.nmi_line());
+    ppu.write_register(0, 0x80);  // already enabled: no change
+    CHECK(ppu.nmi_line());
+
+    /* With the flag clear, enabling does nothing yet. */
+    Ppu outside = at(100, 0);
+    outside.write_register(0, 0x80);
+    CHECK(!outside.nmi_line());
+    /* A read that clears the flag takes the pin down, and enabling again then does nothing. */
+    (void)ppu.read_register(2);
+    CHECK(!ppu.nmi_line());
+    ppu.write_register(0, 0x00);
+    ppu.write_register(0, 0x80);
+    CHECK(!ppu.nmi_line());
+    return true;
+}
+
+/* Disabling in the two dots before the pin rises means it never does. */
+bool disabling_before_the_pin_rises_cancels_it() {
+    Ppu ppu;
+
+    ppu.write_register(0, 0x80);
+    for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 2; ++i) {
+        ppu.tick();
+    }
+    ppu.write_register(0, 0x00);
+    for (unsigned i = 0; i < 10; ++i) {
+        ppu.tick();
+        CHECK(!ppu.nmi_line());
+    }
+    return true;
+}
+
+/* Modeled, not documented: a write that leaves the enable bit set does not hurry the pin. */
+bool a_write_that_keeps_nmi_enabled_does_not_raise_the_pin_early() {
+    Ppu ppu;
+
+    ppu.write_register(0, 0x80);
+    for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 2; ++i) {
+        ppu.tick();
+    }
+    CHECK(ppu.vblank() && !ppu.nmi_line());
+    ppu.write_register(0, 0x81);
+    CHECK(!ppu.nmi_line());
+    ppu.tick();
+    CHECK(ppu.nmi_line());
+    return true;
+}
+
+bool reset_drops_the_pin() {
+    Ppu ppu = at(250, 0);
+
+    ppu.write_register(0, 0x80);
+    CHECK(ppu.nmi_line());
+    ppu.reset();
+    CHECK(!ppu.nmi_line() && ppu.vblank());
+    return true;
+}
+
 }  // namespace
 
 bool test_ppu() {
@@ -327,5 +463,11 @@ bool test_ppu() {
            a_status_read_returns_the_flag_over_the_latch_and_clears_it() &&
            the_status_read_clears_the_write_toggle_and_the_others_do_not() && the_vblank_race() &&
            a_status_read_after_the_flag_has_fallen_changes_nothing_else() &&
-           reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam();
+           reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam() &&
+           the_nmi_line_rises_two_dots_after_the_flag_and_falls_with_it() &&
+           without_the_enable_bit_the_pin_stays_down() &&
+           a_status_read_in_the_first_three_dots_cancels_the_nmi() &&
+           enabling_nmi_during_vblank_raises_the_pin_at_once() &&
+           disabling_before_the_pin_rises_cancels_it() &&
+           a_write_that_keeps_nmi_enabled_does_not_raise_the_pin_early() && reset_drops_the_pin();
 }

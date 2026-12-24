@@ -23,6 +23,7 @@ public:
     static constexpr unsigned lines_per_frame = 262;
     static constexpr unsigned vblank_line = 241;
     static constexpr unsigned pre_render_line = 261;
+    static constexpr unsigned nmi_rise_delay = 2;
 
     /* Runs one dot. */
     void tick();
@@ -54,6 +55,18 @@ public:
     bool write_toggle() const { return write_toggle_; }
     std::uint8_t io_bus() const { return io_bus_; }
 
+    /*
+     * The NMI pin the CPU is wired to: true while the vblank flag and $2000 bit 7 are both set, so
+     * the CPU's edge detector sees it rise once per vblank. It rises 2 dots after the flag does,
+     * and a status read before then takes the flag and the NMI away together: the wiki says a read
+     * on the dot before the flag rises, or on the same dot or the one after, keeps the NMI from
+     * firing, and one two or more dots after does not (PPU_frame_timing and PPU_registers on the
+     * wiki). It rises at once when $2000 bit 7 is set while the flag is. Where the 2 dots come from
+     * is the wiki's relative wording, not a measured delay: to be checked with the blargg
+     * ppu_vbl_nmi tests (PLAN.md, Open decisions).
+     */
+    bool nmi_line() const { return nmi_line_; }
+
 private:
     unsigned scanline_ = 0;
     unsigned dot_ = 0;
@@ -65,6 +78,8 @@ private:
     std::uint8_t mask_ = 0;
     std::uint8_t io_bus_ = 0;
     bool write_toggle_ = false;
+    bool nmi_line_ = false;
+    unsigned nmi_delay_ = 0;  // dots until a risen flag raises the line
     /* The parity of the frame that runs from one (0,0) to the next; the pre-render line at its end
      * belongs to the next frame, as on the wiki. The first frame is even. */
     bool odd_frame_ = false;
