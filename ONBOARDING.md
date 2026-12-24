@@ -43,7 +43,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
-| `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes_wx`, the optional wxWidgets window |
+| `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
 | `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
 | `tests/blargg.cpp` | The optional runner for blargg's test ROMs, its own executable |
@@ -405,7 +405,7 @@ the run with both lines printed. At the end the ROM's own verdict, `$02` (offici
 
 ## The window (`frontend/main.cpp`)
 
-`qnes_wx`, built when `find_package(wxWidgets COMPONENTS core base)` succeeds (it says so and skips
+`qnes`, built when `find_package(wxWidgets COMPONENTS core base)` succeeds (it says so and skips
 otherwise; `QNES_BUILD_FRONTEND=OFF` skips it too). The classes live in `namespace qnes`. `Screen` is
 a panel that keeps an RGB byte buffer, `show` converts the `copy_rgb` pixels into it, and on paint
 it wraps the bytes in a `wxImage`, scales it with nearest-neighbor by the largest whole number that

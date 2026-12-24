@@ -15,7 +15,7 @@ Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2 and 8.1 to 8.4 are done (see the checkboxe
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
-frame, and into RGB), and NROM cartridges are in, with `qnes_dump` to write a frame as a PPM and `qnes_wx`, a window that runs NROM ROMs
+frame, and into RGB), and NROM cartridges are in, with `qnes_dump` to write a frame as a PPM and `qnes`, a window that runs NROM ROMs
 (keys, pause, reset and size).
 The blargg `ppu_vbl_nmi` gate runs with `QNES_BLARGG_DIR` (the ten ROMs are kept outside the
 repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open decisions).

@@ -61,7 +61,7 @@ if(PROJECT_IS_TOP_LEVEL)
     target_link_libraries(qnes_dump PRIVATE qnes_core)
 endif()
 
-option(QNES_BUILD_FRONTEND "Build the wxWidgets window (qnes_wx) when wxWidgets is found" ON)
+option(QNES_BUILD_FRONTEND "Build the wxWidgets window (qnes) when wxWidgets is found" ON)
 if(PROJECT_IS_TOP_LEVEL AND QNES_BUILD_FRONTEND)
     add_subdirectory(frontend)
 endif()
