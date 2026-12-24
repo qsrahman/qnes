@@ -11,6 +11,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/palette.h`, `src/palette.cpp` | `rgb(entry)`: the 512-entry RGB table (color number and emphasis), made from the NTSC signal |
 | `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM, address space, background and sprites |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
+| `include/irq_source.h` | `IrqSource`, what an IRQ-raising device implements for `Console::add_irq_source` |
 | `include/controller.h` | `Controller`, a standard controller's shift register, and the `button::` bits |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
@@ -33,6 +34,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
+| `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes_wx`, the optional wxWidgets window |
@@ -281,6 +283,11 @@ the CPU reports the end of an instruction, an interrupt entry or the reset, and 
 `reset` schedules the CPU's reset and resets the PPU's registers; the clock goes on, as the reset
 button does not stop the PPU.
 
+IRQ: a device that can raise the CPU's IRQ implements `IrqSource::irq_asserted` (a level, held until
+the program acknowledges the device) and is registered with `Console::add_irq_source`; nothing does
+yet. `run_dots`, after the three dots, sets the CPU's IRQ line to the OR of all sources, so what a
+source says in a cycle is what the CPU polls at its end, as for NMI.
+
 OAM DMA: `CycleBus::write` notes a write to `$4014` (`CpuBus` itself ignores it) with the page.
 `tick`, once the write's cycle is over, drops the CPU's RDY line, so its next cycles are held reads;
 `CycleBus::read` then does not read but runs `dma_cycle` and the dots, and returns the bus's value
@@ -430,6 +437,12 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_status_read_at_241_4_is_too_late` | A read at (241,4): the NMI is taken as usual |
 | `enabling_nmi_in_vblank_gives_an_immediate_nmi` | An enable in mid-vblank is taken within a few cycles (entry ends on 27,510), and an off-and-on with a cycle between is a second one |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
+| `the_line_is_asserted_while_a_source_is_and_released_when_it_clears` | A fake source: line up while asserted (level, held over cycles), down when cleared |
+| `the_line_is_the_or_of_all_sources` | Three sources: the line stays up until the last clears |
+| `a_source_added_later_is_polled_from_then_on` | A source added mid-run counts at once |
+| `the_cpu_takes_an_irq_while_the_line_is_held_and_not_after` | The handler re-enters while held, stops once cleared |
+| `a_pulse_of_one_cycle_gives_one_irq_if_it_is_seen` | A short pulse that the CPU's poll sees gives exactly one entry |
+| `the_i_flag_masks_the_line` | Held through SEI, no entry; taken after CLI |
 | `a_dma_stalls_the_cpu_for_513_or_514_cycles_by_parity` | Two programs whose `STA $4014` fall on cycles of each parity: 513 held cycles on even, 514 on odd |
 | `the_program_resumes_after_the_dma_and_the_dots_kept_running` | 3 dots per held cycle; the instruction after the write then runs (LDX sets X) |
 | `the_page_is_copied_to_oam_from_oamaddr_and_wraps` | A RAM page with OAMADDR `$10`: 256 bytes in order with wrap, OAMADDR back at `$10` |

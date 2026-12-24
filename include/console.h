@@ -3,11 +3,13 @@
 
 #include <cpu.h>
 #include <cpu_bus.h>
+#include <irq_source.h>
 #include <mapper.h>
 #include <ppu.h>
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 namespace qnes {
 
@@ -33,6 +35,13 @@ public:
         cpu_.reset();
         ppu_.reset();
     }
+
+    /*
+     * Adds a source of IRQs. The CPU's IRQ line is the OR of all of them, read again at the end of
+     * every cycle (after the dots), so what a source says in one cycle is what the CPU polls in
+     * it. The source must outlive the console; none is ever removed.
+     */
+    void add_irq_source(const IrqSource& source) { irq_sources_.push_back(&source); }
 
     /*
      * Runs one CPU cycle, in which the CPU's bus access is followed by the three PPU dots. A write
@@ -111,6 +120,8 @@ private:
     CpuBus bus_;
     CycleBus cycle_bus_;
     Cpu<CycleBus> cpu_;
+
+    std::vector<const IrqSource*> irq_sources_;
 
     Dma dma_ = Dma::idle;
     std::uint8_t dma_page_ = 0;

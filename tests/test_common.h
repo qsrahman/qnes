@@ -18,16 +18,21 @@
     } while (0)
 
 /* An NROM board: 16 KB of PRG with the program at its start, NOPs after it, the reset vector
- * pointing at $8000 and the NMI vector at $9000, where an NMI handler may be given. */
+ * pointing at $8000, the NMI vector at $9000 and the IRQ vector at $A000, where handlers may be
+ * given. */
 inline std::unique_ptr<qnes::Nrom> board(const std::vector<std::uint8_t>& program,
-                                         const std::vector<std::uint8_t>& nmi_handler = {}) {
+                                         const std::vector<std::uint8_t>& nmi_handler = {},
+                                         const std::vector<std::uint8_t>& irq_handler = {}) {
     qnes::Cartridge cart;
 
     cart.prg.assign(16384, 0xEA);
     std::copy(program.begin(), program.end(), cart.prg.begin());
     std::copy(nmi_handler.begin(), nmi_handler.end(), cart.prg.begin() + 0x1000);
+    std::copy(irq_handler.begin(), irq_handler.end(), cart.prg.begin() + 0x2000);
     cart.prg[0x3FFA] = 0x00;
     cart.prg[0x3FFB] = 0x90;
+    cart.prg[0x3FFE] = 0x00;
+    cart.prg[0x3FFF] = 0xA0;
     cart.prg[0x3FFC] = 0x00;
     cart.prg[0x3FFD] = 0x80;
     cart.chr_ram = true;

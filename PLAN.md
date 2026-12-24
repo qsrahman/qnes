@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.5, 5.1, 5.2, 6.1 and 6.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5, 5.1 to 5.3, 6.1 and 6.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
@@ -93,7 +93,7 @@ the rest; the numbers stay as they are.
   **Gate:** Strobe and read-out tests.
 - [x] **5.2 — OAM DMA:** `$4014` halts the CPU for 513 or 514 cycles through RDY and copies a page
   to OAM, starting on the right cycle parity. **Gate:** A cycle-count test for both parities.
-- [ ] **5.3 — IRQ line:** The CPU's IRQ line is the OR of all sources, recomputed every cycle.
+- [x] **5.3 — IRQ line:** The CPU's IRQ line is the OR of all sources, recomputed every cycle.
   **Gate:** A test with a fake source that raises and clears it.
 
 ### 6. Interactive frontend

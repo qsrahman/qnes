@@ -94,6 +94,12 @@ void Console::run_dots() {
         ppu_.tick();
         cpu_.set_nmi(ppu_.nmi_line());
     }
+    bool irq = false;
+
+    for (const IrqSource* source : irq_sources_) {
+        irq = irq || source->irq_asserted();
+    }
+    cpu_.set_irq(irq);
 }
 
 m6502_tick_result_t Console::step_instruction() {
