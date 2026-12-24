@@ -111,7 +111,7 @@ the rest; the numbers stay as they are.
 
 - [x] **7.1 — APU frame counter and length/envelope units; pulse channels.**
   **Gate:** Register and sequencing tests.
-- [ ] **7.2 — Triangle and noise.** **Gate:** Output sequence tests.
+- [x] **7.2 — Triangle and noise.** **Gate:** Output sequence tests.
 - [ ] **7.3 — DMC and its DMA** (cycle stealing through RDY, including its interaction with
   controller and PPU reads). **Gate:** Sample-fetch timing tests; blargg `dmc_dma_during_read4` as
   the optional external gate.
@@ -225,6 +225,20 @@ the rest; the numbers stay as they are.
   sweep reloading on the cycle of a half-frame clock, the pulse channels' output (that is, no mixer
   or sound yet: step 7.4), and the sweep's clamp of a negative target, which no register value can
   reach. Famiclone duty tables are not modeled.
+- APU triangle and noise (step 7.2), from the wiki's APU Triangle, APU Noise and APU Length Counter
+  pages. Stated: the 32-step table, the timer at the CPU rate with period t+1, the sequencer running
+  only while both counters are nonzero, the linear counter's reload-flag rule, the noise period
+  table (NTSC; $F is 2046 on early RP2A03 revisions, here 4068), the 15-bit register starting at 1
+  and its taps, the output gating, the envelope always running. Chosen, not stated: the order of the
+  two 16-entry halves (15 down to 0 first, as the page's table reads), the sequencer holding its
+  step when stopped (so `output()` holds, no reset to 0), the timer starting at 0, the noise timer
+  counting its period in CPU cycles exactly (the table is "CPU cycles between shifts"), the noise
+  envelope being the pulse's (the Noise page says it is an envelope; the code is shared), a
+  triangle period under 2 giving its waveform as is (the page names no threshold; the mixer step
+  can filter it), and the length counter being clocked by the half-frame clock for all channels as
+  in 7.1. Not stated: the triangle's and noise's power-on state beyond the shift register's 1 (all
+  else is zero here), and what the shift register does on reset ("not affected": there is no
+  APU reset in the console, which only resets the CPU and PPU).
 - OAM DMA (step 5.2): the wiki says the DMA is 513 or 514 cycles, 514 when the halt lands on the
   other half of the APU clock, and that this half is random at power-on and is not "odd or even CPU
   cycle". Here a write on an odd CPU cycle number (as `m6502_cycle_info_t::cycle` counts) takes 514.

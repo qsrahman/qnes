@@ -33,7 +33,53 @@ constexpr std::uint32_t four_step_wrap = 29830;
 constexpr std::uint32_t five_step_clock = 37281;
 constexpr std::uint32_t five_step_wrap = 37282;
 
+/* The triangle's 32 steps: down from 15 to 0, then up again. */
+std::uint8_t triangle_level(unsigned step) {
+    return static_cast<std::uint8_t>(step < 16 ? 15 - step : step - 16);
+}
+
+/* The noise timer's periods in CPU cycles, by the index in $400E's low nibble (NTSC; the wiki
+ * notes 2046 instead of 4068 for the last on early RP2A03 revisions). */
+constexpr std::uint16_t noise_periods[16] = {4,   8,   16,  32,  64,  96,   128,  160,
+                                             202, 254, 380, 508, 762, 1016, 2034, 4068};
+
 }  // namespace
+
+void LengthCounter::set_enabled(bool enabled) {
+    enabled_ = enabled;
+    if (!enabled) {
+        value_ = 0;
+    }
+}
+
+void LengthCounter::load(unsigned index) {
+    if (enabled_) {
+        value_ = length_table[index];
+    }
+}
+
+void LengthCounter::clock(bool halt) {
+    if (!halt && value_ != 0) {
+        --value_;
+    }
+}
+
+void Envelope::clock(std::uint8_t volume, bool loop) {
+    if (start_) {
+        start_ = false;
+        decay_ = 15;
+        divider_ = volume;
+    } else if (divider_ == 0) {
+        divider_ = volume;
+        if (decay_ != 0) {
+            --decay_;
+        } else if (loop) {
+            decay_ = 15;
+        }
+    } else {
+        --divider_;
+    }
+}
 
 void Pulse::write(unsigned reg, std::uint8_t value) {
     switch (reg) {
@@ -55,20 +101,15 @@ void Pulse::write(unsigned reg, std::uint8_t value) {
         break;
     default:
         period_ = static_cast<std::uint16_t>((period_ & 0x0FFU) | ((value & 7U) << 8));
-        if (enabled_) {
-            length_ = length_table[value >> 3];
-        }
-        envelope_start_ = true;
+        length_.load(value >> 3);
+        envelope_.restart();
         step_ = 0;
         break;
     }
 }
 
 void Pulse::set_enabled(bool enabled) {
-    enabled_ = enabled;
-    if (!enabled) {
-        length_ = 0;
-    }
+    length_.set_enabled(enabled);
 }
 
 void Pulse::clock_timer() {
@@ -81,20 +122,7 @@ void Pulse::clock_timer() {
 }
 
 void Pulse::clock_quarter_frame() {
-    if (envelope_start_) {
-        envelope_start_ = false;
-        decay_ = 15;
-        envelope_divider_ = volume_;
-    } else if (envelope_divider_ == 0) {
-        envelope_divider_ = volume_;
-        if (decay_ != 0) {
-            --decay_;
-        } else if (halt_) {
-            decay_ = 15;
-        }
-    } else {
-        --envelope_divider_;
-    }
+    envelope_.clock(volume_, halt_);
 }
 
 unsigned Pulse::target_period() const {
@@ -110,9 +138,7 @@ bool Pulse::muted() const {
 }
 
 void Pulse::clock_half_frame() {
-    if (!halt_ && length_ != 0) {
-        --length_;
-    }
+    length_.clock(halt_);
     if (sweep_divider_ == 0 && sweep_enabled_ && sweep_shift_ != 0 && !muted()) {
         period_ = static_cast<std::uint16_t>(target_period());
     }
@@ -125,18 +151,112 @@ void Pulse::clock_half_frame() {
 }
 
 std::uint8_t Pulse::output() const {
-    if (duty_table[duty_][step_] == 0 || length_ == 0 || muted()) {
+    if (duty_table[duty_][step_] == 0 || length_.value() == 0 || muted()) {
         return 0;
     }
-    return constant_volume_ ? volume_ : decay_;
+    return constant_volume_ ? volume_ : envelope_.decay();
+}
+
+void Triangle::write(unsigned reg, std::uint8_t value) {
+    switch (reg) {
+    case 0:
+        control_ = (value & 0x80U) != 0;
+        reload_value_ = value & 0x7FU;
+        break;
+    case 2:
+        period_ = static_cast<std::uint16_t>((period_ & 0x700U) | value);
+        break;
+    case 3:
+        period_ = static_cast<std::uint16_t>((period_ & 0x0FFU) | ((value & 7U) << 8));
+        length_.load(value >> 3);
+        reload_flag_ = true;
+        break;
+    default:
+        break;
+    }
+}
+
+void Triangle::clock_timer() {
+    if (timer_ == 0) {
+        timer_ = period_;
+        if (length_.value() != 0 && linear_ != 0) {
+            step_ = static_cast<std::uint8_t>((step_ + 1U) & 31U);
+        }
+    } else {
+        --timer_;
+    }
+}
+
+void Triangle::clock_quarter_frame() {
+    if (reload_flag_) {
+        linear_ = reload_value_;
+    } else if (linear_ != 0) {
+        --linear_;
+    }
+    if (!control_) {
+        reload_flag_ = false;
+    }
+}
+
+void Triangle::clock_half_frame() {
+    length_.clock(control_);
+}
+
+std::uint8_t Triangle::output() const {
+    return triangle_level(step_);
+}
+
+void Noise::write(unsigned reg, std::uint8_t value) {
+    switch (reg) {
+    case 0:
+        halt_ = (value & 0x20U) != 0;
+        constant_volume_ = (value & 0x10U) != 0;
+        volume_ = value & 0x0FU;
+        break;
+    case 2:
+        short_mode_ = (value & 0x80U) != 0;
+        period_ = noise_periods[value & 0x0FU];
+        break;
+    case 3:
+        length_.load(value >> 3);
+        envelope_.restart();
+        break;
+    default:
+        break;
+    }
+}
+
+void Noise::clock_timer() {
+    if (timer_ == 0) {
+        timer_ = static_cast<std::uint16_t>(period_ - 1U);
+        const unsigned tap = short_mode_ ? 6U : 1U;
+        const unsigned feedback = (shift_ ^ (shift_ >> tap)) & 1U;
+
+        shift_ = static_cast<std::uint16_t>((shift_ >> 1) | (feedback << 14));
+    } else {
+        --timer_;
+    }
+}
+
+std::uint8_t Noise::output() const {
+    if ((shift_ & 1U) != 0 || length_.value() == 0) {
+        return 0;
+    }
+    return constant_volume_ ? volume_ : envelope_.decay();
 }
 
 void Apu::write(std::uint16_t address, std::uint8_t value) {
     if (address >= 0x4000 && address <= 0x4007) {
         pulse_[(address >> 2) & 1U].write(address & 3U, value);
+    } else if (address >= 0x4008 && address <= 0x400B) {
+        triangle_.write(address & 3U, value);
+    } else if (address >= 0x400C && address <= 0x400F) {
+        noise_.write(address & 3U, value);
     } else if (address == status_register) {
         pulse_[0].set_enabled((value & 0x01U) != 0);
         pulse_[1].set_enabled((value & 0x02U) != 0);
+        triangle_.set_enabled((value & 0x04U) != 0);
+        noise_.set_enabled((value & 0x08U) != 0);
     } else if (address == frame_counter_register) {
         irq_inhibit_ = (value & 0x40U) != 0;
         if (irq_inhibit_) {
@@ -155,6 +275,8 @@ std::uint8_t Apu::peek_status() const {
 
     status |= pulse_[0].length_active() ? 0x01U : 0U;
     status |= pulse_[1].length_active() ? 0x02U : 0U;
+    status |= triangle_.length_active() ? 0x04U : 0U;
+    status |= noise_.length_active() ? 0x08U : 0U;
     status |= frame_irq_ ? 0x40U : 0U;
     return status;
 }
@@ -170,12 +292,16 @@ void Apu::clock_quarter_frame() {
     for (Pulse& pulse : pulse_) {
         pulse.clock_quarter_frame();
     }
+    triangle_.clock_quarter_frame();
+    noise_.clock_quarter_frame();
 }
 
 void Apu::clock_half_frame() {
     for (Pulse& pulse : pulse_) {
         pulse.clock_half_frame();
     }
+    triangle_.clock_half_frame();
+    noise_.clock_half_frame();
 }
 
 void Apu::step_frame_counter() {
@@ -212,6 +338,8 @@ void Apu::step_frame_counter() {
 
 void Apu::tick() {
     ++cycles_;
+    triangle_.clock_timer();
+    noise_.clock_timer();
     if ((cycles_ & 1U) == 0) {
         for (Pulse& pulse : pulse_) {
             pulse.clock_timer();

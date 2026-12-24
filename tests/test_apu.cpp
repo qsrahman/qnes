@@ -584,6 +584,306 @@ TEST(a_period_high_write_restarts_the_sequencer_and_the_envelope_divider) {
     return true;
 }
 
+/* The triangle */
+
+/* Triangle enabled, control clear, linear reload value 'linear', period 'period'. */
+void start_triangle(Apu& apu, std::uint8_t linear, unsigned period, std::uint8_t control = 0) {
+    apu.write(0x4015, 0x04);
+    apu.write(0x4008, static_cast<std::uint8_t>(control | linear));
+    apu.write(0x400A, static_cast<std::uint8_t>(period & 0xFF));
+    apu.write(0x400B, static_cast<std::uint8_t>(0x08 | (period >> 8)));  // length index 1: 254
+}
+
+TEST(the_triangle_steps_through_its_32_values_one_per_period_plus_1_cpu_cycles) {
+    Apu apu;
+
+    start_triangle(apu, 0x7F, 3, 0x80);  // control set: the reload flag stays up
+    apu.write(0x4017, 0x80);             // the 5-step reset clocks the linear counter
+    tick(apu, 4);
+    CHECK(apu.triangle().linear_counter() == 0x7F);
+    const std::uint8_t expected[32] = {15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0,
+                                       0,  1,  2,  3,  4,  5,  6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
+    unsigned guard = 0;
+
+    while (apu.triangle().output() == 15 && ++guard < 100) {
+        apu.tick();  // to the first step, which is the cycle the timer first reaches 0
+    }
+    for (unsigned k = 0; k < 64; ++k) {
+        CHECK(apu.triangle().output() == expected[(1 + k) % 32]);
+        tick(apu, 4);  // period 3 + 1
+    }
+    return true;
+}
+
+TEST(the_triangle_stops_when_the_linear_counter_is_zero_and_holds_its_step) {
+    Apu apu;
+
+    start_triangle(apu, 0, 0);  // reload value 0
+    tick(apu, 7457);            // the first quarter-frame clock reloads the counter with 0
+    const std::uint8_t held = apu.triangle().output();
+
+    CHECK(apu.triangle().linear_counter() == 0);
+    tick(apu, 100);
+    CHECK(apu.triangle().output() == held);
+    return true;
+}
+
+TEST(the_triangle_stops_when_the_length_counter_is_zero) {
+    Apu apu;
+
+    start_triangle(apu, 0x7F, 0);
+    apu.write(0x4015, 0x00);  // empties the length counter
+    tick(apu, 7457);          // the linear counter has a value now
+    const std::uint8_t held = apu.triangle().output();
+
+    CHECK(apu.triangle().linear_counter() == 0x7F);
+    tick(apu, 100);
+    CHECK(apu.triangle().output() == held);
+    return true;
+}
+
+TEST(the_linear_counter_reloads_then_counts_down_a_quarter_frame_at_a_time) {
+    Apu apu;
+
+    start_triangle(apu, 5, 0x100);
+    tick(apu, 7457);
+    CHECK(apu.triangle().linear_counter() == 5);
+    tick(apu, 14913 - 7457);
+    CHECK(apu.triangle().linear_counter() == 4);
+    tick(apu, 22371 - 14913);
+    CHECK(apu.triangle().linear_counter() == 3);
+    return true;
+}
+
+TEST(the_linear_counter_stops_at_zero_without_wrapping) {
+    Apu apu;
+
+    start_triangle(apu, 1, 0x100);
+    tick(apu, 7457);
+    CHECK(apu.triangle().linear_counter() == 1);
+    tick(apu, 14913 - 7457);
+    CHECK(apu.triangle().linear_counter() == 0);
+    tick(apu, 22371 - 14913);
+    CHECK(apu.triangle().linear_counter() == 0);
+    tick(apu, 29829 - 22371);
+    CHECK(apu.triangle().linear_counter() == 0);
+    return true;
+}
+
+TEST(the_reload_flag_stays_set_while_control_is_set_and_clears_when_it_is_not) {
+    Apu control;
+    Apu plain;
+
+    start_triangle(control, 5, 0x100, 0x80);
+    start_triangle(plain, 5, 0x100, 0x00);
+    tick(control, 29829);
+    tick(plain, 29829);
+    CHECK(control.triangle().linear_counter() == 5);  // reloaded at every quarter clock
+    CHECK(plain.triangle().linear_counter() == 2);    // 5, 4, 3, 2 over four clocks
+    return true;
+}
+
+TEST(the_control_flag_halts_the_triangles_length_counter) {
+    Apu apu;
+
+    start_triangle(apu, 5, 0x100, 0x80);
+    tick(apu, 40000);
+    CHECK(apu.triangle().length_counter() == 254);
+    apu.write(0x4008, 0x05);
+    tick(apu, 29830);
+    CHECK(apu.triangle().length_counter() < 254);
+    return true;
+}
+
+TEST(a_triangle_period_write_sets_both_halves_and_the_reload_flag) {
+    Apu apu;
+
+    apu.write(0x4015, 0x04);
+    apu.write(0x4008, 0x03);
+    apu.write(0x400A, 0x34);
+    apu.write(0x400B, 0x0A);  // length index 1, period high 2
+    CHECK(apu.triangle().period() == 0x234);
+    apu.write(0x400B, 0x0F);  // period high 7
+    CHECK(apu.triangle().period() == 0x734);
+    CHECK(apu.triangle().length_counter() == 254);
+    tick(apu, 7457);
+    CHECK(apu.triangle().linear_counter() == 3);
+    return true;
+}
+
+TEST(a_disabled_triangle_ignores_its_length_load) {
+    Apu apu;
+
+    apu.write(0x400B, 0x08);
+    CHECK(apu.triangle().length_counter() == 0 && apu.peek_status() == 0);
+    apu.write(0x4015, 0x04);
+    apu.write(0x400B, 0x08);
+    CHECK(apu.peek_status() == 0x04);
+    apu.write(0x4015, 0x00);
+    CHECK(apu.peek_status() == 0);
+    return true;
+}
+
+/* The noise channel */
+
+/* The shift register stepped by hand: feedback is bit 0 xor bit 1 (bit 6 in short mode). */
+unsigned next_shift(unsigned shift, bool short_mode) {
+    const unsigned feedback = (shift ^ (shift >> (short_mode ? 6 : 1))) & 1U;
+
+    return (shift >> 1) | (feedback << 14);
+}
+
+TEST(the_noise_shift_register_starts_at_1_and_follows_the_long_sequence) {
+    Apu apu;
+
+    apu.write(0x4015, 0x08);
+    apu.write(0x400E, 0x00);  // period 4
+    CHECK(apu.noise().shift_register() == 1);
+    unsigned expected = 1;
+
+    for (unsigned i = 0; i < 40; ++i) {
+        tick(apu, 4);
+        expected = next_shift(expected, false);
+        CHECK(apu.noise().shift_register() == expected);
+    }
+    return true;
+}
+
+TEST(the_noise_short_mode_taps_bit_6) {
+    Apu apu;
+
+    apu.write(0x400E, 0x80);
+    unsigned expected = 1;
+
+    for (unsigned i = 0; i < 100; ++i) {
+        tick(apu, 4);
+        expected = next_shift(expected, true);
+        CHECK(apu.noise().shift_register() == expected);
+    }
+    return true;
+}
+
+TEST(the_noise_long_sequence_has_32767_steps) {
+    unsigned shift = 1;
+    unsigned steps = 0;
+
+    do {
+        shift = next_shift(shift, false);
+        ++steps;
+    } while (shift != 1);
+    CHECK(steps == 32767);
+    return true;
+}
+
+TEST(the_noise_period_table_gives_the_cycles_between_shifts) {
+    const unsigned periods[16] = {4,   8,   16,  32,  64,  96,   128,  160,
+                                  202, 254, 380, 508, 762, 1016, 2034, 4068};
+
+    for (unsigned index = 0; index < 16; ++index) {
+        Apu apu;
+
+        apu.write(0x400E, static_cast<std::uint8_t>(index));
+        tick(apu, 1);  // the timer starts at 0: the first shift is at once
+        CHECK(apu.noise().shift_register() != 1);
+        const unsigned after_first = apu.noise().shift_register();
+
+        tick(apu, periods[index] - 1);
+        CHECK(apu.noise().shift_register() == after_first);
+        tick(apu, 1);
+        CHECK(apu.noise().shift_register() != after_first);
+    }
+    return true;
+}
+
+TEST(the_noise_output_is_zero_when_bit_0_is_set_or_the_length_is_zero) {
+    Apu apu;
+
+    apu.write(0x4015, 0x08);
+    apu.write(0x400C, 0x3F);  // halt, constant volume 15
+    apu.write(0x400E, 0x00);
+    apu.write(0x400F, 0x08);
+    bool saw_high = false;
+    bool saw_low = false;
+
+    for (unsigned i = 0; i < 400; ++i) {
+        apu.tick();
+        const bool bit0 = (apu.noise().shift_register() & 1U) != 0;
+
+        CHECK(apu.noise().output() == (bit0 ? 0 : 15));
+        saw_high = saw_high || !bit0;
+        saw_low = saw_low || bit0;
+    }
+    CHECK(saw_high && saw_low);
+    apu.write(0x4015, 0x00);
+    for (unsigned i = 0; i < 100; ++i) {
+        apu.tick();
+        CHECK(apu.noise().output() == 0);
+    }
+    return true;
+}
+
+TEST(the_noise_envelope_works_like_the_pulses) {
+    Apu apu;
+
+    apu.write(0x4015, 0x08);
+    apu.write(0x400C, 0x00);  // envelope, V = 0
+    apu.write(0x400F, 0x08);
+    tick(apu, 7457);
+    CHECK(apu.noise().envelope_decay() == 15);
+    tick(apu, 14913 - 7457);
+    CHECK(apu.noise().envelope_decay() == 14);
+    apu.write(0x400F, 0x08);  // restarts it
+    tick(apu, 22371 - 14913);
+    CHECK(apu.noise().envelope_decay() == 15);
+    for (unsigned i = 0; i < 100; ++i) {  // the output is the decay level while bit 0 is clear
+        apu.tick();
+        CHECK(apu.noise().output() ==
+              ((apu.noise().shift_register() & 1U) != 0 ? 0 : apu.noise().envelope_decay()));
+    }
+    return true;
+}
+
+TEST(the_noise_halt_flag_stops_its_length_counter_and_loops_its_envelope) {
+    Apu apu;
+
+    apu.write(0x4015, 0x08);
+    apu.write(0x400C, 0x20);
+    apu.write(0x400F, 0x08);
+    tick(apu, 40000);
+    CHECK(apu.noise().length_counter() == 254);
+    apu.write(0x400C, 0x00);
+    tick(apu, 29830);
+    CHECK(apu.noise().length_counter() < 254);
+    return true;
+}
+
+TEST(the_status_bits_2_and_3_are_the_triangle_and_noise_length_counters) {
+    Apu apu;
+
+    apu.write(0x4015, 0x0C);
+    apu.write(0x400B, 0x08);
+    CHECK(apu.peek_status() == 0x04);
+    apu.write(0x400F, 0x08);
+    CHECK(apu.peek_status() == 0x0C);
+    apu.write(0x4015, 0x04);
+    CHECK(apu.peek_status() == 0x04);
+    return true;
+}
+
+TEST(the_triangle_and_noise_registers_on_the_bus_reach_the_apu) {
+    auto nrom = board({0xEA});
+    qnes::Console console(std::move(nrom));
+    qnes::CpuBus& bus = console.bus();
+
+    bus.write(0x4015, 0x0C, qnes::Access::data);
+    bus.write(0x400B, 0x08, qnes::Access::data);
+    bus.write(0x400F, 0x08, qnes::Access::data);
+    CHECK(bus.apu().triangle().length_counter() == 254);
+    CHECK(bus.apu().noise().length_counter() == 254);
+    CHECK((bus.read(0x4015, qnes::Access::data) & 0x0F) == 0x0C);
+    return true;
+}
+
 /* The registers on the CPU bus, and the interrupt in the console */
 
 TEST(status_reads_leave_bit_5_to_the_data_bus_and_do_not_load_it) {

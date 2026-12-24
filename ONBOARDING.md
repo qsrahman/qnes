@@ -13,7 +13,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/irq_source.h` | `IrqSource`, what an IRQ-raising device implements for `Console::add_irq_source` |
 | `include/controller.h` | `Controller`, a standard controller's shift register, and the `button::` bits |
-| `include/apu.h`, `src/apu.cpp` | `Apu`: the frame counter, `$4015` and `$4017`, and `Pulse`, one of the two square channels |
+| `include/apu.h`, `src/apu.cpp` | `Apu`: the frame counter, `$4015` and `$4017`; the channels `Pulse`, `Triangle` and `Noise`; their shared `LengthCounter` and `Envelope` |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
@@ -42,7 +42,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_discrete.cpp` | UxROM, CNROM and AxROM, through `make_mapper` |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
-| `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, and the pulse channels' length, envelope, sweep and waveform |
+| `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, the pulse channels' length, envelope, sweep and waveform, and the triangle and noise |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
@@ -285,25 +285,38 @@ With rendering on, on each visible line:
 
 `CpuBus` owns one (`CpuBus::apu()`) and `run_dots`, once per CPU cycle after the bus access, calls
 `Apu::tick`. Registers: `write(address, value)` takes `$4000`-`$4013`, `$4015` and `$4017`; only
-`$4000`-`$4007` and the two pulse enables are used so far. `read_status` is `$4015` (bits 0-1 the
-pulse length counters, bit 6 the frame flag, which it clears); `peek_status` does not clear.
+`$4000`-`$400F` and the four channel enables are used so far (the DMC is step 7.3). `read_status` is
+`$4015` (bits 0-3 the length counters of pulse 1, pulse 2, the triangle and the noise channel, bit 6
+the frame flag, which it clears); `peek_status` does not clear.
 The frame counter counts CPU cycles since its reset in `frame_cycle_` and acts at the cycles listed
 at the top of `apu.cpp`: quarter-frame clocks (the envelopes) and half-frame clocks (the length
 counters and sweeps), and in 4-step mode the flag. A `$4017` write sets the mode and inhibit at once
 (inhibit also clears the flag) and resets the counter 3 or 4 cycles later by `cycles_`'s parity
 (`reset_delay_`); a reset into 5-step mode makes a quarter and a half clock. The flag is `Apu`'s
-`irq_asserted`. `$4015` writes call `Pulse::set_enabled`.
+`irq_asserted`. `$4015` writes call each channel's `set_enabled`. The triangle and noise timers are clocked every CPU
+cycle, the pulse timers every other.
 
 `Pulse` is one square channel. `write(reg, value)` takes `$4000`+reg: the duty, halt/loop,
 constant-volume and volume bits, the sweep byte, the timer low byte, and the length index with the
 timer high bits (which also loads the length counter if enabled, restarts the envelope and sets the
 sequencer step to 0). `clock_timer` is called every other CPU cycle; the timer counts `period_`
 down and steps the sequencer through the duty table from 7 to 0. `clock_quarter_frame` runs the
-envelope; `clock_half_frame` the length counter and then the sweep, whose target is the period
+envelope (`Envelope`, shared with the noise channel); `clock_half_frame` the length counter
+(`LengthCounter`, shared by all channels but the DMC: enable, load by index, clock with halt) and then the sweep, whose target is the period
 shifted, added or negated (pulse 1's negate is one more, a one's complement). `output()` is 0 when
 the duty bit is low, the length counter is 0, or the channel is muted (period under 8, or target over
-`$7FF`), else the constant volume or the envelope's decay, 0-15. Nothing reads `output()` yet: the
-mixer is step 7.4.
+`$7FF`), else the constant volume or the envelope's decay, 0-15. 
+`Triangle` (`$4008`-`$400B`): `clock_timer` counts `period_` down once per CPU cycle and, at 0, steps
+the 32-entry waveform (`triangle_level`: 15 down to 0, then 0 up to 15) only if the length counter
+and the linear counter are nonzero, so a stopped channel holds its level. `clock_quarter_frame` is
+the linear counter (reload if the flag is set, else count down; the flag clears if control is clear),
+`clock_half_frame` the length counter, whose halt flag is the control bit. A `$400B` write sets the
+reload flag.
+
+`Noise` (`$400C`-`$400F`): `clock_timer` shifts the 15-bit register every `noise_periods[index]` CPU
+cycles, feedback bit 0 xor bit 1 (bit 6 in short mode) into bit 14. `output()` is 0 if bit 0 is set
+or the length counter is 0, else the constant volume or the envelope. Nothing reads any `output()`
+yet: the mixer is step 7.4.
 
 ### `Console` (`src/console.cpp`)
 
@@ -559,6 +572,24 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_length_table_has_the_wikis_32_entries` | Every index, on both channels |
 | `a_disabled_channel_ignores_its_length_load_and_a_cleared_enable_empties_it` | And enabling again does not give it back |
 | `the_status_bits_follow_each_channels_length_counter` | Bit 0 pulse 1, bit 1 pulse 2 |
+| `the_triangle_steps_through_its_32_values_one_per_period_plus_1_cpu_cycles` | Two laps of 15..0, 0..15, sampled every period+1 cycles from the first step |
+| `the_triangle_stops_when_the_linear_counter_is_zero_and_holds_its_step` | The output stays where it was |
+| `the_triangle_stops_when_the_length_counter_is_zero` | Same, with the linear counter nonzero |
+| `the_linear_counter_reloads_then_counts_down_a_quarter_frame_at_a_time` | 5, 4, 3 at successive quarter clocks |
+| `the_linear_counter_stops_at_zero_without_wrapping` | Reload value 1: 1, 0, 0, 0 |
+| `the_reload_flag_stays_set_while_control_is_set_and_clears_when_it_is_not` | Control set reloads at every clock; clear counts down |
+| `the_control_flag_halts_the_triangles_length_counter` | 40,000 cycles with it, then without |
+| `a_triangle_period_write_sets_both_halves_and_the_reload_flag` | `$400A`/`$400B` give an 11-bit period; the length loads; the linear counter reloads |
+| `a_disabled_triangle_ignores_its_length_load` | And `$4015` bit 2 clears it |
+| `the_noise_shift_register_starts_at_1_and_follows_the_long_sequence` | 40 shifts against a reference step |
+| `the_noise_short_mode_taps_bit_6` | 100 shifts against a reference step |
+| `the_noise_long_sequence_has_32767_steps` | The reference step returns to 1 after 32767 |
+| `the_noise_period_table_gives_the_cycles_between_shifts` | All 16 entries: the first shift at once, the next after the period |
+| `the_noise_output_is_zero_when_bit_0_is_set_or_the_length_is_zero` | Constant volume 15 on every cycle; length emptied through `$4015` |
+| `the_noise_envelope_works_like_the_pulses` | Start, a step, restart by `$400F`, and the decay level as output |
+| `the_noise_halt_flag_stops_its_length_counter_and_loops_its_envelope` | The length counter holds with halt |
+| `the_status_bits_2_and_3_are_the_triangle_and_noise_length_counters` | Bit 2 triangle, bit 3 noise |
+| `the_triangle_and_noise_registers_on_the_bus_reach_the_apu` | `$400B`, `$400F` and a `$4015` read through the bus |
 | `the_halt_flag_stops_the_length_counter` | 40,000 cycles with it, then without |
 | `the_length_counter_stops_at_zero` | A load of 2, three frames |
 | `constant_volume_is_the_output_and_the_envelope_decays_otherwise` | `output()` for each, and the divider period V+1 |
