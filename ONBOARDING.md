@@ -17,6 +17,8 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
+| `include/observer.h` | `Observer`, what a debugger gives the console to call: `BusAccess` for each access that reaches the bus (and which `Master` made it) and `CycleEvent` at the end of each cycle |
+| `include/debugger.h`, `src/debugger.cpp` | `Debugger`, an `Observer` with breakpoints, watchpoints and a per-cycle trace callback |
 | `include/state.h`, `src/state.cpp` | `StateIo`, which saves or loads a component's fields, the state file's frame (header, length, CRC-32), and the cartridge check |
 | `include/mapper.h`, `src/mapper.cpp` | `Mapper`, the interface of a cartridge board, and `make_mapper`, which picks the board by mapper number |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
@@ -46,6 +48,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, the pulse channels' length, envelope, sweep and waveform, and the triangle and noise |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
 | `tests/test_dmc.cpp` | The DMC's registers, reader and output unit, and its DMA on the console's clock |
+| `tests/test_debugger.cpp` | The observer's accesses and cycle events, the breakpoints and the watchpoints, and that an idle debugger changes nothing |
 | `tests/test_state.cpp` | `StateIo`, the state file, and the console and every board saved and loaded back (with helpers that compare two consoles' bus traffic cycle by cycle and make a console run to another point to load into) |
 | `tests/test_mixer.cpp` | The mixer's levels, the resampler's means, the output filters, and samples from the `Apu` and the console |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
@@ -429,6 +432,34 @@ cartridge fails at the board, the last thing read) reads the saved one back, so 
 the console as it was. About 146 KB, a few milliseconds each way (the picture, `frame_`, is most
 of it). Only for the same build: the CPU's snapshot is the CPU library's own and "in the same
 library version" by its header, and nothing here converts old states.
+
+### Debugger hooks (`observer.h`, `debugger.h`)
+
+`Console::set_observer` attaches one `Observer` (not owned; null detaches). The console tells it
+two things, both with a null test as the only cost when nobody listens (about 2% of a frame in
+Release). `access` is called for every access that reaches the bus, in the order they happen: the
+CPU's reads and writes (`Master::cpu`, with the `Access` kind the CPU reported, so dummy reads and
+the dummy write of a read-modify-write are there), the OAM DMA's reads of the page and writes to
+`$2004` (`Master::oam_dma`), and the DMC's fetch (`Master::dmc_dma`). The CPU's read in a cycle the
+OAM DMA holds goes nowhere and is not reported; the repeated reads of a DMC halt do reach the bus
+and are. They go through `Console::bus_read` and `bus_write`, which also `CycleBus` uses.
+`cycle` is called at the end of each `Console::tick`, after the dots and the APU's tick, with the
+CPU's `Tick` (held or not, and whether it ended an instruction) and the PPU's scanline and dot.
+`peek` is not an access, and no observer is part of a save state.
+
+`Debugger` is the ready-made observer for a frontend. A breakpoint is an address: the console is
+stopped when the CPU is between instructions (`Tick::result` says an instruction, an interrupt
+entry or the reset ended) with `pc` at it, so the instruction has not run and `set_registers` is
+allowed; a breakpoint on the reset vector stops after the 7 cycles of the reset, and one on a
+handler as the interrupt is entered. A watchpoint is a range and a read, write or either, and
+stops the console at the end of the cycle of the access, which may be in the middle of an
+instruction; it sees every access above whatever its kind or master, and `StopInfo::access` says
+which it was, for the frontend to filter. Stopping is `Console::request_stop`: `run_frame` returns
+early after the cycle and runs nothing while the request stands, `Debugger::resume` clears it, and
+`tick` and `step_instruction` do not look at it. `stop()` keeps the first thing that stopped the
+console until `resume`. `set_trace` takes a function called at the end of every cycle. Only
+`Debugger` itself knows breakpoints and watchpoints; the console knows only the observer and the
+stop request. The window does not use any of it yet.
 
 ## Mappers
 
@@ -983,3 +1014,19 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_data_bus_and_the_controllers_come_back` | The data bus, a half-read shift register, and a strobe held high |
 | `an_irq_in_flight_when_saved_arrives_on_time` | Saved on the cycle the frame IRQ is raised: the next 40 cycles' traffic match |
 | `a_state_of_another_board_is_refused` | A UxROM state into an AxROM console |
+| `an_observer_is_told_of_every_cycle_with_the_beam_where_it_ended` | One `CycleEvent` per tick, with the tick's address and result and the PPU's scanline and dot after it |
+| `the_cpus_accesses_are_the_ticks_bus_cycles_in_order` | 300 cycles of loads, stores and a read-modify-write: one access a cycle, equal to the tick's address, data, direction and kind, reset included |
+| `an_oam_dma_reports_its_own_reads_and_writes_and_the_held_cpu_reports_none` | 256 reads from `$0200` up and 256 writes to `$2004`, all `oam_dma`, the first byte `$A5`; the CPU's held reads are not there |
+| `a_dmc_fetch_is_attributed_to_the_dmc` | The first `dmc_dma` access is a data read of `$C000` |
+| `a_breakpoint_stops_the_console_before_its_instruction_runs` | Stopped at `$8003` with X 1 and `$0300` still 0, registers settable; a stopped console runs nothing; after `resume` the next pass hits again with X 2 and `$0300` 1 |
+| `a_breakpoint_on_the_reset_vector_stops_before_the_first_instruction` | Stopped at `$8000` after exactly 7 cycles |
+| `a_breakpoint_on_an_nmi_handler_stops_on_entering_it` | Stopped at `$9000` with the handler's `INX` not run |
+| `breakpoints_can_be_removed_and_the_frame_then_runs_to_its_end` | A second add changes nothing; removing an absent address changes nothing; with none the frame completes |
+| `a_write_watch_stops_at_the_cycle_of_the_write_even_in_the_middle_of_an_instruction` | `INC $0300` hits first on the dummy write of the old value (registers not settable), then on the new one |
+| `a_read_watch_ignores_writes_and_a_write_watch_ignores_reads` | A read-only loop under a write watch and a write-only loop under a read watch run a whole frame; the access watch stops |
+| `a_watch_covers_a_range_and_sees_register_reads_and_oam_dma_writes` | A read of `$2002` under `$2000`-`$2007`; the DMA's write of `$A5` to `$2004`, as `oam_dma` |
+| `watchpoints_can_be_removed` | A watch of another kind is not it; removing the right one lets the frame run |
+| `the_trace_is_called_each_cycle_and_the_first_stop_is_the_one_kept` | The trace count equals the cycles run; a breakpoint then a watchpoint stop in turn; an empty trace stops the calls |
+| `a_second_hit_before_a_resume_does_not_replace_the_first_stop` | A watchpoint hit and a breakpoint reached by `step_instruction` after a stop leave `stop()` as it was |
+| `a_debugger_lets_go_of_the_console_when_it_goes` | The observer is null again after the destructor, and a frame then runs |
+| `a_debugger_that_never_hits_changes_nothing_about_the_machine` | Two consoles over 100,000 cycles of counting, OAM DMA and rendering, one with a debugger (a breakpoint, a watch and a trace that never hit): every tick and every dot equal |

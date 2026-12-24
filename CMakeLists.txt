@@ -49,6 +49,7 @@ add_library(qnes_core STATIC
     src/console.cpp
     src/ppu.cpp
     src/state.cpp
+    src/debugger.cpp
     src/palette.cpp
 )
 target_compile_features(qnes_core PUBLIC cxx_std_17)
@@ -80,6 +81,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_dmc.cpp
         tests/test_mixer.cpp
         tests/test_state.cpp
+        tests/test_debugger.cpp
         tests/test_dma.cpp
         tests/test_irq.cpp
         tests/test_ines.cpp

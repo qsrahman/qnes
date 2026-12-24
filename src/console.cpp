@@ -53,6 +53,9 @@ Tick Console::tick() {
         dma_cycles_ = 513 + static_cast<unsigned>(tick.cycle.cycle % 2);
     }
     start_dmc_dma();
+    if (observer_ != nullptr) {
+        observer_->cycle({tick, ppu_.scanline(), ppu_.dot()});
+    }
     return tick;
 }
 
@@ -87,7 +90,7 @@ void Console::start_dmc_dma() {
 void Console::dmc_fetch() {
     Dmc& dmc = bus_.apu().dmc();
 
-    dmc.supply(bus_.read(dmc.fetch_address(), Access::data));
+    dmc.supply(bus_read(dmc.fetch_address(), Access::data, Master::dmc_dma));
 }
 
 void Console::held_cycle(std::uint16_t address, Access kind) {
@@ -120,7 +123,7 @@ void Console::dmc_cycle(std::uint16_t address, Access kind) {
     const bool controller = address == 0x4016 || address == 0x4017;
 
     if (dmc_step_ == 0 || !controller) {
-        (void)bus_.read(address, kind);
+        (void)bus_read(address, kind, Master::cpu);
     }
     ++dmc_step_;
 }
@@ -139,9 +142,9 @@ void Console::dma_cycle() {
             }
             const std::uint16_t source = static_cast<std::uint16_t>((dma_page_ * 256U) | (n / 2));
 
-            dma_byte_ = bus_.read(source, Access::data);
+            dma_byte_ = bus_read(source, Access::data, Master::oam_dma);
         } else {
-            bus_.write(0x2004, dma_byte_, Access::data);
+            bus_write(0x2004, dma_byte_, Access::data, Master::oam_dma);
         }
     }
     if (++dma_step_ == dma_cycles_) {
@@ -150,11 +153,11 @@ void Console::dma_cycle() {
 }
 
 void Console::run_frame() {
-    while (true) {
+    while (!stop_) {
         const bool drawing = ppu_.scanline() < Ppu::frame_height;
 
         (void)tick();
-        if (drawing && ppu_.scanline() >= Ppu::frame_height) {
+        if (stop_ || (drawing && ppu_.scanline() >= Ppu::frame_height)) {
             return;
         }
     }

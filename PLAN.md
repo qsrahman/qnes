@@ -168,8 +168,22 @@ the rest; the numbers stay as they are.
   at random points of 300 frames of each of 28 of the games in `roms/` (the other five use boards
   not built) each loaded back, saved again to the same bytes and, at a quarter of the points, ran 3
   frames to the same pictures as the console that saved it.
-- [ ] **9.4 — Debugger hooks:** per-cycle bus trace callback and breakpoints/watchpoints for a
+- [x] **9.4 — Debugger hooks:** per-cycle bus trace callback and breakpoints/watchpoints for a
   frontend; consider reusing the `mos65xx-monitor` app.
+  Done in the core: `Observer` (`include/observer.h`) on the console, and `Debugger` over it (see
+  ONBOARDING, Debugger hooks). The monitor app is not reused: it is a Swift macOS app with its own
+  64 KB machine whose cores link `../mos65xx` directly, so it cannot show a PPU, a mapper or the
+  cartridge's address space; its design is what was followed (a breakpoint stops before the
+  instruction, a watch is a range of read, write or both). Differences: a watchpoint stops at the
+  end of the cycle, not the instruction, because the console is cycle-exact and a read-modify-write
+  has two write cycles, and it counts every access reaching the bus (including DMA's and the
+  dummy ones), leaving the filtering to the frontend. Not in this step: using it in the window
+  (a debugger pane, a cycle trace view), a disassembler or trace formatting (the library has
+  `m6502_disassemble` and `m6502_format_trace`), and PPU/APU register breakpoints other than by
+  address. Gate evidence: 16 new tests (365 in all); sixteen mutations of the new code, each caught
+  (a second one, on the first stop kept, needed a test added); a debugger that never hits changes
+  no tick or dot in 100,000 cycles; blargg and nestest unchanged; the observer costs about 2% of
+  a frame in Release (1752 to 1785 us on smb.nes).
 - [ ] **9.5 — CI** (GCC, Clang, Apple clang, MSVC), strict warnings and sanitizers.
 
 ## Open decisions

@@ -5,6 +5,7 @@
 #include <cpu_bus.h>
 #include <irq_source.h>
 #include <mapper.h>
+#include <observer.h>
 #include <ppu.h>
 
 #include <cstdint>
@@ -60,12 +61,27 @@ public:
     Tick tick();
 
     /* Ticks until the beam next leaves the visible lines, which completes a picture in
-     * `ppu().frame()`: from line 239 to 240, wherever it starts. */
+     * `ppu().frame()`: from line 239 to 240, wherever it starts. It returns early, after the
+     * cycle, if an observer asked to stop (`request_stop`), and runs no cycle while that request
+     * stands. */
     void run_frame();
 
     /* Ticks to the next instruction boundary and returns how that tick ended; waits forever if RDY
      * holds a read. */
     m6502_tick_result_t step_instruction();
+
+    /*
+     * Debugger hooks (observer.h, debugger.h). The observer, if there is one, is called for every
+     * access that reaches the bus and at the end of every cycle; it is not owned, and must outlive
+     * its attachment (a null pointer detaches). Without one the cost is a test of a null pointer
+     * per access. `request_stop` is for the observer's use: it ends `run_frame`, and stays until
+     * `clear_stop`.
+     */
+    void set_observer(Observer* observer) { observer_ = observer; }
+    Observer* observer() const { return observer_; }
+    void request_stop() { stop_ = true; }
+    void clear_stop() { stop_ = false; }
+    bool stop_requested() const { return stop_; }
 
     std::uint64_t cpu_cycles() const { return cpu_.cycle_count(); }
     /* The PPU dots run so far, from power-on. */
@@ -106,13 +122,13 @@ private:
                 console_.run_dots();
                 return console_.bus_.data_bus();
             }
-            const std::uint8_t value = console_.bus_.read(address, kind);
+            const std::uint8_t value = console_.bus_read(address, kind, Master::cpu);
 
             console_.run_dots();
             return value;
         }
         void write(std::uint16_t address, std::uint8_t value, Access kind) {
-            console_.bus_.write(address, value, kind);
+            console_.bus_write(address, value, kind, Master::cpu);
             if (address == oam_dma_address) {
                 console_.dma_ = Dma::requested;
                 console_.dma_page_ = value;
@@ -126,6 +142,9 @@ private:
     };
 
     void run_dots();
+    /* The bus's own accesses, told to the observer. */
+    std::uint8_t bus_read(std::uint16_t address, Access kind, Master master);
+    void bus_write(std::uint16_t address, std::uint8_t value, Access kind, Master master);
     void state(StateIo& io);
     std::vector<std::uint8_t> payload();
     void held_cycle(std::uint16_t address, Access kind);
@@ -146,6 +165,9 @@ private:
     CycleBus cycle_bus_;
     Cpu<CycleBus> cpu_;
 
+    Observer* observer_ = nullptr;  // not part of a state; the debugger's, if any
+    bool stop_ = false;
+
     std::vector<const IrqSource*> irq_sources_;
     bool irq_before_ = false;  // the sources' OR as of the end of the previous cycle
 
@@ -165,6 +187,23 @@ private:
      * The halves of the APU clock follow the parity of this number: a get cycle is an even one. */
     std::uint64_t cycle_ = ~std::uint64_t{0};
 };
+
+inline std::uint8_t Console::bus_read(std::uint16_t address, Access kind, Master master) {
+    const std::uint8_t value = bus_.read(address, kind);
+
+    if (observer_ != nullptr) {
+        observer_->access({address, value, false, kind, master});
+    }
+    return value;
+}
+
+inline void Console::bus_write(std::uint16_t address, std::uint8_t value, Access kind,
+                               Master master) {
+    bus_.write(address, value, kind);
+    if (observer_ != nullptr) {
+        observer_->access({address, value, true, kind, master});
+    }
+}
 
 }  // namespace qnes
 
