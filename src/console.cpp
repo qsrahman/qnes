@@ -79,9 +79,7 @@ void Console::start_dmc_dma() {
         dmc_ = DmcDma::with_oam;
         return;
     }
-    const bool next_is_get = (cycle_ + 1) % 2 == 0;
-
-    if (next_is_get == (request == Dmc::Dma::load)) {
+    if (next_is_get() == (request == Dmc::Dma::load)) {
         dmc_ = DmcDma::halting;
         dmc_step_ = 0;
     }
@@ -94,11 +92,9 @@ void Console::dmc_fetch() {
 }
 
 void Console::held_cycle(std::uint16_t address, Access kind) {
-    const bool get = (cycle_ + 1) % 2 == 0;
-
     if (dmc_ == DmcDma::halting) {
         dmc_cycle(address, kind);
-    } else if (dmc_ == DmcDma::with_oam && get) {
+    } else if (dmc_ == DmcDma::with_oam && next_is_get()) {
         dmc_fetch();  // the OAM DMA waits a cycle, and then for its own get cycle
         dmc_ = DmcDma::finished;
     } else {
@@ -113,9 +109,7 @@ void Console::held_cycle(std::uint16_t address, Access kind) {
  * controller sees one clock for a set of reads in a row, so only the first of them clocks it.
  */
 void Console::dmc_cycle(std::uint16_t address, Access kind) {
-    const bool get = (cycle_ + 1) % 2 == 0;
-
-    if (dmc_step_ >= 2 && get) {
+    if (dmc_step_ >= 2 && next_is_get()) {
         dmc_fetch();
         dmc_ = DmcDma::finished;
         return;
@@ -137,7 +131,7 @@ void Console::dma_cycle() {
         const unsigned n = dma_step_ - first_copy;
 
         if (n % 2 == 0) {
-            if ((cycle_ + 1) % 2 != 0) {
+            if (!next_is_get()) {
                 return;  // a DMC fetch took a get cycle: the read waits for the next one
             }
             const std::uint16_t source = static_cast<std::uint16_t>((dma_page_ * 256U) | (n / 2));

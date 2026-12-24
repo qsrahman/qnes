@@ -152,6 +152,9 @@ private:
     void dmc_cycle(std::uint16_t address, Access kind);
     void dmc_fetch();
     void start_dmc_dma();
+    /* Whether the CPU cycle about to run is a get cycle (an even number, see cycle_), when the
+     * APU's DMA reads; the other half is a put cycle. */
+    bool next_is_get() const { return (cycle_ + 1) % 2 == 0; }
 
     /* Where an OAM DMA is: asked for by the write, running with the CPU held, or done and waiting
      * for the CPU to be let go. */

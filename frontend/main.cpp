@@ -376,11 +376,11 @@ public:
             clock_.Pause();
         }
         update_slot_labels();
-        idle_text_ = wxString::Format("%s - %s (mapper %d)", name, qnes::board_name(static_cast<unsigned>(mapper)), mapper);
+        idle_text_ = wxString::Format("%s - %s (mapper %d)", name,
+                                      qnes::board_name(static_cast<unsigned>(mapper)), mapper);
         SetTitle("qnes - " + name);
         history_.AddFileToHistory(to_wx(saves_.rom()));
-        fps_frames_ = 0;
-        fps_clock_.Start(0);
+        restart_measurements();
         screen_->show(blank());
         update_state_field();
         say(resume() ? "Resumed where you left off (Machine > Reset starts over)"
@@ -488,10 +488,10 @@ private:
         bar->Append(help, "&Help");
         SetMenuBar(bar);
 
-        CreateStatusBar(3);
-        const int widths[] = {-1, 80, 90};
+        CreateStatusBar(4);
+        const int widths[] = {-1, 80, 90, 190};
 
-        SetStatusWidths(3, widths);
+        SetStatusWidths(4, widths);
     }
 
     void bind_events() {
@@ -790,8 +790,7 @@ private:
             clock_.Pause();
         } else {
             clock_.Resume();
-            fps_frames_ = 0;
-            fps_clock_.Start(0);
+            restart_measurements();
         }
         pause_item_->Check(paused);
         screen_->set_paused_badge(paused);
@@ -860,6 +859,7 @@ private:
         SetStatusText(!console_ ? "No ROM" : paused_ ? "Paused" : "Running", 1);
         if (!console_ || paused_) {
             SetStatusText("", 2);
+            SetStatusText(audio_.ok() ? wxString() : wxString("No sound device"), 3);
         }
         if (message_until_ == 0) {
             SetStatusText(console_ ? idle_text_ : wxString("No ROM loaded"), 0);
@@ -881,9 +881,32 @@ private:
             SetStatusText(wxString::Format("%.1f fps", fps_frames_ * 1000.0 /
                                                            static_cast<double>(fps_clock_.Time())),
                           2);
+            SetStatusText(audio_text(), 3);
             fps_frames_ = 0;
             fps_clock_.Start(0);
         }
+    }
+
+    /* The frame rate and the audio's counts are taken from here on: at a ROM's start and when the
+     * game goes on after a pause, which would otherwise show as a gap in the sound. */
+    void restart_measurements() {
+        fps_frames_ = 0;
+        fps_clock_.Start(0);
+        audio_underruns_base_ = audio_.underruns();
+        audio_dropped_base_ = audio_.dropped_samples();
+    }
+
+    /* How the sound has run since then: the times the device ran dry (a gap) and the samples that
+     * did not fit (lost), which the emulation running behind or ahead of the device makes. */
+    wxString audio_text() const {
+        if (!audio_.ok()) {
+            return "No sound device";
+        }
+        const unsigned gaps = audio_.underruns() - audio_underruns_base_;
+        const unsigned lost = audio_.dropped_samples() - audio_dropped_base_;
+
+        return gaps == 0 && lost == 0 ? wxString("Audio ok")
+                                      : wxString::Format("Audio: %u gaps, %u lost", gaps, lost);
     }
 
     void show_frame() {
@@ -997,6 +1020,8 @@ private:
     wxStopWatch fps_clock_;
     long message_until_ = 0;  // ui_clock_ time at which the message goes, or 0 for none
     int fps_frames_ = 0;
+    unsigned audio_underruns_base_ = 0;  // the counters as restart_measurements found them
+    unsigned audio_dropped_base_ = 0;
     AudioOutput audio_;
     std::unique_ptr<qnes::Console> console_;
     std::uint64_t frames_done_ = 0;

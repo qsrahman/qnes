@@ -396,49 +396,64 @@ void Ppu::draw_pixel() {
         store_pixel(x, color);
         return;
     }
-    unsigned background = 0;
-    unsigned background_palette = 0;
+    const Layer background = background_pixel(x);
+    const Layer sprite = sprite_pixel(x);
 
-    if ((mask_ & show_background) != 0 && (x >= 8 || (mask_ & show_left_background) != 0)) {
-        const unsigned tap = 0x8000U >> fine_x_;
-
-        background = ((pattern_high_ & tap) != 0 ? 2U : 0U) | ((pattern_low_ & tap) != 0 ? 1U : 0U);
-        background_palette =
-            ((attribute_high_ & tap) != 0 ? 2U : 0U) | ((attribute_low_ & tap) != 0 ? 1U : 0U);
-    }
-    unsigned sprite = 0;
-    unsigned sprite_palette = 0;
-    bool behind = false;
-    bool zero = false;
-
-    if ((mask_ & show_sprites) != 0 && (x >= 8 || (mask_ & show_left_sprites) != 0)) {
-        for (unsigned slot = 0; slot < 8 && sprite == 0; ++slot) {
-            const unsigned across = x - sprite_x_[slot];  // wraps for a sprite to the right
-
-            if (!sprite_present_[slot] || across >= 8) {
-                continue;
-            }
-            const unsigned bit = 7 - across;
-
-            sprite = (((sprite_high_[slot] >> bit) & 1U) << 1) | ((sprite_low_[slot] >> bit) & 1U);
-            sprite_palette = sprite_attribute_[slot] & 3U;
-            behind = (sprite_attribute_[slot] & sprite_behind) != 0;
-            zero = slot == 0 && sprite_zero_in_slot_;
-        }
-    }
-    if (zero && sprite != 0 && background != 0 && x != 255) {
+    if (sprite.zero && sprite.pattern != 0 && background.pattern != 0 && x != 255) {
         sprite_zero_hit_pending_ = true;
     }
-    if (sprite != 0 && (background == 0 || !behind)) {
-        const unsigned entry = 0x10 + sprite_palette * 4 + sprite;
+    if (sprite.pattern != 0 && (background.pattern == 0 || !sprite.behind)) {
+        const unsigned entry = 0x10 + sprite.palette * 4 + sprite.pattern;
 
         color = palette_[palette_index(static_cast<std::uint16_t>(entry))];
-    } else if (background != 0) {
-        const unsigned entry = background_palette * 4 + background;
+    } else if (background.pattern != 0) {
+        const unsigned entry = background.palette * 4 + background.pattern;
 
         color = palette_[palette_index(static_cast<std::uint16_t>(entry))];
     }
     store_pixel(x, color);
+}
+
+Ppu::Layer Ppu::background_pixel(unsigned x) const {
+    Layer layer;
+
+    if ((mask_ & show_background) != 0 && (x >= 8 || (mask_ & show_left_background) != 0)) {
+        const unsigned tap = 0x8000U >> fine_x_;
+
+        layer.pattern =
+            ((pattern_high_ & tap) != 0 ? 2U : 0U) | ((pattern_low_ & tap) != 0 ? 1U : 0U);
+        layer.palette =
+            ((attribute_high_ & tap) != 0 ? 2U : 0U) | ((attribute_low_ & tap) != 0 ? 1U : 0U);
+    }
+    return layer;
+}
+
+/* The first of the eight slots with an opaque pixel here; none gives a transparent layer. */
+Ppu::Layer Ppu::sprite_pixel(unsigned x) const {
+    Layer layer;
+
+    if ((mask_ & show_sprites) == 0 || (x < 8 && (mask_ & show_left_sprites) == 0)) {
+        return layer;
+    }
+    for (unsigned slot = 0; slot < 8; ++slot) {
+        const unsigned across = x - sprite_x_[slot];  // wraps for a sprite to the right
+
+        if (!sprite_present_[slot] || across >= 8) {
+            continue;
+        }
+        const unsigned bit = 7 - across;
+        const unsigned pattern =
+            (((sprite_high_[slot] >> bit) & 1U) << 1) | ((sprite_low_[slot] >> bit) & 1U);
+
+        if (pattern != 0) {
+            layer.pattern = pattern;
+            layer.palette = sprite_attribute_[slot] & 3U;
+            layer.behind = (sprite_attribute_[slot] & sprite_behind) != 0;
+            layer.zero = slot == 0 && sprite_zero_in_slot_;
+            break;
+        }
+    }
+    return layer;
 }
 
 /* Greyscale (`$2001` bit 0) keeps only the color's column, and the emphasis bits go with the pixel,
@@ -520,7 +535,7 @@ void Ppu::memory_write(std::uint16_t address, std::uint8_t value) {
 void Ppu::advance_address() {
     /* While the picture is being drawn, an access of $2007 steps v the way the drawing does, one
      * tile right and one row down at once, whatever $2000 bit 2 says (PPU_registers). */
-    if (rendering_enabled() && (scanline_ < frame_height || scanline_ == pre_render_line)) {
+    if (rendering_now()) {
         increment_coarse_x(v_);
         increment_y(v_);
         return;
@@ -624,7 +639,7 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         break;
     case port::oam_data:
         /* While the picture is drawn the PPU is using OAM, and a write changes nothing. */
-        if (!(rendering_enabled() && (scanline_ < frame_height || scanline_ == pre_render_line))) {
+        if (!rendering_now()) {
             oam_[oam_addr_++] = value;
         }
         break;

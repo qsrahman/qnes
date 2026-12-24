@@ -130,8 +130,23 @@ private:
     void fetch_tile_byte();
     void shift_background();
     void reload_background();
+    /* One layer's pixel at column x: a pattern value of 0 is transparent. `behind` and `zero` are
+     * the sprite's own: it is drawn behind an opaque background pixel, and it is sprite 0. */
+    struct Layer {
+        unsigned pattern = 0;
+        unsigned palette = 0;
+        bool behind = false;
+        bool zero = false;
+    };
     void draw_pixel();
+    Layer background_pixel(unsigned x) const;
+    Layer sprite_pixel(unsigned x) const;
     void store_pixel(unsigned x, std::uint8_t color);
+    /* Rendering is on and the beam is on a line that fetches (visible or pre-render), so the PPU
+     * itself is using v and the OAM. */
+    bool rendering_now() const {
+        return rendering_enabled() && (scanline_ < frame_height || scanline_ == pre_render_line);
+    }
     void evaluate_sprites();
     void fetch_sprite();
     bool in_sprite_range(std::uint8_t y) const;

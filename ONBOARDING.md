@@ -162,7 +162,8 @@ are vblank and 261 is the pre-render line. The `vblank` flag is set by the tick 
 The odd-frame skip: when the frame the beam is about to enter is odd and rendering is on, the tick at
 line 261, dot 339 lands on line 0, dot 0, so dot 340 of the pre-render line is never run and the
 frame is 89,341 dots instead of 89,342. The switch is read at that tick, as the wiki says it must
-be on, and `rendering_enabled` is `$2001` bit 3 or bit 4. The initial position (line 0, dot 0) and an
+be on, and `rendering_enabled` is `$2001` bit 3 or bit 4 (`rendering_now` adds that the beam is on a
+visible or the pre-render line, where the PPU uses `v` and the OAM itself). The initial position (line 0, dot 0) and an
 even first frame are provisional; the wiki does not state them (see the open decisions in
 `PLAN.md`).
 
@@ -246,8 +247,9 @@ With rendering on, on each visible line:
   fetches tile `$FF` and is transparent, as is every slot on the pre-render line. 8x8 takes the
   table from `$2000` bit 3; 8x16 takes it from the tile's bit 0, the halves tile `& $FE` and one
   more. Vertical flip counts the row from the bottom; horizontal flip reverses the plane bytes.
-- `draw_pixel` takes the first slot whose 8 columns cover x with a non-zero pixel, compares it with
-  the background's by the priority table, and uses palette `$10` + 4 times the attribute's palette
+- `draw_pixel` takes `sprite_pixel`, the first slot whose 8 columns cover x with a non-zero pixel,
+  and `background_pixel` (both a `Layer`: pattern, palette, and for a sprite `behind` and `zero`),
+  compares them by the priority table, and uses palette `$10` + 4 times the attribute's palette
   bits + the pixel. The sprite columns x < 8 are hidden unless `$2001` bit 2 is set. A hit needs
   sprite 0's pixel (slot 0 holding sprite 0) and the background's both non-zero, at x != 255, with
   both layers on, whatever the priority; the flag goes up on the dot after the pixel's (a choice;
@@ -379,7 +381,7 @@ end of the previous cycle (`irq_before_`), so the CPU polls an IRQ one cycle aft
 
 DMC DMA: when the `Apu`'s `Dmc` has a request, `start_dmc_dma` (at the end of `tick`) starts it: a
 load halts on a get cycle, a reload on a put one (get is an even `m6502_cycle_info_t::cycle`; the
-number of the last cycle is kept in `cycle_`), so the start waits for a cycle of the right half
+number of the last cycle is kept in `cycle_`, and `next_is_get` says which half comes next), so the start waits for a cycle of the right half
 and RDY drops for the next. Then `CycleBus::read` runs `held_cycle` for each held read: the halt
 cycle, a dummy cycle, an alignment cycle if the next is not a get cycle, and the get, a read of
 `Dmc::fetch_address` through `CpuBus` whose byte goes to `Dmc::supply`. That is 3 cycles, or 4
@@ -630,7 +632,9 @@ battery RAM); a refused state says so and leaves the game as it was. Every such
 action, pause, reset and load puts a line in the status bar's first field with `say`, which a
 timer tick (`update_status`) takes down after 4 seconds, back to the game's name, board and mapper.
 The second field says No ROM, Running or Paused and the third the frames a second measured over the
-last second. Machine > Resume where you left off (on by default, kept in the settings): when a game is left
+last second. The fourth is `audio_text`: Audio ok, or the gaps (the device ran dry) and lost samples
+(`push` found no room) since the game started or went on after a pause (`restart_measurements`),
+or No sound device when `AudioOutput` could not open one. Machine > Resume where you left off (on by default, kept in the settings): when a game is left
 (window closed, Close ROM, another ROM opened) `save_resume` writes `game.resume` beside the ROM, a
 state like the slots', and `open` runs `resume` after the battery RAM is read, which loads it
 and says so in the status bar; a file that does not fit (the ROM was replaced, a damaged file) is
@@ -915,9 +919,10 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `no_sprite_is_drawn_on_the_first_line` | A sprite found on line 239 is not drawn on line 0 |
 | `the_background_hides_nothing_when_it_is_off` | A behind sprite with the background off |
 | `sprite_zero_hit_is_raised_the_dot_after_the_pixel` | x = 0, 100 and 250: line 51, dots 2, 102 and 252 |
-| `sprite_zero_hit_needs_both_pixels_opaque_and_the_right_x` | Transparent background or sprite, x = 255 (no hit) and 254 |
+| `sprite_zero_hit_needs_both_pixels_opaque_and_the_right_x` | Transparent background or sprite, x = 255 (no hit) and 254, with the sparse and a solid background |
 | `sprite_zero_hit_ignores_priority_and_needs_the_mask` | Behind still hits; no sprites, no background, either left edge hidden: no hit |
 | `only_sprite_zero_makes_the_hit` | Sprite 1 on the same pixels |
+| `a_transparent_sprite_zero_gives_no_hit_for_the_sprite_over_it` | Sprite 0 blank and sprite 1 solid on the same pixels over a solid background: no hit, and the pixel is drawn |
 | `the_hit_stays_until_the_pre_render_line_and_a_read_does_not_clear_it` | Flag at dot 102, kept at pre-render dot 0, cleared at dot 1 |
 | `oam_data_during_rendering` | `$FF` on dot 30, the byte on dot 100, a write ignored, `oam_addr` 0 at dot 300, normal in vblank |
 | `the_greys_have_equal_channels_and_rise_with_the_column` | `$00`-`$30` have R = G = B, rise, and `$20` = `$30` = white |

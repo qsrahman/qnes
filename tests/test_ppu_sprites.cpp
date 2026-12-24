@@ -303,6 +303,7 @@ struct Scene : Rig {
         tile(0, 2, 0xFF, 0xFF);  // solid sprite tile, color 3
         tile(0, 3, 0xF0, 0xF0);  // color 3 on its left half
         tile(0, 4, 0x01, 0x01);  // color 3 on its last column only
+        tile(0, 5, 0xFF, 0x00);  // background tile: color 1 on every column
     }
 
     std::uint16_t pixel(unsigned x, unsigned y) const {
@@ -418,6 +419,10 @@ TEST(sprite_zero_hit_needs_both_pixels_opaque_and_the_right_x) {
     CHECK(!first_hit(1, 0x1E, 0, 0x00, 100).has_value());   // a transparent sprite
     CHECK(!first_hit(1, 0x1E, 4, 0x00, 248).has_value());   // only x = 255, which cannot hit
     CHECK(first_hit(1, 0x1E, 4, 0x00, 247).has_value());    // x = 254 can
+    /* Tile 1 is transparent on its odd columns, x = 255 among them: with a solid background it is
+     * the rule itself that keeps the hit away. */
+    CHECK(!first_hit(5, 0x1E, 4, 0x00, 248).has_value());
+    CHECK(first_hit(5, 0x1E, 4, 0x00, 247).has_value());
     return true;
 }
 
@@ -434,6 +439,23 @@ TEST(sprite_zero_hit_ignores_priority_and_needs_the_mask) {
 /* Only sprite 0 hits: with it off the screen, sprite 1 on the same pixels does not. */
 TEST(only_sprite_zero_makes_the_hit) {
     CHECK(!first_hit(1, 0x1E, 2, 0x00, 100, false).has_value());
+    return true;
+}
+
+/* Sprite 1 is the one drawn where sprite 0 is transparent, so it is not sprite 0 that hit. */
+TEST(a_transparent_sprite_zero_gives_no_hit_for_the_sprite_over_it) {
+    Scene s;
+
+    s.sprite(0, 50, 0, 0x00, 100);  // tile 0 is blank
+    s.sprite(1, 50, 2, 0x00, 100);  // solid, on the same pixels
+    s.load();
+    s.fill_nametable(5);
+    s.ppu.write_register(1, 0x1E);
+    while (s.ppu.scanline() < 55) {
+        s.ppu.tick();
+        CHECK(!s.ppu.sprite_zero_hit());
+    }
+    CHECK(s.pixel(100, 51) == 0x30);  // the sprite is drawn, only there is no hit
     return true;
 }
 
