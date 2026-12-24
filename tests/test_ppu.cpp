@@ -2,7 +2,9 @@
 #include <ppu.h>
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "test_common.h"
@@ -745,6 +747,149 @@ bool without_a_cartridge_the_pattern_tables_are_empty() {
     return true;
 }
 
+/* A board with nothing but a settable mirroring, to try every arrangement. */
+class MirrorBoard final : public qnes::Mapper {
+public:
+    qnes::Mirroring mode = qnes::Mirroring::horizontal;
+
+    std::optional<std::uint8_t> cpu_read(std::uint16_t) override { return std::nullopt; }
+    void cpu_write(std::uint16_t, std::uint8_t) override {}
+    std::uint8_t ppu_read(std::uint16_t) override { return 0; }
+    void ppu_write(std::uint16_t, std::uint8_t) override {}
+    qnes::Mirroring mirroring() const override { return mode; }
+};
+
+using Offsets = std::initializer_list<std::uint16_t>;
+
+constexpr std::uint16_t nametable_base[4] = {0x2000, 0x2400, 0x2800, 0x2C00};
+
+/* A byte of nametable memory through $2006 and $2007: the second read returns what the first
+ * fetched. */
+std::uint8_t read_vram(Ppu& ppu, std::uint16_t address) {
+    set_address(ppu, address);
+    (void)ppu.read_register(7);
+    return ppu.read_register(7);
+}
+
+void write_vram(Ppu& ppu, std::uint16_t address, std::uint8_t value) {
+    set_address(ppu, address);
+    ppu.write_register(7, value);
+}
+
+/*
+ * Writes a different byte to the same offset of each nametable, in order, and reads them back: the
+ * tables that share memory all show the last byte written to any of them. Offsets in the tile
+ * bytes, the attribute bytes and the last byte are tried, as is the repeat at $3000.
+ */
+bool each_arrangement_shares_the_tables_it_should() {
+    struct Case {
+        qnes::Mirroring mode;
+        std::uint8_t expected[4];  // what $2000, $2400, $2800 and $2C00 read back
+    };
+    const Case cases[] = {
+        {qnes::Mirroring::horizontal, {0x11, 0x11, 0x13, 0x13}},
+        {qnes::Mirroring::vertical, {0x12, 0x13, 0x12, 0x13}},
+        {qnes::Mirroring::single_low, {0x13, 0x13, 0x13, 0x13}},
+        {qnes::Mirroring::single_high, {0x13, 0x13, 0x13, 0x13}},
+        {qnes::Mirroring::four_screen, {0x10, 0x11, 0x12, 0x13}},
+    };
+
+    for (const Case& c : cases) {
+        for (const std::uint16_t offset : Offsets{0x000, 0x123, 0x3C0, 0x3C5, 0x3FF}) {
+            MirrorBoard board;
+            Ppu ppu(board);
+
+            board.mode = c.mode;
+            for (unsigned table = 0; table < 4; ++table) {
+                write_vram(ppu, static_cast<std::uint16_t>(nametable_base[table] + offset),
+                           static_cast<std::uint8_t>(0x10 + table));
+            }
+            for (unsigned table = 0; table < 4; ++table) {
+                const auto address = static_cast<std::uint16_t>(nametable_base[table] + offset);
+
+                CHECK(read_vram(ppu, address) == c.expected[table]);
+                /* $3000-$3EFF repeats it (not the last 256 bytes, which are the palette). */
+                if (address < 0x2F00) {
+                    CHECK(read_vram(ppu, static_cast<std::uint16_t>(address + 0x1000)) ==
+                          c.expected[table]);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+/* Every one of the 4096 bytes on a four-screen board is its own: none is lost to the offset. */
+bool every_byte_of_four_tables_is_its_own() {
+    MirrorBoard board;
+    Ppu ppu(board);
+
+    board.mode = qnes::Mirroring::four_screen;
+    auto pattern = [](unsigned i) {
+        return static_cast<std::uint8_t>(i * 37 + (i >> 8) * 11 + (i >> 10));
+    };
+    set_address(ppu, 0x2000);
+    for (unsigned i = 0; i < 0x1000; ++i) {
+        ppu.write_register(7, pattern(i));
+    }
+    set_address(ppu, 0x2000);
+    (void)ppu.read_register(7);
+    for (unsigned i = 0; i < 0x1000; ++i) {
+        CHECK(ppu.read_register(7) == pattern(i));
+    }
+    return true;
+}
+
+/* The two single-screen boards are different tables, and four-screen uses four of its own. */
+bool the_single_screen_boards_use_different_tables() {
+    MirrorBoard board;
+    Ppu ppu(board);
+
+    board.mode = qnes::Mirroring::single_low;
+    write_vram(ppu, 0x2000, 0xA1);
+    board.mode = qnes::Mirroring::single_high;
+    CHECK(read_vram(ppu, 0x2000) == 0x00);  // the other table is untouched
+    write_vram(ppu, 0x2C00, 0xB2);
+    CHECK(read_vram(ppu, 0x2400) == 0xB2);
+    board.mode = qnes::Mirroring::single_low;
+    CHECK(read_vram(ppu, 0x2800) == 0xA1);  // and the first is as it was
+    return true;
+}
+
+/* A mapper that changes the arrangement keeps the memory: only the wiring moves. */
+bool changing_the_arrangement_keeps_the_memory() {
+    MirrorBoard board;
+    Ppu ppu(board);
+
+    board.mode = qnes::Mirroring::vertical;  // $2000=$2800 (the first table), $2400=$2C00
+    write_vram(ppu, 0x2000, 0x41);
+    write_vram(ppu, 0x2400, 0x42);
+    board.mode = qnes::Mirroring::horizontal;  // $2000=$2400 (the first table), $2800=$2C00
+    CHECK(read_vram(ppu, 0x2000) == 0x41 && read_vram(ppu, 0x2400) == 0x41);  // the first table
+    CHECK(read_vram(ppu, 0x2800) == 0x42 && read_vram(ppu, 0x2C00) == 0x42);  // the second
+    return true;
+}
+
+/* The iNES header's bit, through a real board: set means vertical, clear horizontal. */
+bool a_cartridge_decides_through_its_mirroring() {
+    for (const qnes::Mirroring mode : {qnes::Mirroring::vertical, qnes::Mirroring::horizontal}) {
+        qnes::Cartridge cart;
+
+        cart.prg.assign(16384, 0xEA);
+        cart.chr_ram = true;
+        cart.mirroring = mode;
+        auto nrom = qnes::Nrom::create(std::move(cart));
+        CHECK(nrom != nullptr);
+        Ppu ppu(*nrom);
+
+        write_vram(ppu, 0x2000, 0x77);
+        const bool vertical = mode == qnes::Mirroring::vertical;
+        CHECK((read_vram(ppu, 0x2800) == 0x77) == vertical);  // vertical: $2000 is $2800
+        CHECK((read_vram(ppu, 0x2400) == 0x77) == !vertical);
+    }
+    return true;
+}
+
 }  // namespace
 
 bool test_ppu() {
@@ -780,5 +925,10 @@ bool test_ppu() {
            the_palette_is_32_bytes_repeated_with_four_mirrored_backdrops() &&
            a_palette_read_is_immediate_and_the_buffer_takes_the_nametable_beneath() &&
            greyscale_masks_palette_reads_and_not_writes() &&
-           without_a_cartridge_the_pattern_tables_are_empty();
+           without_a_cartridge_the_pattern_tables_are_empty() &&
+           each_arrangement_shares_the_tables_it_should() &&
+           every_byte_of_four_tables_is_its_own() &&
+           the_single_screen_boards_use_different_tables() &&
+           changing_the_arrangement_keeps_the_memory() &&
+           a_cartridge_decides_through_its_mirroring();
 }

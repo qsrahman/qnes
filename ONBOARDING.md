@@ -138,10 +138,18 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   at the address minus `$1000` (the nametable "underneath"; the wiki pages I read do not give this
   address, it is the commonly implemented one). Writes do not touch the buffer.
 - The address space (`memory_read`/`memory_write`): `$0000`-`$1FFF` is the cartridge's `ppu_read` and
-  `ppu_write`; `$2000`-`$3EFF` is 2 KB of nametable RAM, `$3000`-`$3EFF` repeating `$2000`-`$2EFF`,
-  and until step 3.5 the four nametables are folded `& $7FF`, which is vertical mirroring whatever
-  the cartridge says; `$3F00`-`$3FFF` is 32 bytes of palette (6 bits each) repeated, with entries
+  `ppu_write`; `$2000`-`$3EFF` is nametable RAM, `$3000`-`$3EFF` repeating `$2000`-`$2EFF`, with the
+  four 1 KB tables placed by `nametable_index` as the cartridge's `mirroring()` says, asked at each
+  access because a mapper can change it (see below); `$3F00`-`$3FFF` is 32 bytes of palette (6 bits each) repeated, with entries
   `$10`, `$14`, `$18` and `$1C` being `$00`, `$04`, `$08` and `$0C`.
+- Nametable mirroring (`nametable_index`): the table number is address bits 11-10, and the page of
+  the 4 KB `vram_` it lands in is `horizontal`: bit 11 ($2000=$2400, $2800=$2C00), `vertical`:
+  bit 10 ($2000=$2800, $2400=$2C00), `single_low`/`single_high`: page 0 or 1 for all four, and
+  `four_screen`: the table number, so all four are their own. The console has only two tables;
+  the other two of `vram_` exist for four-screen boards, whose cartridge supplies them. The offset
+  within the 1 KB, attribute bytes included, is kept. (The wiki's mirroring page is in diagrams;
+  the layouts come from its iNES page's wiring: bit 0 set wires CIRAM A10 to PPU A10, which is
+  vertical.) A mapper's change of arrangement moves the wiring and leaves the memory as it is.
 - A `Ppu` made without a cartridge (`Ppu ppu;`) has an empty socket: pattern table reads are 0 and
   writes are lost. `Console` gives it the real one.
 - The vblank race: a `$2002` read when the PPU is on line 241, dot 0 (the dot before the flag
@@ -279,6 +287,11 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `control_bit_2_makes_the_address_step_by_32` | Writes and reads both step by 32, and by 1 again after clearing |
 | `the_address_wraps_at_15_bits_and_the_port_uses_14` | `v` past `$3FFF` goes to `$0000` in the PPU's space but keeps counting to 15 bits |
 | `nametable_memory_is_two_kilobytes_with_the_upper_range_mirrored` | `$3123` is `$2123` |
+| `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
+| `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
+| `the_single_screen_boards_use_different_tables` | Low and high are separate tables; each shows all four addresses |
+| `changing_the_arrangement_keeps_the_memory` | Vertical to horizontal: the same two tables, rewired |
+| `a_cartridge_decides_through_its_mirroring` | An NROM board with vertical or horizontal in its header |
 | `the_palette_is_32_bytes_repeated_with_four_mirrored_backdrops` | All 32 entries, the four backdrop mirrors in both directions, the repeats at `$3F20` and `$3FE0`, and 6-bit entries |
 | `a_palette_read_is_immediate_and_the_buffer_takes_the_nametable_beneath` | The latch in bits 7-6, the buffer from `$2Fxx`, and a stored byte of eight bits reads as 6 |
 | `greyscale_masks_palette_reads_and_not_writes` | `$2001` bit 0 ANDs reads with `$30`; the stored entry is unchanged |

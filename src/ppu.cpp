@@ -75,13 +75,43 @@ Mapper& Ppu::no_cartridge() {
     return socket;
 }
 
+/*
+ * Where a nametable address lands in vram_. The cartridge wires the PPU's address lines to the
+ * console's two tables: line A10 for vertical mirroring, A11 for horizontal, neither for the
+ * single-screen boards, and the cartridge's own RAM for four screens
+ * (https://www.nesdev.org/wiki/Mirroring). The attribute bytes at the end of each 1 KB follow the
+ * same rule as the tile bytes, as they are the same table. $3000-$3EFF is $2000-$2EFF.
+ */
+std::size_t Ppu::nametable_index(std::uint16_t address) const {
+    const unsigned table = (address >> 10) & 3;
+    unsigned page = table;
+
+    switch (mapper_->mirroring()) {
+    case Mirroring::horizontal:
+        page = table >> 1;
+        break;
+    case Mirroring::vertical:
+        page = table & 1;
+        break;
+    case Mirroring::single_low:
+        page = 0;
+        break;
+    case Mirroring::single_high:
+        page = 1;
+        break;
+    case Mirroring::four_screen:
+        break;
+    }
+    return page * 0x400 + (address & 0x3FF);
+}
+
 std::uint8_t Ppu::memory_read(std::uint16_t address) {
     address &= address_mask;
     if (address < 0x2000) {
         return mapper_->ppu_read(address);
     }
     if (address < 0x3F00) {
-        return vram_[address & 0x7FF];
+        return vram_[nametable_index(address)];
     }
     return palette_[palette_index(address)];
 }
@@ -91,7 +121,7 @@ void Ppu::memory_write(std::uint16_t address, std::uint8_t value) {
     if (address < 0x2000) {
         mapper_->ppu_write(address, value);
     } else if (address < 0x3F00) {
-        vram_[address & 0x7FF] = value;
+        vram_[nametable_index(address)] = value;
     } else {
         palette_[palette_index(address)] = value & 0x3F;
     }

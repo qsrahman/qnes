@@ -81,6 +81,7 @@ public:
 private:
     /* The PPU's own 14-bit address space, as $2007 sees it. */
     std::uint8_t memory_read(std::uint16_t address);
+    std::size_t nametable_index(std::uint16_t address) const;
     void memory_write(std::uint16_t address, std::uint8_t value);
     static Mapper& no_cartridge();
 
@@ -103,7 +104,9 @@ private:
     std::uint8_t oam_addr_ = 0;
     std::uint8_t read_buffer_ = 0;  // what the next $2007 read below the palettes returns
     std::array<std::uint8_t, 256> oam_{};
-    std::array<std::uint8_t, 2048> vram_{};  // the nametables' 2 KB, mirrored fixed until step 3.5
+    /* The nametables' RAM: four 1 KB tables. The console has two (CIRAM); the other two exist
+     * only on a four-screen board, where the cartridge supplies them. */
+    std::array<std::uint8_t, 4096> vram_{};
     std::array<std::uint8_t, 32> palette_{};
     /* The parity of the frame that runs from one (0,0) to the next; the pre-render line at its end
      * belongs to the next frame, as on the wiki. The first frame is even. */
