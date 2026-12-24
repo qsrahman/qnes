@@ -6,20 +6,21 @@ Review-sized steps and test gates for building an NTSC NES emulator on the `mos6
 `AGENTS.md` for workflow. A turn adds one idea small enough to read in one sitting; split a step
 further before implementing if it grows.
 
-Scope: NTSC NES/Famicom, iNES (and later NES 2.0) cartridges, controllers, video, audio, the common
+Scope: NTSC NES/Famicom, iNES and NES 2.0 cartridges, controllers, video, audio, the common
 mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expansion audio, netplay.
 
 ## Status
 
-Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2 and 8.1 to 8.5 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
-strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
-and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
-timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
-frame, and into RGB), and NROM cartridges are in, with `qnes_dump` to write a frame as a PPM and `qnes`, a window that runs NROM ROMs
-(keys, pause, reset and size).
-The blargg `ppu_vbl_nmi` gate runs with `QNES_BLARGG_DIR` (the ten ROMs are kept outside the
-repository): all 10 pass (`10-even_odd_timing` since 2026-12-24, see Open decisions).
-`ONBOARDING.md` walks through what exists.
+Every step is done (2026-12-24). `qnes_core` and `qnes_tests` (394 tests) build with strict warnings
+and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM` and `_LOG`,
+`QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
+cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU
+glue, the PPU (timing, registers, background, sprites, colors), the APU with its mixer, OAM and DMC
+DMA, controllers, boards 0, 1, 2, 3, 4, 7, 66, 74 and 191, battery RAM, save states, debugger hooks and
+CI. The tools are `qnes_dump`, to write a frame as a PPM, and `qnes`, the window, with sound, state
+slots, resume and screenshots. What is not modeled or not settled is under Open decisions;
+`.github/workflows/ci.yml` has never run, as neither repository has a remote. `ONBOARDING.md` walks
+through what exists.
 
 ## Steps
 
@@ -138,106 +139,73 @@ the rest; the numbers stay as they are.
   (optional, external).
 - [x] **8.4 — Battery RAM persistence** through caller-supplied load and save of the bytes. Only
   `Mmc1` has any yet (MMC3 and NROM with a battery would add theirs); the window keeps `game.sav`.
-- [x] **8.5 — More boards.** `make_mapper` refuses any mapper but 0, 1, 2, 3, 4, 7, 66, 74 and 191, and a
-  window shows "uses mapper N, or a size of one, that qnes does not run yet". A new board is a
-  line in the table in `mapper.cpp` (the window and `qnes_dump` take its names and the list of
-  numbers from there) and uses the helpers of `board.h`. Of the 33 ROMs in
-  `roms/` two were refused after mapper 66; all load now:
-  - **Mapper 66 (GxROM): done.** `Gxrom` in `discrete.h`, from the wiki's GxROM page: the register
-    `xxPP xxCC` at `$8000`-`$FFFF`, bits 4-5 a 32 KB PRG bank and bits 0-1 an 8 KB CHR ROM bank,
-    mirroring fixed by the header, no RAM. The wiki says it has bus conflicts without naming the
-    type, so none are modeled (see Open decisions). Gate: 5 board tests and the board in the save
-    state test (370 tests in all); mutations of the register's shifts, masks, wraps, range,
-    saved fields and mapper number all caught (the missing PRG wrap only under ASan, which sees the
-    out-of-range read; a redundant CHR-RAM test in `create`, as in `Cnrom::create`, is equivalent
-    for a loaded image); and Doraemon and Dragon Power show their title screens and Gumshoe plays
-    its demo, with the graphics changing by stage. Not run: a long play of any of them.
-  - **Mappers 74 and 191: done**, as `Mmc3` with a rule for which CHR bank numbers are RAM
-    (`Mmc3::chr_ram_page`). From the wiki's INES_Mapper_074 and _191 pages: 74 (Waixing; the
-    43-393/43-406/860908C boards) redirects 1 KB CHR banks 8 and 9 to 2 KB of CHR RAM; 191 (Xianfeng,
-    a Chinese translation of a Technos RPG) puts a 2 KB CHR RAM where the MMC3's CHR A17 is set, which
-    with its 128 KB of CHR ROM is any bank number with bit 7 set. The pages do not say how a bank
-    number maps onto the RAM, whether it is battery-backed, or the header's RAM size. Chosen: the
-    low bit of a 191 number picks the 1 KB page (so `$80`, `$82`... are one page and `$81`, `$83`...
-    the other); the RAM is not saved to the `.sav`; the iNES header needs nothing. The one 191 ROM
-    here shows the choice matters and is supported by it: with no RAM its menu glyphs are garbage,
-    and with `bank & 3` its menu's bottom labels disappear, while `& 1` draws them. Mapper 191's
-    256 KB CHR form (submapper 1) has an outer bank register at `$90AA` that moves the fixed PRG banks
-    and disables the RAM; it is not modeled, and such an image is refused. Gate: 3 board tests, a
-    state test and the table test (388 tests in all); nine mutations of the bank sets, the page, the
-    write path and the size checks all caught; the mapper 74 ROM plays a cutscene with Chinese
-    subtitles and the 191 one gets past its credits to the game and its item menu (with a script
-    tapping Start and A); frames and audio of the other 35 ROMs over 600 frames are identical
-    to before. Not run: a long play of either, or a 256 KB 191 image.
-  Only noted, at the owner's request, not started. Each board needs its own
-  `state` function (step 9.3) and tests like the others, and `ONBOARDING.md` updated in the same
-  change. Other boards (MMC2 and 4, MMC5, the Konami VRC family and so on) have no ROM here to
-  test with and are not listed.
+- [x] **8.5 — More boards.** `make_mapper` refuses any mapper but 0, 1, 2, 3, 4, 7, 66, 74 and 191, and
+  the window says "uses mapper N, or a size of one, that qnes does not run yet". A new board is a line
+  in the table in `mapper.cpp` (the window and `qnes_dump` take the names and the list of numbers from
+  there), uses the helpers of `board.h`, and needs its own `state` function (step 9.3), tests, and
+  `ONBOARDING.md` updated in the same change. All 33 ROMs in `roms/` load.
+  - **Mapper 66 (GxROM):** `Gxrom` in `discrete.h`, from the wiki's GxROM page: the register `xxPP xxCC`
+    at `$8000`-`$FFFF`, bits 4-5 a 32 KB PRG bank and bits 0-1 an 8 KB CHR ROM bank, mirroring fixed
+    by the header, no RAM. Bus conflicts are not modeled (Open decisions). Three games show their
+    title screens or demo. Not run: a long play.
+  - **Mappers 74 and 191:** `Mmc3` with a rule for which CHR bank numbers are RAM
+    (`Mmc3::chr_ram_page`). From the wiki: 74 (Waixing) redirects 1 KB CHR banks 8 and 9 to 2 KB of CHR
+    RAM; 191 (Xianfeng) puts a 2 KB CHR RAM where the MMC3's CHR A17 is set, which with its 128 KB of
+    CHR ROM is any bank number with bit 7 set. The pages do not say how a number maps onto the RAM,
+    whether it is battery-backed, or the header's RAM size. Chosen: the low bit of a 191 number picks
+    the 1 KB page; the RAM is not saved; the header needs nothing. The one 191 ROM supports the
+    choice: with no RAM its menu glyphs are garbage, with `bank & 3` its bottom labels disappear, and
+    `& 1` draws them. Mapper 191's 256 KB form (submapper 1, an outer register at `$90AA`) is not
+    modeled, and such an image is refused. The 74 ROM plays its cutscene and, run headless, a match;
+    the 191 one gets past its credits to the game and its item menu. Not run: a long play of either,
+    or a 256 KB 191 image.
+  - Other boards (MMC2 and 4, MMC5, the Konami VRC family and so on) have no ROM here to test with and
+    are not listed.
 
 ### 9. Accuracy and tooling
 
 - [x] **9.1 — CPU timing suites:** blargg `cpu_interrupts_v2`, `cpu_dummy_reads`, `instr_test-v5`,
   `instr_timing`. A failure here may be a CPU-core finding: report it, do not patch `../mos65xx`.
-  Done: `instr_test-v5` `official_only` and `all_instrs`, `instr_timing`, and `cpu_interrupts_v2`
-  (all five) pass under `qnes_blargg`; `cpu_dummy_reads` shows "Passed" on screen (it is a CNROM
-  ROM with no RAM at `$6000`, so the runner cannot read it; checked by rendering a frame with
-  `qnes_dump`). The ROMs are outside the repo (the `instr_timing`, `cpu_interrupts_v2` and
-  `cpu_dummy_reads` ones were downloaded, with the user's approval, from
-  christopherpow/nes-test-roms into `../nes-test-roms/`). Two findings, both in the console and not
-  the CPU core: `ricoh_2a03_config` sets the LXA magic to `$FF`, and `Console::run_dots` gives the CPU
-  the IRQ line one cycle late (see the open decisions). Nothing in `../mos65xx` was changed.
-- [x] **9.2 — PPU timing suites:** blargg `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`.
-  Done: `ppu_open_bus`, `oam_read` and `oam_stress` (downloaded, with the user's approval, from
-  christopherpow/nes-test-roms into `../nes-test-roms/`, 40,976 bytes each) pass under
-  `qnes_blargg`; `ppu_vbl_nmi` passed but for `10-even_odd_timing`, which passes since the skip
-  sees `$2001` 3 dots late (Open decisions). `oam_read` and
-  `oam_stress` passed as they were. `ppu_open_bus` failed its test 3 until the PPU's I/O latch
-  decayed (the one finding, in `Ppu`); the decay is 600 ms, the readme's figure, and the real
-  value varies by console and temperature.
-- [x] **9.3 — Save states** using the CPU's snapshot API plus the rest of the console.
-  Done in the core: `Console::save_state` and `load_state` (see ONBOARDING, Save states). Not in
-  this step: a frontend hook (Machine > Save/Load state, a file beside the ROM), which is the
-  frontend's to add. Gate evidence: a program using everything saved at a point down a frame and
-  loaded into a console run elsewhere runs identically to the console that saved it; the same
-  when saved inside an OAM DMA or a DMC fetch; every board; refusal of a damaged file and of
-  another cartridge's, with the console left as it was; and, outside the tests, 504 saves taken
-  at random points of 300 frames of each of 28 of the games in `roms/` (the other five use boards
-  not built) each loaded back, saved again to the same bytes and, at a quarter of the points, ran 3
-  frames to the same pictures as the console that saved it.
-- [x] **9.4 — Debugger hooks:** per-cycle bus trace callback and breakpoints/watchpoints for a
-  frontend; consider reusing the `mos65xx-monitor` app.
-  Done in the core: `Observer` (`include/observer.h`) on the console, and `Debugger` over it (see
-  ONBOARDING, Debugger hooks). The monitor app is not reused: it is a Swift macOS app with its own
-  64 KB machine whose cores link `../mos65xx` directly, so it cannot show a PPU, a mapper or the
-  cartridge's address space; its design is what was followed (a breakpoint stops before the
-  instruction, a watch is a range of read, write or both). Differences: a watchpoint stops at the
-  end of the cycle, not the instruction, because the console is cycle-exact and a read-modify-write
-  has two write cycles, and it counts every access reaching the bus (including DMA's and the
-  dummy ones), leaving the filtering to the frontend. Not in this step: using it in the window
-  (a debugger pane, a cycle trace view), a disassembler or trace formatting (the library has
-  `m6502_disassemble` and `m6502_format_trace`), and PPU/APU register breakpoints other than by
-  address. Gate evidence: 16 new tests (365 in all); sixteen mutations of the new code, each caught
-  (a second one, on the first stop kept, needed a test added); a debugger that never hits changes
-  no tick or dot in 100,000 cycles; blargg and nestest unchanged; the observer costs about 2% of
-  a frame in Release (1752 to 1785 us on smb.nes).
+  `instr_test-v5` (`official_only` and `all_instrs`), `instr_timing` and `cpu_interrupts_v2` (all
+  five) pass under `qnes_blargg`; `cpu_dummy_reads` shows "Passed" on screen (a CNROM ROM with no RAM
+  at `$6000`, so the runner cannot read it; checked with `qnes_dump`). The ROMs are outside the repo
+  (some were downloaded, with the user's approval, from christopherpow/nes-test-roms into
+  `../nes-test-roms/`). Two findings, both in the console and not the CPU core: the LXA magic and the
+  IRQ line's one-cycle delay (Open decisions). Nothing in `../mos65xx` was changed.
+- [x] **9.2 — PPU timing suites:** blargg `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`. All
+  pass under `qnes_blargg` (`10-even_odd_timing` since the skip sees `$2001` 3 dots late; Open
+  decisions). `ppu_open_bus` failed its test 3 until the PPU's I/O latch decayed (the one finding, in
+  `Ppu`): the decay is 600 ms, the ROM readme's figure, and the real value varies by console and
+  temperature.
+- [x] **9.3 — Save states** using the CPU's snapshot API plus the rest of the console:
+  `Console::save_state` and `load_state` (ONBOARDING, Save states). The window's slots, resume and
+  files came with the frontend later. Evidence: a state saved at a point down a frame, also inside an
+  OAM DMA or a DMC fetch, and loaded into a console run elsewhere, runs identically to the console
+  that saved it, for every board; a damaged file or another cartridge's is refused and leaves the
+  console as it was; and 504 saves at random points of 28 games each loaded back and saved again to
+  the same bytes.
+- [x] **9.4 — Debugger hooks:** `Observer` (`include/observer.h`) on the console, and `Debugger` over
+  it (ONBOARDING, Debugger hooks): a per-cycle bus trace callback, breakpoints and watchpoints. The
+  `mos65xx-monitor` app is not reused: it is a Swift macOS app with its own 64 KB machine, so it
+  cannot show a PPU, a mapper or the cartridge's address space; its design was followed (a breakpoint
+  stops before the instruction, a watch is a range of read, write or both). Differences: a watchpoint
+  stops at the end of the cycle, because the console is cycle-exact and a read-modify-write has two
+  write cycles, and it counts every access reaching the bus, DMA's and dummy ones included; the
+  frontend filters. A debugger that never hits changes no tick or dot, and the observer costs about
+  2% of a frame in Release. Not done: a pane in the window, a disassembler or trace formatting (the
+  library has `m6502_disassemble` and `m6502_format_trace`), and PPU/APU register breakpoints other
+  than by address.
 - [x] **9.5 — CI** (GCC, Clang, Apple clang, MSVC), strict warnings and sanitizers.
-  Written: `.github/workflows/ci.yml`, three jobs (see ONBOARDING). `build` is Release with
-  `QNES_STRICT_WARNINGS` and the unit tests on Linux GCC, Linux Clang, macOS Apple clang and
-  Windows MSVC; `sanitize` is Debug with `M6502_SANITIZE=ON` (ASan and UBSan, the first finding
-  stops the run) on the first three; `frontend` builds the window on a Mac with Homebrew's
-  wxWidgets. The CPU library is checked out beside this one, assumed to be `<owner>/mos65xx`.
-  The ROM suites are not in CI (the ROMs are not in either repository, and none are downloaded).
-  Run here: on Apple clang, the workflow's own Release commands in a side-by-side layout (strict,
-  365 unit tests, no warnings) and the sanitizer build with the unit tests, nestest and the 21
-  blargg ROM checks, clean but for the known `10-even_odd_timing` (no leak check: Apple's ASan has
-  none). On GCC 14.4 and 16.2 in Docker (the `gcc` images, compiled by hand with CMake's flags, as
-  the images have no CMake): strict Release and strict ASan+UBSan, 365 tests each, and with 14.4
-  nestest and the 21 ROM checks, the same results as Apple clang. That run found two things, both
-  fixed: GCC's `-Wconversion` rejected `Apu::peek_status` (a `uint8_t` OR-ed with `unsigned`
-  literals), and GCC 16's `-Warray-bounds` flagged `vector::insert` in `test_dmc.cpp` (a false
-  positive on a 15-element vector, avoided with a `reserve`). **Not run:** Linux Clang, MSVC, GCC
-  13 (ubuntu-latest's), the frontend job with a clean Homebrew, and the workflow itself (neither
-  repository has a remote yet), so the first run may still find warnings, MSVC's `/W4` the likeliest.
+  `.github/workflows/ci.yml` has three jobs (ONBOARDING, Files). `build` is Release with
+  `QNES_STRICT_WARNINGS` and the unit tests on Linux GCC, Linux Clang, macOS Apple clang and Windows
+  MSVC; `sanitize` is Debug with `M6502_SANITIZE=ON` (ASan and UBSan, the first finding stops the run)
+  on the first three; `frontend` builds the window on a Mac with Homebrew's wxWidgets. The CPU
+  library is checked out beside this one, assumed to be `<owner>/mos65xx`. The ROM suites are not in
+  CI, as the ROMs are in neither repository. Run here: the workflow's commands on Apple clang, and
+  strict Release and ASan+UBSan on GCC 14 (and 16, in Docker with hand-run compiles), all clean; GCC
+  16 found two warnings, both fixed. **Not run:** Linux Clang, MSVC, GCC 13 (ubuntu-latest's), the
+  frontend job with a clean Homebrew, and the workflow itself, so its first run may still find
+  warnings, MSVC's `/W4` the likeliest.
 
 ## Open decisions
 
@@ -448,6 +416,5 @@ the rest; the numbers stay as they are.
   battery flag still means the PRG RAM is saved), timing (a PAL or Dendy ROM runs as NTSC, as with
   any ROM here), console type (Vs., PlayChoice), misc ROMs and the default expansion device. PAL
   itself: after step 9.
-- Pacing and threads: step 6.1 runs the emulation from the UI timer; once audio exists (7.5), decide
-  whether the audio ring fill level should pace the emulation instead, and whether it moves to its
-  own thread. Decide with measurements at 7.5.
+- Pacing: the window runs the emulation from the UI timer and the audio thread only drains a ring
+  (frontend audio, above); pacing by the audio clock, or vsync, is not done.

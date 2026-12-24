@@ -52,8 +52,7 @@
 
 ## Documentation and reporting
 
-- `README.md` covers build, run and the entry points. Add `ONBOARDING.md` (a walk through the code
-  as it exists, updated in the same change that adds, changes or removes a function, type, file or
-  test) once there is code to walk through. Do not restate `PLAN.md` in either, and add no other
-  guide.
+- `README.md` covers build, run and the entry points. `ONBOARDING.md` is a walk through the code as it
+  exists, updated in the same change that adds, changes or removes a function, type, file or test.
+  Do not restate `PLAN.md` in either, and add no other guide.
 - At each step report what changed, files, validation, known limitations and the next pending step.

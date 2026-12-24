@@ -300,13 +300,9 @@ With rendering on, on each visible line:
   both bits 3 and 4 clear, v does not step or copy, and a pixel is the palette entry v points at
   when its low 14 bits are in `$3F00`-`$3FFF` (the sprite backdrops mirrored), else the backdrop.
   While the picture is drawn (lines 0-239 and 261, rendering on), an access of `$2007` steps v by a
-  coarse X and a Y increment together instead of 1 or 32. Not done: the picture's output
-  delay (the wiki puts the first pixel at dot 4), the 1-1.5 dots between a second `$2006` write and
-  v changing, the 3-4 dots a `$2001` write takes to turn rendering on or off, and the glitches
-  listed in `PLAN.md`.
-- Not done: the first ~29,658 CPU cycles after power-on or reset, in which the PPU ignores writes to
-  `$2000`, `$2001`, `$2005` and `$2006` (the wiki gives only the cycle count, not a dot), and the
-  power-on values the wiki calls random (the flag starts clear here).
+  coarse X and a Y increment together instead of 1 or 32.
+- What the PPU leaves out (the picture's output delay, the lags of `$2006` and `$2001` writes, some
+  glitches, and the writes it ignores after power-on or reset) is listed in `PLAN.md`, Open decisions.
 
 ### `Apu` (`src/apu.cpp`)
 
