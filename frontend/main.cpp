@@ -4,6 +4,7 @@
  * nothing of wxWidgets; this gives it a ROM and takes its frame buffer.
  */
 #include <console.h>
+#include <controller.h>
 #include <ines.h>
 #include <nrom.h>
 
@@ -16,6 +17,8 @@
 #include <memory>
 #include <vector>
 
+#include "keypad.h"
+
 namespace qnes {
 
 namespace {
@@ -25,6 +28,7 @@ constexpr double frames_per_second = 60.0988;
 constexpr int timer_milliseconds = 8;  // finer than a frame, so the pacing follows the clock
 constexpr int max_frames_per_tick = 4;  // when behind, drop frames rather than spiral
 constexpr int initial_scale = 3;
+constexpr int max_scale = 4;
 
 constexpr int width = static_cast<int>(qnes::Ppu::frame_width);
 constexpr int height = static_cast<int>(qnes::Ppu::frame_height);
@@ -35,6 +39,7 @@ public:
     explicit Screen(wxWindow* parent) : wxPanel(parent), rgb_(width * height * 3, 0) {
         SetBackgroundStyle(wxBG_STYLE_PAINT);
         Bind(wxEVT_PAINT, &Screen::on_paint, this);
+        Bind(wxEVT_LEFT_DOWN, [this](wxMouseEvent&) { SetFocus(); });
         Bind(wxEVT_SIZE, [this](wxSizeEvent& event) {
             Refresh();
             event.Skip();
@@ -71,21 +76,74 @@ private:
 
 class Frame : public wxFrame {
 public:
-    Frame() : wxFrame(nullptr, wxID_ANY, "qnes"), screen_(new Screen(this)), timer_(this) {
+    Frame()
+        : wxFrame(nullptr, wxID_ANY, "qnes"),
+          screen_(new Screen(this)),
+          timer_(this),
+          keypad_({{WXK_RIGHT, button::right},
+                   {WXK_LEFT, button::left},
+                   {WXK_DOWN, button::down},
+                   {WXK_UP, button::up},
+                   {WXK_RETURN, button::start},
+                   {WXK_NUMPAD_ENTER, button::start},
+                   {WXK_BACK, button::select},
+                   {'Z', button::b},
+                   {'X', button::a}}) {
         auto* file = new wxMenu;
 
         file->Append(wxID_OPEN, "&Open ROM...\tCtrl+O");
         file->AppendSeparator();
         file->Append(wxID_EXIT);
+        auto* machine = new wxMenu;
+
+        pause_item_ = machine->AppendCheckItem(id_pause, "&Pause\tCtrl+P");
+        machine->Append(id_reset, "&Reset\tCtrl+R");
+        auto* view = new wxMenu;
+
+        for (int scale = 1; scale <= max_scale; ++scale) {
+            view->AppendRadioItem(id_scale_1 + scale - 1,
+                                  wxString::Format("%dx\tCtrl+%d", scale, scale));
+        }
+        view->Check(id_scale_1 + initial_scale - 1, true);
         auto* bar = new wxMenuBar;
 
         bar->Append(file, "&File");
+        bar->Append(machine, "&Machine");
+        bar->Append(view, "&Size");
         SetMenuBar(bar);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { choose_rom(); }, wxID_OPEN);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_paused(pause_item_->IsChecked()); },
+             id_pause);
+        Bind(wxEVT_MENU,
+             [this](wxCommandEvent&) {
+                 if (console_) {
+                     console_->reset();
+                 }
+             },
+             id_reset);
+        Bind(wxEVT_MENU, [this](wxCommandEvent& event) {
+            set_scale(event.GetId() - id_scale_1 + 1);
+        }, id_scale_1, id_scale_1 + max_scale - 1);
         Bind(wxEVT_TIMER, [this](wxTimerEvent&) { run(); });
+        screen_->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
+            if (!keypad_.key_down(event.GetKeyCode())) {
+                event.Skip();  // not ours: menu shortcuts and the system get it
+            }
+        });
+        screen_->Bind(wxEVT_KEY_UP, [this](wxKeyEvent& event) {
+            if (!keypad_.key_up(event.GetKeyCode())) {
+                event.Skip();
+            }
+        });
+        /* A key released while the window is not looking never reports it: let go of everything. */
+        screen_->Bind(wxEVT_KILL_FOCUS, [this](wxFocusEvent& event) {
+            keypad_.release_all();
+            event.Skip();
+        });
         SetClientSize(width * initial_scale, height * initial_scale);
         SetMinClientSize(wxSize(width, height));
+        screen_->SetFocus();
         timer_.Start(timer_milliseconds);
     }
 
@@ -113,6 +171,9 @@ public:
         console_ = std::make_unique<qnes::Console>(std::move(nrom));
         frames_done_ = 0;
         clock_.Start(0);
+        if (paused_) {
+            clock_.Pause();
+        }
         SetTitle("qnes - " + wxFileName(path).GetFullName());
         return true;
     }
@@ -132,11 +193,27 @@ private:
         return false;
     }
 
-    /* Runs the frames the clock says are due, and draws the last. */
+    void set_paused(bool paused) {
+        paused_ = paused;
+        if (paused) {
+            clock_.Pause();
+        } else {
+            clock_.Resume();
+        }
+    }
+
+    void set_scale(int scale) {
+        SetClientSize(width * scale, height * scale);
+        screen_->SetFocus();
+    }
+
+    /* Runs the frames the clock says are due, and draws the last. The keys held now are the
+     * controller's buttons for them. */
     void run() {
-        if (!console_) {
+        if (!console_ || paused_) {
             return;
         }
+        console_->controller(0).set_buttons(keypad_.buttons());
         const double due = static_cast<double>(clock_.Time()) * frames_per_second / 1000.0;
         int count = 0;
 
@@ -156,8 +233,13 @@ private:
         }
     }
 
+    enum : int { id_pause = wxID_HIGHEST + 1, id_reset, id_scale_1 };
+
     Screen* screen_;
     wxTimer timer_;
+    Keypad keypad_;
+    wxMenuItem* pause_item_ = nullptr;
+    bool paused_ = false;
     wxStopWatch clock_;
     std::unique_ptr<qnes::Console> console_;
     std::uint64_t frames_done_ = 0;

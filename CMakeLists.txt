@@ -68,6 +68,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_cpu.cpp
         tests/test_cpu_bus.cpp
         tests/test_controller.cpp
+        tests/test_keypad.cpp
         tests/test_console.cpp
         tests/test_ines.cpp
         tests/test_ppu_timing.cpp
@@ -80,6 +81,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_palette.cpp
     )
     target_compile_options(qnes_tests PRIVATE ${QNES_WARNING_FLAGS})
+    target_include_directories(qnes_tests PRIVATE frontend)  # keypad.h, which has no wxWidgets
     target_link_libraries(qnes_tests PRIVATE qnes_core)
     add_test(NAME qnes_tests COMMAND qnes_tests)
 

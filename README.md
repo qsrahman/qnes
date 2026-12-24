@@ -7,7 +7,7 @@ here.
 The window frontend (`qnes_wx`) uses wxWidgets (optional, built only when found; `-DQNES_BUILD_FRONTEND=OFF`
 skips it). Status: the CPU, PPU
 timing and registers, the picture (background, sprites, colors) and NROM cartridges work and are
-tested; there is a window but no sound and no controller yet, so games do not run far. `PLAN.md` lists
+tested; there is a window with keyboard input but no sound yet. `PLAN.md` lists
 the steps and where they stand; `AGENTS.md` says how work on it is done.
 
 ## Build
@@ -27,7 +27,8 @@ library is C).
 
 `qnes_wx` opens a window: File > Open a ROM, or give it on the command line (on macOS run the
 bundle, `open build/frontend/qnes_wx.app --args game.nes`). It draws the picture at the largest whole
-scale that fits.
+scale that fits. Controller 1 is the arrow keys, `X` (A), `Z` (B), Return (Start) and Backspace
+(Select); Machine has Pause (Ctrl/Cmd+P) and Reset (R), and Size picks 1x to 4x (Ctrl/Cmd+1 to 4).
 
 `qnes_dump` runs a ROM and writes a frame as an image, the way to see what is drawn so far:
 

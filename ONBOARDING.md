@@ -32,6 +32,8 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
+| `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
+| `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes_wx`, the optional wxWidgets window |
 | `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
@@ -330,7 +332,18 @@ fits and draws it centered on black. `Frame` owns the `Console` (null until a RO
 second, runs them with `Console::run_frame` (at most 4, dropping the rest if behind) and shows the
 last. `open` reads a file with `wxFile`, parses it as iNES, makes an `Nrom` and a new `Console`,
 and shows an error box if any of that fails. File > Open and a ROM path on the command line both
-end there. There is no input and no sound yet.
+end there. There is no sound yet.
+
+Input: `Keypad` (`keypad.h`) is given a binding of key codes to `button::` bits, and told of key-downs
+and key-ups; `buttons()` is the OR of the buttons whose keys are down (a button with two keys stays
+held while either is). `Screen` takes the keyboard (it is focused at start, by a click and after a
+size change) and passes its `wxEVT_KEY_DOWN` and `KEY_UP` to the `Keypad` of `Frame`, and lets
+unbound keys go on so menu shortcuts work; losing focus releases every key, as no key-up will come.
+The bindings are the arrows, `X` for A, `Z` for B, Return and keypad Enter for Start, Backspace for
+Select. `run` sets controller 0's buttons from the `Keypad` once before the frames it runs, so
+input is sampled at 60 Hz or less. The Machine menu has Pause (the stopwatch is paused, so
+resuming does not run the frames that passed) and Reset (`Console::reset`); Size has 1x to 4x,
+which set the client size to that multiple of 256 x 240.
 
 ## The image dump (`tools/dump.cpp`)
 
@@ -383,6 +396,12 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_port_read_has_the_bus_in_bits_7_to_5_and_zeros_in_bits_4_to_1` | `$E1`, `$E0`, `$40`: the data bus above bit 0 |
 | `the_strobe_is_bit_0_only_and_a_write_to_4017_does_not_reach_the_controllers` | Bit 0 clear is no strobe; `$4017` writes change nothing |
 | `peek_does_not_shift_the_controller` | `peek` of `$4016` twice leaves A and B to read |
+| `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
+| `a_key_that_is_not_bound_is_not_taken` | Unbound key: not taken, no buttons |
+| `auto_repeat_does_not_stack_and_one_release_lets_go` | Three downs, one up |
+| `a_button_with_two_keys_is_held_while_either_is` | Two keys for Start |
+| `releasing_all_lets_go_of_every_key` | `release_all` |
+| `keys_drive_the_controller_state_a_program_reads_back` | Keys through `Keypad` to controller 0 to a 6502 loop reading `$4016` into RAM |
 | `a_program_reads_the_buttons_through_the_console` | A 6502 loop of eight `LDA $4016; LSR; ROR` reads the held buttons into RAM |
 | `a_write_puts_its_value_on_the_bus_wherever_it_goes` | A write loads the latch, and writes to the APU placeholder and ROM change no memory |
 | `the_ppu_window_is_eight_registers_repeated_to_3fff` | Writes reach `$2000`/`$2001`/`$2006` at their repeats up to `$3FFF`, and the status read at four of its addresses |
