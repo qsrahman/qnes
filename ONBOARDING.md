@@ -584,7 +584,8 @@ battery RAM, `write_atomically`); a refused state says so and leaves the game as
 action, pause, reset and load puts a line in the status bar's first field with `say`, which a
 timer tick (`update_status`) takes down after 4 seconds, back to the game's name, board and mapper.
 The second field says No ROM, Running or Paused and the third the frames a second measured over the
-last second. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they
+last second. Machine > Pause in the background (off by default, kept in the settings) works through `follow_activation`, called from `wxEVT_ACTIVATE`: it pauses a running game when
+the window is left and resumes it on return; `auto_paused_` marks a pause it made, so a pause the user made with Pause is never undone. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they
 are pushed, so they act at once and the core does not know of them.
 
 View (the old Size menu): 1x to 4x set the client size to that multiple of 256 x 240 (stretched by

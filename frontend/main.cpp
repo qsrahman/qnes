@@ -276,6 +276,7 @@ public:
         volume_ = std::clamp(static_cast<int>(config->ReadLong("/Sound/Volume", 0)), 0,
                              volume_count - 1);
         muted_ = config->ReadBool("/Sound/Muted", false);
+        pause_in_background_ = config->ReadBool("/Machine/PauseInBackground", false);
         slot_ = std::clamp(static_cast<int>(config->ReadLong("/State/Slot", 0)), 0,
                            state_slots - 1);
 
@@ -297,6 +298,8 @@ public:
 
         pause_item_ = machine->AppendCheckItem(id_pause, "&Pause\tCtrl+P");
         machine->Append(id_reset, "&Reset\tCtrl+R");
+        background_item_ = machine->AppendCheckItem(id_background, "Pause in the &background");
+        background_item_->Check(pause_in_background_);
         machine->AppendSeparator();
         save_item_ = machine->Append(id_save_state, "&Save state\tF5");
         load_item_ = machine->Append(id_load_state, "&Load state\tF7");
@@ -369,8 +372,19 @@ public:
             save_settings();
             event.Skip();
         });
-        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_paused(pause_item_->IsChecked()); },
+        Bind(wxEVT_MENU,
+             [this](wxCommandEvent&) {
+                 auto_paused_ = false;  // the user has taken over
+                 set_paused(pause_item_->IsChecked());
+             },
              id_pause);
+        Bind(wxEVT_MENU,
+             [this](wxCommandEvent&) { pause_in_background_ = background_item_->IsChecked(); },
+             id_background);
+        Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
+            follow_activation(event.GetActive());
+            event.Skip();
+        });
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { reset(); }, id_reset);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { save_state(); }, id_save_state);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { load_state(); }, id_load_state);
@@ -704,6 +718,18 @@ private:
         say(paused ? "Paused" : "Resumed");
     }
 
+    /* With "Pause in the background" on, leaving the window pauses a running game and coming back
+     * resumes it, but never undoes a pause the user made. */
+    void follow_activation(bool active) {
+        if (!active && pause_in_background_ && console_ && !paused_) {
+            auto_paused_ = true;
+            set_paused(true);
+        } else if (active && auto_paused_) {
+            auto_paused_ = false;
+            set_paused(false);
+        }
+    }
+
     void set_muted(bool muted) {
         muted_ = muted;
         mute_item_->Check(muted);
@@ -827,6 +853,7 @@ private:
         config->Write("/View/Scale", static_cast<long>(scale_));
         config->Write("/Sound/Volume", static_cast<long>(volume_));
         config->Write("/Sound/Muted", muted_);
+        config->Write("/Machine/PauseInBackground", pause_in_background_);
         config->Write("/State/Slot", static_cast<long>(slot_));
         config->SetPath("/Recent");
         history_.Save(*config);
@@ -837,6 +864,7 @@ private:
     enum : int {
         id_pause = wxID_HIGHEST + 1,
         id_reset,
+        id_background,
         id_controls,
         id_close,
         id_save_state,
@@ -857,6 +885,7 @@ private:
     Keypad keypad_;
     wxFileHistory history_;
     wxMenuItem* pause_item_ = nullptr;
+    wxMenuItem* background_item_ = nullptr;
     wxMenuItem* save_item_ = nullptr;
     wxMenuItem* load_item_ = nullptr;
     wxMenu* slot_menu_ = nullptr;
@@ -871,6 +900,8 @@ private:
     int volume_ = 0;  // an index into volumes
     bool muted_ = false;
     bool paused_ = false;
+    bool pause_in_background_ = false;
+    bool auto_paused_ = false;  // paused by leaving the window, so coming back resumes
     wxStopWatch clock_;
     wxStopWatch ui_clock_;  // for how long a status message stays
     wxStopWatch fps_clock_;
