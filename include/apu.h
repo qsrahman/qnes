@@ -160,12 +160,72 @@ private:
 };
 
 /*
- * The 2A03's sound unit as far as it is built (steps 7.1 on): the frame counter and the two pulse
- * channels, the triangle and the noise channel. It is clocked once per CPU cycle, after the
- * cycle's bus access. As an IrqSource it is the frame counter's interrupt.
+ * The delta modulation channel ($4010-$4013, https://www.nesdev.org/wiki/APU_DMC): a memory reader
+ * that fetches the sample a byte at a time, and an output unit that shifts the bits out as steps of
+ * +2 or -2 on a 7-bit level. The fetch is a DMA that steals CPU cycles, which the Console does:
+ * this class only says when it wants one (dma_request), where from (fetch_address) and takes the
+ * byte (supply).
+ */
+class Dmc {
+public:
+    /* Why a fetch is wanted: a load follows a $4015 write that starts a sample, a reload is the
+     * output unit having emptied the buffer. They are halted on different halves of the APU
+     * clock, and so differ in length by a cycle. */
+    enum class Dma { none, load, reload };
+
+    /* A write to the channel's register reg (0-3). */
+    void write(unsigned reg, std::uint8_t value);
+    /* $4015 bit 4: 0 ends the sample, 1 starts it if none is playing. */
+    void set_enabled(bool enabled);
+    /* Any $4015 write clears the interrupt flag. */
+    void clear_irq() { irq_ = false; }
+
+    /* Runs one CPU cycle: the output unit's timer and the delay of a load. */
+    void tick();
+
+    Dma dma_request() const { return request_; }
+    std::uint16_t fetch_address() const { return address_; }
+    /* The DMA's byte: fills the buffer, steps the reader, and ends or repeats the sample. */
+    void supply(std::uint8_t byte);
+
+    bool irq() const { return irq_; }
+    bool active() const { return bytes_remaining_ != 0; }
+    std::uint8_t output() const { return level_; }
+    unsigned bytes_remaining() const { return bytes_remaining_; }
+    std::uint8_t sample_buffer() const { return buffer_; }
+
+private:
+    void restart();
+    void clock_output();
+
+    bool irq_enabled_ = false;
+    bool irq_ = false;
+    bool loop_ = false;
+    std::uint16_t period_ = 428;  // CPU cycles per output step
+    std::uint16_t timer_ = 0;
+
+    std::uint8_t address_register_ = 0;
+    std::uint8_t length_register_ = 0;
+    std::uint16_t address_ = 0xC000;
+    std::uint16_t bytes_remaining_ = 0;
+    bool buffer_full_ = false;
+    std::uint8_t buffer_ = 0;
+    Dma request_ = Dma::none;
+    unsigned load_delay_ = 0;
+
+    std::uint8_t level_ = 0;
+    std::uint8_t shift_ = 0;
+    std::uint8_t bits_remaining_ = 8;
+    bool silent_ = true;
+};
+
+/*
+ * The 2A03's sound unit as far as it is built (steps 7.1 on): the frame counter and the five
+ * channels. It is clocked once per CPU cycle, after the cycle's bus access. As an IrqSource it is
+ * the frame counter's interrupt and the DMC's.
  *
  * Registers: $4000-$400F the four channels, $4015 status and enables, $4017 the frame counter's
- * mode and interrupt inhibit. The other registers are accepted and ignored for now.
+ * mode and interrupt inhibit, $4010-$4013 the DMC.
  */
 class Apu final : public IrqSource {
 public:
@@ -177,9 +237,9 @@ public:
     /* A write to $4000-$4013, $4015 or $4017. */
     void write(std::uint16_t address, std::uint8_t value);
 
-    /* A read of $4015: bit 0 and 1 are pulse 1 and 2's length counters being nonzero, bit 6 the
-     * frame interrupt flag, which the read clears. The other bits are 0: bit 5 is open bus, which
-     * the caller fills in. */
+    /* A read of $4015: bits 0-3 are the length counters of pulse 1, pulse 2, the triangle and the
+     * noise channel being nonzero, bit 4 the DMC having bytes left, bit 6 the frame interrupt flag
+     * (which the read clears) and bit 7 the DMC's. Bit 5 is open bus, which the caller fills in. */
     std::uint8_t read_status();
     /* The same without clearing the flag. */
     std::uint8_t peek_status() const;
@@ -187,11 +247,13 @@ public:
     /* Runs one CPU cycle. */
     void tick();
 
-    bool irq_asserted() const override { return frame_irq_; }
+    bool irq_asserted() const override { return frame_irq_ || dmc_.irq(); }
 
     const Pulse& pulse(unsigned n) const { return pulse_[n]; }
     const Triangle& triangle() const { return triangle_; }
     const Noise& noise() const { return noise_; }
+    const Dmc& dmc() const { return dmc_; }
+    Dmc& dmc() { return dmc_; }
     /* The frame counter's CPU cycles since its last reset, for tests and a debugger. */
     std::uint32_t frame_cycle() const { return frame_cycle_; }
 
@@ -203,6 +265,7 @@ private:
     std::array<Pulse, 2> pulse_{Pulse(true), Pulse(false)};
     Triangle triangle_;
     Noise noise_;
+    Dmc dmc_;
 
     bool five_step_ = false;
     bool irq_inhibit_ = false;

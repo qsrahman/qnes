@@ -43,6 +43,14 @@ std::uint8_t triangle_level(unsigned step) {
 constexpr std::uint16_t noise_periods[16] = {4,   8,   16,  32,  64,  96,   128,  160,
                                              202, 254, 380, 508, 762, 1016, 2034, 4068};
 
+/* The DMC's periods in CPU cycles between output steps, by the rate index of $4010 (NTSC). */
+constexpr std::uint16_t dmc_periods[16] = {428, 380, 340, 320, 286, 254, 226, 214,
+                                           190, 160, 142, 128, 106, 84,  72,  54};
+
+/* A load's halt comes on the third or fourth CPU cycle after the $4015 write (the wiki: the second
+ * APU cycle after it); the Console picks the cycle of the right half-clock from this. */
+constexpr unsigned dmc_load_delay = 3;
+
 }  // namespace
 
 void LengthCounter::set_enabled(bool enabled) {
@@ -245,6 +253,95 @@ std::uint8_t Noise::output() const {
     return constant_volume_ ? volume_ : envelope_.decay();
 }
 
+void Dmc::write(unsigned reg, std::uint8_t value) {
+    switch (reg) {
+    case 0:
+        irq_enabled_ = (value & 0x80U) != 0;
+        loop_ = (value & 0x40U) != 0;
+        period_ = dmc_periods[value & 0x0FU];
+        if (!irq_enabled_) {
+            irq_ = false;
+        }
+        break;
+    case 1:
+        level_ = value & 0x7FU;
+        break;
+    case 2:
+        address_register_ = value;
+        break;
+    default:
+        length_register_ = value;
+        break;
+    }
+}
+
+void Dmc::restart() {
+    address_ = static_cast<std::uint16_t>(0xC000U + address_register_ * 64U);
+    bytes_remaining_ = static_cast<std::uint16_t>(length_register_ * 16U + 1U);
+}
+
+void Dmc::set_enabled(bool enabled) {
+    if (!enabled) {
+        bytes_remaining_ = 0;
+        load_delay_ = 0;
+        request_ = Dma::none;
+    } else if (bytes_remaining_ == 0) {
+        restart();
+        load_delay_ = dmc_load_delay;  // asks for a fetch then, if the buffer is still empty
+    }
+}
+
+void Dmc::supply(std::uint8_t byte) {
+    buffer_ = byte;
+    buffer_full_ = true;
+    request_ = Dma::none;
+    address_ = address_ == 0xFFFF ? std::uint16_t{0x8000}
+                                  : static_cast<std::uint16_t>(address_ + 1U);
+    if (--bytes_remaining_ == 0) {
+        if (loop_) {
+            restart();
+        } else if (irq_enabled_) {
+            irq_ = true;
+        }
+    }
+}
+
+void Dmc::clock_output() {
+    if (!silent_) {
+        if ((shift_ & 1U) != 0) {
+            if (level_ <= 125) {
+                level_ = static_cast<std::uint8_t>(level_ + 2U);
+            }
+        } else if (level_ >= 2) {
+            level_ = static_cast<std::uint8_t>(level_ - 2U);
+        }
+    }
+    shift_ = static_cast<std::uint8_t>(shift_ >> 1);
+    if (--bits_remaining_ == 0) {
+        bits_remaining_ = 8;
+        silent_ = !buffer_full_;
+        if (buffer_full_) {
+            shift_ = buffer_;
+            buffer_full_ = false;
+            if (bytes_remaining_ != 0 && request_ == Dma::none) {
+                request_ = Dma::reload;
+            }
+        }
+    }
+}
+
+void Dmc::tick() {
+    if (load_delay_ != 0 && --load_delay_ == 0 && request_ == Dma::none && !buffer_full_) {
+        request_ = Dma::load;
+    }
+    if (timer_ == 0) {
+        timer_ = static_cast<std::uint16_t>(period_ - 1U);
+        clock_output();
+    } else {
+        --timer_;
+    }
+}
+
 void Apu::write(std::uint16_t address, std::uint8_t value) {
     if (address >= 0x4000 && address <= 0x4007) {
         pulse_[(address >> 2) & 1U].write(address & 3U, value);
@@ -252,7 +349,11 @@ void Apu::write(std::uint16_t address, std::uint8_t value) {
         triangle_.write(address & 3U, value);
     } else if (address >= 0x400C && address <= 0x400F) {
         noise_.write(address & 3U, value);
+    } else if (address >= 0x4010 && address <= 0x4013) {
+        dmc_.write(address & 3U, value);
     } else if (address == status_register) {
+        dmc_.clear_irq();
+        dmc_.set_enabled((value & 0x10U) != 0);
         pulse_[0].set_enabled((value & 0x01U) != 0);
         pulse_[1].set_enabled((value & 0x02U) != 0);
         triangle_.set_enabled((value & 0x04U) != 0);
@@ -277,7 +378,9 @@ std::uint8_t Apu::peek_status() const {
     status |= pulse_[1].length_active() ? 0x02U : 0U;
     status |= triangle_.length_active() ? 0x04U : 0U;
     status |= noise_.length_active() ? 0x08U : 0U;
+    status |= dmc_.active() ? 0x10U : 0U;
     status |= frame_irq_ ? 0x40U : 0U;
+    status |= dmc_.irq() ? 0x80U : 0U;
     return status;
 }
 
@@ -340,6 +443,7 @@ void Apu::tick() {
     ++cycles_;
     triangle_.clock_timer();
     noise_.clock_timer();
+    dmc_.tick();
     if ((cycles_ & 1U) == 0) {
         for (Pulse& pulse : pulse_) {
             pulse.clock_timer();

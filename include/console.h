@@ -52,7 +52,8 @@ public:
      * Runs one CPU cycle, in which the CPU's bus access is followed by the three PPU dots. A write
      * to $4014 starts an OAM DMA (https://www.nesdev.org/wiki/DMA): the cycles after it are held
      * reads, in which the DMA runs in the CPU's place and the dots still run, and the Tick says
-     * `held`.
+     * `held`. So are the cycles of a DMC DMA, which fetches the next sample byte when the APU asks
+     * (the halt, a dummy cycle, an alignment cycle if needed and the fetch).
      */
     Tick tick();
 
@@ -86,9 +87,9 @@ private:
         explicit CycleBus(Console& console) : console_(console) {}
 
         std::uint8_t read(std::uint16_t address, Access kind) {
-            if (console_.dma_ == Dma::running) {
-                /* RDY holds this cycle: the DMA has the bus, and what the CPU read is lost. */
-                console_.dma_cycle();
+            if (console_.dma_ == Dma::running || console_.dmc_ == DmcDma::halting) {
+                /* RDY holds this cycle: a DMA has the bus. */
+                console_.held_cycle(address, kind);
                 console_.run_dots();
                 return console_.bus_.data_bus();
             }
@@ -112,7 +113,11 @@ private:
     };
 
     void run_dots();
+    void held_cycle(std::uint16_t address, Access kind);
     void dma_cycle();
+    void dmc_cycle(std::uint16_t address, Access kind);
+    void dmc_fetch();
+    void start_dmc_dma();
 
     /* Where an OAM DMA is: asked for by the write, running with the CPU held, or done and waiting
      * for the CPU to be let go. */
@@ -128,11 +133,21 @@ private:
 
     std::vector<const IrqSource*> irq_sources_;
 
+    /* The DMC's DMA: waiting to be started, holding the CPU, queued behind a running OAM DMA, or
+     * done and waiting for the CPU to be let go. */
+    enum class DmcDma { idle, halting, with_oam, finished };
+
     Dma dma_ = Dma::idle;
     std::uint8_t dma_page_ = 0;
     unsigned dma_step_ = 0;     // the held cycles run
     unsigned dma_cycles_ = 0;   // all the held cycles of this DMA: 513, or 514 with the alignment
     std::uint8_t dma_byte_ = 0;  // what the last read of the DMA got
+
+    DmcDma dmc_ = DmcDma::idle;
+    unsigned dmc_step_ = 0;  // the held cycles of this DMC DMA run
+    /* The number of the CPU cycle last run (`m6502_cycle_info_t::cycle`): the next is one more.
+     * The halves of the APU clock follow the parity of this number: a get cycle is an even one. */
+    std::uint64_t cycle_ = ~std::uint64_t{0};
 };
 
 }  // namespace qnes

@@ -30,11 +30,15 @@ Console::Console(std::unique_ptr<Mapper> mapper)
 
 Tick Console::tick() {
     if (dma_ == Dma::finished) {
-        cpu_.set_rdy(true);
         dma_ = Dma::idle;
     }
+    if (dmc_ == DmcDma::finished) {
+        dmc_ = DmcDma::idle;
+    }
+    cpu_.set_rdy(dma_ != Dma::running && dmc_ != DmcDma::halting);
     const Tick tick = cpu_.tick();
 
+    cycle_ = tick.cycle.cycle;
     if (dma_ == Dma::requested) {
         /*
          * The write cycle is over, and the CPU is held from its next read. The wiki: the halt
@@ -43,16 +47,85 @@ Tick Console::tick() {
          * hardware and not given; here the write on an odd CPU cycle is the one that gets the
          * alignment cycle, the usual "513, or 514 on an odd cycle".
          */
-        cpu_.set_rdy(false);
         dma_ = Dma::running;
         dma_step_ = 0;
         dma_cycles_ = 513 + static_cast<unsigned>(tick.cycle.cycle % 2);
     }
+    start_dmc_dma();
     return tick;
 }
 
-/* One held cycle of the DMA: the halt and alignment ones do nothing, then a read of the source
- * page and a write to $2004 take turns. */
+/*
+ * Starts the DMC's DMA if the APU wants one and none is under way. The CPU is halted from its next
+ * read, so that cycle is the halt cycle, and the wiki says a load halts on a get cycle and a
+ * reload on a put cycle: the halt waits for the cycle of the right half. A halt on a write cycle
+ * does not happen, the halt comes on the next read, which can be the other half: this is how a
+ * reload takes 3 cycles and not 4. Behind a running OAM DMA, which already holds the CPU, the DMC
+ * takes the next get cycle. (A request cannot arrive on the OAM DMA's last cycle and be left
+ * waiting: that cycle is a put one, and a reload comes on an odd cycle, so after a get one. The
+ * timer of the output unit starts at an odd tick and every period is even.)
+ */
+void Console::start_dmc_dma() {
+    const Dmc::Dma request = bus_.apu().dmc().dma_request();
+
+    if (dmc_ != DmcDma::idle || request == Dmc::Dma::none) {
+        return;
+    }
+    if (dma_ == Dma::running) {
+        dmc_ = DmcDma::with_oam;
+        return;
+    }
+    const bool next_is_get = (cycle_ + 1) % 2 == 0;
+
+    if (next_is_get == (request == Dmc::Dma::load)) {
+        dmc_ = DmcDma::halting;
+        dmc_step_ = 0;
+    }
+}
+
+void Console::dmc_fetch() {
+    Dmc& dmc = bus_.apu().dmc();
+
+    dmc.supply(bus_.read(dmc.fetch_address(), Access::data));
+}
+
+void Console::held_cycle(std::uint16_t address, Access kind) {
+    const bool get = (cycle_ + 1) % 2 == 0;
+
+    if (dmc_ == DmcDma::halting) {
+        dmc_cycle(address, kind);
+    } else if (dmc_ == DmcDma::with_oam && get) {
+        dmc_fetch();  // the OAM DMA waits a cycle, and then for its own get cycle
+        dmc_ = DmcDma::finished;
+    } else {
+        dma_cycle();
+    }
+}
+
+/*
+ * One cycle of a DMC DMA with the CPU halted: the halt, a dummy cycle, an alignment cycle if the
+ * next is not a get cycle, then the fetch. In the first three the halted CPU repeats its read, the
+ * wiki says, with the side effects of a PPU or APU register (that is how a $2007 read is hit). A
+ * controller sees one clock for a set of reads in a row, so only the first of them clocks it.
+ */
+void Console::dmc_cycle(std::uint16_t address, Access kind) {
+    const bool get = (cycle_ + 1) % 2 == 0;
+
+    if (dmc_step_ >= 2 && get) {
+        dmc_fetch();
+        dmc_ = DmcDma::finished;
+        return;
+    }
+    const bool controller = address == 0x4016 || address == 0x4017;
+
+    if (dmc_step_ == 0 || !controller) {
+        (void)bus_.read(address, kind);
+    }
+    ++dmc_step_;
+}
+
+/* One held cycle of the OAM DMA: the halt and alignment ones do nothing, then a read of the source
+ * page and a write to $2004 take turns, the reads on get cycles. */
 void Console::dma_cycle() {
     const unsigned first_copy = dma_cycles_ - 512;
 
@@ -60,6 +133,9 @@ void Console::dma_cycle() {
         const unsigned n = dma_step_ - first_copy;
 
         if (n % 2 == 0) {
+            if ((cycle_ + 1) % 2 != 0) {
+                return;  // a DMC fetch took a get cycle: the read waits for the next one
+            }
             const std::uint16_t source = static_cast<std::uint16_t>((dma_page_ * 256U) | (n / 2));
 
             dma_byte_ = bus_.read(source, Access::data);

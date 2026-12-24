@@ -112,7 +112,7 @@ the rest; the numbers stay as they are.
 - [x] **7.1 — APU frame counter and length/envelope units; pulse channels.**
   **Gate:** Register and sequencing tests.
 - [x] **7.2 — Triangle and noise.** **Gate:** Output sequence tests.
-- [ ] **7.3 — DMC and its DMA** (cycle stealing through RDY, including its interaction with
+- [x] **7.3 — DMC and its DMA** (cycle stealing through RDY, including its interaction with
   controller and PPU reads). **Gate:** Sample-fetch timing tests; blargg `dmc_dma_during_read4` as
   the optional external gate.
 - [ ] **7.4 — Mixer and resampling** to the caller's sample rate; frame counter IRQ.
@@ -239,11 +239,32 @@ the rest; the numbers stay as they are.
   in 7.1. Not stated: the triangle's and noise's power-on state beyond the shift register's 1 (all
   else is zero here), and what the shift register does on reset ("not affected": there is no
   APU reset in the console, which only resets the CPU and PPU).
+- APU DMC and its DMA (step 7.3), from the wiki's APU DMC and DMA pages. Stated: the registers, the
+  rate table (NTSC), the output unit's steps and its 8-clock wait with an empty buffer, the memory
+  reader's address wrap and end of sample, `$4015`'s effects and the flag, the halt, dummy,
+  alignment and get cycles, a load halting on a get cycle and a reload on a put cycle, a halt
+  failing on a write cycle, the repeated reads of the halted CPU (visible at `$2007`, `$4015`,
+  `$4016` and `$4017`), a controller seeing one read for a set of them, OAM DMA yielding the get
+  to the DMC (2 cycles in the common case). Chosen, not stated: a get cycle is an even cycle number
+  (the same parity that makes OAM DMA 513 or 514), a load's request comes 3 cycles after the
+  `$4015` write (the page: the second APU cycle after it, the 3rd or 4th CPU cycle; the halt then
+  waits for a get cycle); the output unit's timer starting at tick 1 with the period for index 0
+  (428) and the shift register empty and silent, as the page gives no power-on values; the
+  halting read counting as the controller's first clock and the CPU's own read after the DMA as
+  the second, which is what makes one extra clock of the well-known bit deletion; the halted
+  read at a DMC DMA being repeated for every cycle but the get, where the page lists 1 or 3 extra
+  reads for `$4016` and 3 for `$2007` without the cycles. Not modeled: a DMC DMA arriving during
+  the OAM DMA's last cycles (1 or 3 cycles on the wiki; here the request waits for the next get
+  cycle, which a request cannot make wait past the end), the aborted one-cycle DMAs of an explicit
+  or implicit stop near a reload, the extra reload on RP2A03H and late G, the effect of a `$4011`
+  write on the cycle of a step, what a `$4015` enable does when a sample is already playing
+  (nothing here), the 2A07's and the RF Famicom's differences, and the IRQ flag's value at power-on
+  (clear). The output has no mixer yet.
 - OAM DMA (step 5.2): the wiki says the DMA is 513 or 514 cycles, 514 when the halt lands on the
   other half of the APU clock, and that this half is random at power-on and is not "odd or even CPU
   cycle". Here a write on an odd CPU cycle number (as `m6502_cycle_info_t::cycle` counts) takes 514.
-  Not modeled: the halted CPU's repeated read (it is lost, so no side effects), DMC DMA stealing
-  cycles from it (step 7.3), the `$2004` glitch for writes while rendering (the PPU ignores them
+  Not modeled: the halted CPU's repeated read (it is lost, so no side effects; the DMC DMA's are,
+  see below), the `$2004` glitch for writes while rendering (the PPU ignores them
   without the address bump), what OAMADDR does beyond returning to where it began, and the 2A07's
   open bus oddity.
 - The palette (step 4.4): the wiki's PPU_palettes gives RGB numbers only for the 2C03 and its

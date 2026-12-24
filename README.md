@@ -7,7 +7,7 @@ here.
 The window frontend (`qnes`) uses wxWidgets (optional, built only when found; `-DQNES_BUILD_FRONTEND=OFF`
 skips it). Status: the CPU, PPU
 timing and registers, the picture (background, sprites, colors) and NROM, MMC1, MMC3, UxROM, CNROM and AxROM cartridges work and
-are tested; there is a window with keyboard input and OAM DMA, so those games play, without sound (the APU's frame counter and four of its five channels are built; there is no mixer or audio output yet). `PLAN.md` lists
+are tested; there is a window with keyboard input and OAM DMA, so those games play, without sound (the APU's frame counter and its five channels are built; there is no mixer or audio output yet). `PLAN.md` lists
 the steps and where they stand; `AGENTS.md` says how work on it is done.
 
 ## Build

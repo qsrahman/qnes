@@ -13,7 +13,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/irq_source.h` | `IrqSource`, what an IRQ-raising device implements for `Console::add_irq_source` |
 | `include/controller.h` | `Controller`, a standard controller's shift register, and the `button::` bits |
-| `include/apu.h`, `src/apu.cpp` | `Apu`: the frame counter, `$4015` and `$4017`; the channels `Pulse`, `Triangle` and `Noise`; their shared `LengthCounter` and `Envelope` |
+| `include/apu.h`, `src/apu.cpp` | `Apu`: the frame counter, `$4015` and `$4017`; the channels `Pulse`, `Triangle`, `Noise` and `Dmc`; the shared `LengthCounter` and `Envelope` |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
@@ -44,6 +44,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
 | `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, the pulse channels' length, envelope, sweep and waveform, and the triangle and noise |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
+| `tests/test_dmc.cpp` | The DMC's registers, reader and output unit, and its DMA on the console's clock |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
 | `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
@@ -135,8 +136,8 @@ buttons and a read gives A without shifting; after it falls a read gives the nex
 in behind, so a ninth read and on give 1, as official controllers do. A read of `$4016` or `$4017`
 is that bit 0 with bits 4-1 clear (a standard controller drives only D0) and bits 7-5 from the data
 bus, then the value goes on the bus. The wiki's other bits (the Famicom's expansion port, the
-Zapper's, the microphone) and the clock glitch when a DMC fetch coincides with a read (step 7.3) are
-not modeled.
+Zapper's, the microphone) are not modeled. A DMC DMA that halts the CPU on a read of `$4016` or
+`$4017` repeats the read (see `Console`): the controller then clocks twice for one CPU read.
 
 ### `Ppu` (`src/ppu.cpp`)
 
@@ -285,15 +286,15 @@ With rendering on, on each visible line:
 
 `CpuBus` owns one (`CpuBus::apu()`) and `run_dots`, once per CPU cycle after the bus access, calls
 `Apu::tick`. Registers: `write(address, value)` takes `$4000`-`$4013`, `$4015` and `$4017`; only
-`$4000`-`$400F` and the four channel enables are used so far (the DMC is step 7.3). `read_status` is
-`$4015` (bits 0-3 the length counters of pulse 1, pulse 2, the triangle and the noise channel, bit 6
-the frame flag, which it clears); `peek_status` does not clear.
+`$4000`-`$4013` and the five channel enables are used. `read_status` is `$4015` (bits 0-3 the length
+counters of pulse 1, pulse 2, the triangle and the noise channel, bit 4 the DMC having bytes left,
+bit 6 the frame flag, which it clears, and bit 7 the DMC's flag); `peek_status` does not clear.
 The frame counter counts CPU cycles since its reset in `frame_cycle_` and acts at the cycles listed
 at the top of `apu.cpp`: quarter-frame clocks (the envelopes) and half-frame clocks (the length
 counters and sweeps), and in 4-step mode the flag. A `$4017` write sets the mode and inhibit at once
 (inhibit also clears the flag) and resets the counter 3 or 4 cycles later by `cycles_`'s parity
 (`reset_delay_`); a reset into 5-step mode makes a quarter and a half clock. The flag is `Apu`'s
-`irq_asserted`. `$4015` writes call each channel's `set_enabled`. The triangle and noise timers are clocked every CPU
+`irq_asserted`. `$4015` writes call each channel's `set_enabled` (the DMC's also clears its flag). The triangle and noise timers are clocked every CPU
 cycle, the pulse timers every other.
 
 `Pulse` is one square channel. `write(reg, value)` takes `$4000`+reg: the duty, halt/loop,
@@ -318,6 +319,18 @@ cycles, feedback bit 0 xor bit 1 (bit 6 in short mode) into bit 14. `output()` i
 or the length counter is 0, else the constant volume or the envelope. Nothing reads any `output()`
 yet: the mixer is step 7.4.
 
+`Dmc` (`$4010`-`$4013`): the memory reader (`address_`, `bytes_remaining_`, a one-byte buffer) and the
+output unit (a timer of `period_` CPU cycles from `dmc_periods`, an 8-bit shift register, a 7-bit
+`level_`). `clock_output` steps the level by 2 up or down with the register's low bit (not while
+`silent_`, and not past 127 or below 0), shifts, and after 8 bits takes the buffer, if it is full,
+into the register, and then asks for a reload fetch if bytes remain. `set_enabled(true)` restarts
+the sample only if no bytes remain and, 3 cycles later, asks for a load if the buffer is empty;
+`false` ends the sample and cancels the request. The Dmc does not read memory: it says what it
+wants (`dma_request`: none, load or reload), where from (`fetch_address`), and takes the byte in
+`supply`, which steps the address (`$FFFF` to `$8000`), counts down, and at the end restarts (loop)
+or sets the interrupt flag (if enabled). The flag is an IRQ source with the frame counter's, and
+the output unit runs on whatever the buffer holds. `output()` is the level, 0-127.
+
 ### `Console` (`src/console.cpp`)
 
 The machine so far: it owns the cartridge (a `Mapper` it is given), the `Ppu`, the `CpuBus` that
@@ -337,10 +350,24 @@ the program acknowledges the device) and is registered with `Console::add_irq_so
 is, always (`Mapper` is an `IrqSource`, false unless it overrides), and so is the `Apu` (its frame interrupt). `run_dots`, after the three dots, sets the CPU's IRQ line to the OR of all sources, so what a
 source says in a cycle is what the CPU polls at its end, as for NMI.
 
+DMC DMA: when the `Apu`'s `Dmc` has a request, `start_dmc_dma` (at the end of `tick`) starts it: a
+load halts on a get cycle, a reload on a put one (get is an even `m6502_cycle_info_t::cycle`; the
+number of the last cycle is kept in `cycle_`), so the start waits for a cycle of the right half
+and RDY drops for the next. Then `CycleBus::read` runs `held_cycle` for each held read: the halt
+cycle, a dummy cycle, an alignment cycle if the next is not a get cycle, and the get, a read of
+`Dmc::fetch_address` through `CpuBus` whose byte goes to `Dmc::supply`. That is 3 cycles, or 4
+for a reload that was not delayed: a halt that lands on a write cycle does not happen until the
+next read, which is on the other half. In the halt, dummy and alignment cycles the halted CPU
+repeats its read through `CpuBus`, with the side effects of a register read (the `$2007` address
+steps); a controller port is read only on the first of them, as it clocks once for a set of reads.
+Behind a running OAM DMA a DMC request waits for the next get cycle, which it takes: the OAM DMA
+does not advance in it, and its next read, which belongs on a get cycle, waits for the next one,
+so a fetch costs it 2 cycles.
+
 OAM DMA: `CycleBus::write` notes a write to `$4014` (`CpuBus` itself ignores it) with the page.
-`tick`, once the write's cycle is over, drops the CPU's RDY line, so its next cycles are held reads;
-`CycleBus::read` then does not read but runs `dma_cycle` and the dots, and returns the bus's value
-(the CPU's repeated read is lost). The held cycles are 513, plus 1 if the write cycle's number is
+`tick`, once the write's cycle is over, lowers RDY (at the start of the next `tick`, from the state),
+so its next cycles are held reads; `CycleBus::read` then does not read but runs `dma_cycle` and the
+dots, and returns the bus's value (the CPU's repeated read is lost). The held cycles are 513, plus 1 if the write cycle's number is
 odd: the halt, the alignment cycle if any, then 256 pairs of a read of `page * 256 + i` through
 `CpuBus` and a write of it to `$2004`, so OAMADDR starts where it was and wraps. When the last write
 is done the next `tick` raises RDY, and the CPU makes the read it was held on. Which parity pays for
@@ -590,6 +617,32 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_noise_halt_flag_stops_its_length_counter_and_loops_its_envelope` | The length counter holds with halt |
 | `the_status_bits_2_and_3_are_the_triangle_and_noise_length_counters` | Bit 2 triangle, bit 3 noise |
 | `the_triangle_and_noise_registers_on_the_bus_reach_the_apu` | `$400B`, `$400F` and a `$4015` read through the bus |
+| `the_sample_address_is_c000_plus_64_a_and_its_length_16_l_plus_1` | `$4012`/`$4013` and `$4015` start the sample at `$C040` for 33 bytes, and at `$FFC0` for 4081 |
+| `the_fetch_address_wraps_from_ffff_to_8000` | The 64th byte from `$FFC0` |
+| `a_status_read_shows_the_bytes_left_and_enabling_does_not_restart_a_playing_sample` | Bit 4; a second enable keeps the address and count |
+| `a_sample_that_ends_sets_the_flag_only_with_the_interrupt_enabled_and_no_loop` | No flag, a flag, and a restart with loop |
+| `the_flag_is_cleared_by_any_4015_write_or_a_4010_write_with_the_enable_clear` | And a status read leaves it |
+| `a_4010_write_that_keeps_the_enable_leaves_the_flag` | `$8A` after `$8F` |
+| `a_load_wants_a_fetch_three_cycles_after_the_4015_write` | `dma_request` is `load` on the third tick, and `supply` clears it |
+| `a_full_buffer_or_a_disabled_channel_asks_for_no_load` | Both cases |
+| `the_output_steps_every_period_cycles_after_eight_silent_steps` | Rate 15: the first step at tick 433, then every 54, the 9th bit onwards silent again |
+| `the_output_unit_asks_for_a_reload_when_it_empties_the_buffer` | At the 8th clock, tick 379 |
+| `zero_bits_step_down_and_the_level_stops_at_the_ends` | 3 stops at 1; 125 goes to 127 and stays |
+| `a_4011_write_loads_seven_bits_of_the_level` | `$FF` gives 127 |
+| `every_rate_index_gives_its_period_in_cpu_cycles` | All 16 entries |
+| `a_4015_write_that_ends_the_sample_cancels_a_load_that_is_wanted` | `dma_request` back to none |
+| `the_levels_stop_at_126_and_0_and_step_by_two` | 126 does not step up; 2 steps down to 0 |
+| `the_shift_register_gives_its_bits_low_first` | `$55` alternates up and down |
+| `no_reload_is_asked_for_when_no_bytes_are_left` | The last byte of the sample |
+| `a_load_dma_is_3_cycles_and_reloads_are_4_when_the_cpu_is_only_reading` | On the console: the first stretch of held cycles is 3, the rest 4 |
+| `the_reloads_come_every_eight_steps` | 432 cycles apart |
+| `a_halt_on_a_write_cycle_waits_and_changes_the_length_by_the_half_it_lands_on` | A loop with a write: no held cycle is a write, and both 3 and 4 occur |
+| `the_fetched_byte_comes_from_the_sample_address_and_the_reader_steps` | The count and the address after the first fetch |
+| `the_halted_cpu_repeats_a_ppu_data_read_and_each_repeat_moves_the_address` | A stretch that begins on a `$2007` read moves v by its length |
+| `a_dmc_fetch_during_an_oam_dma_costs_it_two_cycles` | The OAM DMA is 513/514 plus 2 per fetch, and the fetch is on a get (even) cycle |
+| `the_fetched_bytes_are_the_ones_at_the_sample_address` | The buffer holds the PRG byte at `$C001` after the second fetch |
+| `a_dma_on_a_controller_read_clocks_it_twice` | The halt's read and the CPU's own: 6 zeros left of 8 |
+| `the_sample_goes_on_after_an_oam_dma_wherever_it_lands` | 180 placements of the OAM DMA among the fetch requests |
 | `the_halt_flag_stops_the_length_counter` | 40,000 cycles with it, then without |
 | `the_length_counter_stops_at_zero` | A load of 2, three frames |
 | `constant_volume_is_the_output_and_the_envelope_decays_otherwise` | `output()` for each, and the divider period V+1 |
