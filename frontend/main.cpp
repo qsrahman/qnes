@@ -110,7 +110,7 @@ wxString help_text() {
         "  A game with battery RAM keeps it in a .sav file beside the ROM,\n"
         "  saved when you open another ROM, quit, and every minute.\n"
         "  A saved state is a .stateN file beside the ROM, N the slot, 1 to 10.\n"
-        "  Boards: mappers 0, 1, 2, 3, 4 and 7.\n";
+        "  Boards: mappers 0, 1, 2, 3, 4, 7 and 66.\n";
     return text;
 }
 
@@ -129,6 +129,8 @@ const char* board_name(int mapper) {
         return "MMC3";
     case 7:
         return "AxROM";
+    case 66:
+        return "GxROM";
     default:
         return "?";
     }
@@ -538,7 +540,7 @@ public:
         if (!board) {
             return fail(wxString::Format(
                 "%s uses mapper %d, or a size of one, that qnes does not run yet.\n\n"
-                "It runs mappers 0, 1, 2, 3, 4 and 7.",
+                "It runs mappers 0, 1, 2, 3, 4, 7 and 66.",
                 name, mapper));
         }
         save_resume();  // of the game being left

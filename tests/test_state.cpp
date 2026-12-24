@@ -528,6 +528,9 @@ void configure(Mapper& mapper, std::uint8_t number, unsigned which) {
     case 7:
         poke(mapper, 0x8000, which == 0 ? 0x01 : 0x12);
         break;
+    case 66:
+        poke(mapper, 0x8000, which == 0 ? 0x21 : 0x12);
+        break;
     default:
         break;
     }
@@ -554,7 +557,8 @@ TEST(every_board_gives_back_its_registers_and_ram) {
         std::size_t prg;
         std::size_t chr;
     };
-    const Board boards[] = {{0, 2, 1}, {1, 8, 4}, {2, 8, 0}, {3, 2, 4}, {4, 8, 8}, {7, 8, 0}};
+    const Board boards[] = {{0, 2, 1}, {1, 8, 4}, {2, 8, 0}, {3, 2, 4},
+                            {4, 8, 8}, {7, 8, 0}, {66, 8, 4}};
 
     for (const Board& board_case : boards) {
         auto made = qnes::make_mapper(cartridge(board_case.number, board_case.prg, board_case.chr));

@@ -138,6 +138,28 @@ the rest; the numbers stay as they are.
   (optional, external).
 - [x] **8.4 — Battery RAM persistence** through caller-supplied load and save of the bytes. Only
   `Mmc1` has any yet (MMC3 and NROM with a battery would add theirs); the window keeps `game.sav`.
+- [ ] **8.5 — More boards.** `make_mapper` refuses any mapper but 0, 1, 2, 3, 4, 7 and 66, and a
+  window shows "uses mapper N, or a size of one, that qnes does not run yet". Of the 33 ROMs in
+  `roms/` two were still refused after mapper 66, needing two boards:
+  - **Mapper 66 (GxROM): done.** `Gxrom` in `discrete.h`, from the wiki's GxROM page: the register
+    `xxPP xxCC` at `$8000`-`$FFFF`, bits 4-5 a 32 KB PRG bank and bits 0-1 an 8 KB CHR ROM bank,
+    mirroring fixed by the header, no RAM. The wiki says it has bus conflicts without naming the
+    type, so none are modeled (see Open decisions). Gate: 5 board tests and the board in the save
+    state test (370 tests in all); mutations of the register's shifts, masks, wraps, range,
+    saved fields and mapper number all caught (the missing PRG wrap only under ASan, which sees the
+    out-of-range read; a redundant CHR-RAM test in `create`, as in `Cnrom::create`, is equivalent
+    for a loaded image); and Doraemon and Dragon Power show their title screens and Gumshoe plays
+    its demo, with the graphics changing by stage. Not run: a long play of any of them.
+  - **Mapper 74** (1 ROM, 256 KB PRG, 256 KB CHR) and **mapper 191** (1 ROM, 192 KB PRG, 128 KB
+    CHR, battery RAM): Chinese boards built on the MMC3 that are said to put CHR RAM in some of
+    the CHR bank range. Not read up on yet: research the nesdev wiki's pages for each (the
+    chip's exact RAM banks and size) before writing anything, and document the evidence and the
+    chosen behavior. They would extend `Mmc3` or wrap it, not copy it. The iNES header alone does
+    not say the RAM size (an NES 2.0 header would; the loader refuses those, see Open decisions).
+  Only noted, at the owner's request, not started. Each board needs its own
+  `state` function (step 9.3) and tests like the others, and `ONBOARDING.md` updated in the same
+  change. Other boards (MMC2 and 4, MMC5, the Konami VRC family and so on) have no ROM here to
+  test with and are not listed.
 
 ### 9. Accuracy and tooling
 
@@ -254,9 +276,10 @@ the rest; the numbers stay as they are.
   iNES images, and SXROM's RAM banking and SNROM's CHR-bit RAM disable are not modeled. The
   consecutive-write rule counts only the writes the board sees ("believed" to drop any write after
   any write on the previous cycle). MMC1A (mapper 155) and NES-EVENT (105) are not boards here.
-- Latch boards (step 8.1): bus conflicts are not modeled on mappers 2, 3 and 7. The wiki: mapper 7
-  has none, emulators commonly have none for mapper 2, the original CNROM has AND-type conflicts but
-  no default is given for mapper 3 without a submapper. Games that work with conflicts write the
+- Latch boards (steps 8.1 and 8.5): bus conflicts are not modeled on mappers 2, 3, 7 and 66. The
+  wiki: mapper 7 has none, emulators commonly have none for mapper 2, the original CNROM has
+  AND-type conflicts but no default is given for mapper 3 without a submapper, and mapper 66 has
+  conflicts of a kind the page does not give. Games that work with conflicts write the
   value the ROM holds, so they work without. A bank number past the ROM wraps and the power-on bank
   is 0: not stated. AxROM bit 4 clear is CIRAM A, as the wiki does not say which is which. NES 2.0
   submappers are not read (the loader refuses NES 2.0).

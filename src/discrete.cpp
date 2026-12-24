@@ -1,4 +1,4 @@
-/* Mappers 2, 3 and 7. */
+/* Mappers 2, 3, 7 and 66. */
 #include <discrete.h>
 #include <state.h>
 
@@ -127,6 +127,34 @@ void Axrom::ppu_write(std::uint16_t address, std::uint8_t value) {
     chr_write(cart_, chr_ram_, address, value);
 }
 
+std::unique_ptr<Gxrom> Gxrom::create(Cartridge cart) {
+    if (cart.mapper != 66 || cart.prg.empty() || cart.prg.size() % prg_32k != 0 || cart.chr_ram ||
+        cart.chr.empty() || cart.chr.size() % chr_size != 0) {
+        return nullptr;
+    }
+    return std::unique_ptr<Gxrom>(new Gxrom(std::move(cart)));
+}
+
+Gxrom::Gxrom(Cartridge cart) : cart_(std::move(cart)) {}
+
+std::optional<std::uint8_t> Gxrom::cpu_read(std::uint16_t address) {
+    if (address < prg_start) {
+        return std::nullopt;
+    }
+    return cart_.prg[prg_bank_ * prg_32k + (address - prg_start)];
+}
+
+void Gxrom::cpu_write(std::uint16_t address, std::uint8_t value) {
+    if (address >= prg_start) {
+        prg_bank_ = ((value >> 4) & 0x03U) % (cart_.prg.size() / prg_32k);
+        chr_bank_ = (value & 0x03U) % (cart_.chr.size() / chr_size);
+    }
+}
+
+std::uint8_t Gxrom::ppu_read(std::uint16_t address) {
+    return cart_.chr[chr_bank_ * chr_size + (address & (chr_size - 1))];
+}
+
 void Uxrom::state(StateIo& io) {
     state_cartridge(io, cart_);
     io.value(chr_ram_);
@@ -143,6 +171,12 @@ void Axrom::state(StateIo& io) {
     io.value(chr_ram_);
     io.bounded(bank_, cart_.prg.size() / prg_32k);
     io.choice(mirroring_, Mirroring::single_high);
+}
+
+void Gxrom::state(StateIo& io) {
+    state_cartridge(io, cart_);
+    io.bounded(prg_bank_, cart_.prg.size() / prg_32k);
+    io.bounded(chr_bank_, cart_.chr.size() / chr_size);
 }
 
 }  // namespace qnes

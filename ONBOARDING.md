@@ -25,7 +25,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
 | `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter |
-| `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3 and 7 (`Uxrom`, `Cnrom`, `Axrom`) |
+| `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3, 7 and 66 (`Uxrom`, `Cnrom`, `Axrom`, `Gxrom`) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
 | `tests/test_controller.cpp` | The controller and its ports |
@@ -43,7 +43,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
-| `tests/test_discrete.cpp` | UxROM, CNROM and AxROM, through `make_mapper` |
+| `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
 | `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, the pulse channels' length, envelope, sweep and waveform, and the triangle and noise |
@@ -531,7 +531,7 @@ write elsewhere does not make the next one ignored.
 
 ### The latch boards (`discrete.h`)
 
-`make_mapper(cart)` switches on `cart.mapper` (0, 2, 3, 7) and calls that board's `create`, which like
+`make_mapper(cart)` switches on `cart.mapper` (0, 2, 3, 7, 66) and calls that board's `create`, which like
 `Nrom::create` returns null for sizes the board never had; `qnes_dump` and the window use it, so
 they run any of these. Each board has one register, written by any write to `$8000`-`$FFFF`, no PRG
 RAM (reads below `$8000` are open bus) and no bus conflicts (the class comment says why). A bank
@@ -542,6 +542,11 @@ number past the ROM wraps with `%`, and every board starts on bank 0; neither is
   CHR writes are ignored.
 - `Axrom`: bits 0-2 pick a 32 KB bank over all of `$8000`-`$FFFF`; bit 4 makes `mirroring()` return
   `single_high` instead of `single_low`, and the PPU follows it at once. CHR is 8 KB of RAM.
+- `Gxrom` (mapper 66, GNROM and MHROM): the register is `xxPP xxCC`, bits 4-5 a 32 KB PRG bank and
+  bits 0-1 an 8 KB CHR ROM bank (other bits unused); the header sets the mirroring and nothing
+  changes it. No PRG RAM and no CHR RAM, so an image with CHR RAM is refused. The wrap by `%` is
+  what makes an MHROM's two PRG banks take all four values of `PP`. The wiki says the board has bus
+  conflicts but not of which kind, so none are modeled, as above.
 
 ## The nestest runner (`tests/nestest.cpp`)
 
@@ -947,7 +952,12 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `axrom_bit_4_picks_the_single_screen_table` | `single_low` at start, `single_high` with bit 4, and back |
 | `axrom_chr_is_ram` | A CHR write is read back |
 | `axrom_refuses_other_images` | Wrong mapper, PRG not a multiple of 32 KB, CHR ROM of 16 KB |
-| `make_mapper_picks_the_board_by_number_and_refuses_the_rest` | 0 and 1 give a board; 4, 5 and 66 give null |
+| `gxrom_starts_on_banks_0_and_the_register_names_both` | Bank 0 of each at start; `$21` gives PRG 2 and CHR 1, `$13` PRG 1 and CHR 3, from any address |
+| `gxrom_ignores_the_unused_bits_and_writes_below_8000` | Bits 2, 3, 6 and 7 set change nothing; writes below `$8000` do nothing; `$6000` is open bus |
+| `gxrom_bank_numbers_wrap_on_the_smaller_mhrom` | 64 KB of PRG and 16 KB of CHR: value 3 gives bank 1, value 2 bank 0 |
+| `gxrom_chr_is_rom_and_the_header_decides_mirroring` | Horizontal stays so after a write; a CHR write changes nothing |
+| `gxrom_refuses_other_images` | Wrong mapper, 16 KB of PRG, CHR RAM; 8 KB of CHR is accepted |
+| `make_mapper_picks_the_board_by_number_and_refuses_the_rest` | 0, 1 and a 32 KB mapper 66 give a board; 5, 9 and a 16 KB mapper 66 give null |
 | `it_starts_with_the_last_bank_fixed_at_c000` (MMC1) | Power-on: bank 0 at `$8000`, the last at `$C000` |
 | `a_register_loads_on_the_fifth_write_low_bit_first` | Four writes change nothing; 0b01111 then 0b00010 land as 15 and 2 |
 | `the_address_of_the_fifth_write_names_the_register` | Four writes to `$E000`, the fifth to `$C000`: CHR 1 changes, PRG does not |
@@ -1009,7 +1019,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_state_saved_twice_in_a_row_is_the_same_bytes` | Saving changes nothing |
 | `a_refused_state_leaves_the_console_as_it_was` | Empty, a wrong magic or version, a byte missing or added, a flipped payload bit: refused, and the console saves as before |
 | `a_state_of_another_cartridge_is_refused_and_undone` | A state of a console whose PRG differs by one byte is read into everything but the board, refused there, and the console put back |
-| `every_board_gives_back_its_registers_and_ram` | For NROM, MMC1, UxROM, CNROM, MMC3 and AxROM: registers, PRG RAM and CHR RAM set one way, saved, set another way, loaded: the same bytes and the same view of the board (including MMC1's half-made register and one-cycle write rule, and MMC3's A12 filter and counter) |
+| `every_board_gives_back_its_registers_and_ram` | For NROM, MMC1, UxROM, CNROM, MMC3, AxROM and GxROM: registers, PRG RAM and CHR RAM set one way, saved, set another way, loaded: the same bytes and the same view of the board (including MMC1's half-made register and one-cycle write rule, and MMC3's A12 filter and counter) |
 | `the_prg_ram_comes_back` | A byte of NROM's PRG RAM |
 | `the_ppu_latch_decays_on_schedule_after_a_load` | The latch's bits keep the dot they were set at: half a life after a refresh they still read `$FF` after a load |
 | `the_data_bus_and_the_controllers_come_back` | The data bus, a half-read shift register, and a strobe held high |

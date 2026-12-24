@@ -23,6 +23,8 @@ std::unique_ptr<Mapper> make_mapper(Cartridge cart) {
         return Mmc3::create(std::move(cart));
     case 7:
         return Axrom::create(std::move(cart));
+    case 66:
+        return Gxrom::create(std::move(cart));
     default:
         return nullptr;
     }

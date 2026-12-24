@@ -1,4 +1,4 @@
-/* UxROM, CNROM and AxROM, driven through the Mapper interface and make_mapper. */
+/* UxROM, CNROM, AxROM and GxROM, driven through the Mapper interface and make_mapper. */
 #include <discrete.h>
 
 #include <cstdint>
@@ -221,7 +221,75 @@ TEST(make_mapper_picks_the_board_by_number_and_refuses_the_rest) {
     CHECK(qnes::make_mapper(cartridge(1, 2, 16384, 1)) != nullptr);
     CHECK(qnes::make_mapper(cartridge(5, 2, 16384, 1)) == nullptr);
     CHECK(qnes::make_mapper(cartridge(9, 2, 16384, 1)) == nullptr);
-    CHECK(qnes::make_mapper(cartridge(66, 2, 16384, 1)) == nullptr);
+    CHECK(qnes::make_mapper(cartridge(66, 1, 16384, 1)) == nullptr);  // 16 KB of PRG
+    CHECK(qnes::make_mapper(cartridge(66, 1, 32768, 1)) != nullptr);
+    return true;
+}
+
+/* GxROM */
+
+TEST(gxrom_starts_on_banks_0_and_the_register_names_both) {
+    auto board = qnes::make_mapper(cartridge(66, 4, 32768, 4));
+
+    CHECK(board != nullptr);
+    CHECK(reads(*board, 0x8000, 0) && reads(*board, 0xFFFF, 0x40));
+    CHECK(board->ppu_read(0x0000) == 0x80 && board->ppu_read(0x1FFF) == 0xC0);
+    board->cpu_write(0x8000, 0x21);  // PRG bank 2, CHR bank 1
+    CHECK(reads(*board, 0x8000, 2) && reads(*board, 0x8001, 0x42) && reads(*board, 0xFFFF, 0x42));
+    CHECK(board->ppu_read(0x0000) == 0x81 && board->ppu_read(0x1FFF) == 0xC1);
+    board->cpu_write(0xBEEF, 0x13);  // anywhere in $8000 to $FFFF: PRG 1, CHR 3
+    CHECK(reads(*board, 0x8000, 1));
+    CHECK(board->ppu_read(0x0000) == 0x83);
+    return true;
+}
+
+TEST(gxrom_ignores_the_unused_bits_and_writes_below_8000) {
+    auto board = qnes::make_mapper(cartridge(66, 4, 32768, 4));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8000, 0xCC | 0x21);  // bits 2, 3, 6 and 7 set as well
+    CHECK(reads(*board, 0x8000, 2) && board->ppu_read(0x0000) == 0x81);
+    board->cpu_write(0x7FFF, 0x33);
+    board->cpu_write(0x6000, 0x33);
+    CHECK(reads(*board, 0x8000, 2) && board->ppu_read(0x0000) == 0x81);
+    CHECK(!board->cpu_read(0x6000).has_value());  // no PRG RAM: open bus
+    return true;
+}
+
+/* An MHROM has 64 KB of PRG and 16 KB of CHR: two banks of each, so bit 5 and bit 1 are lost. */
+TEST(gxrom_bank_numbers_wrap_on_the_smaller_mhrom) {
+    auto board = qnes::make_mapper(cartridge(66, 2, 32768, 2));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8000, 0x33);  // PRG 3 -> 1, CHR 3 -> 1
+    CHECK(reads(*board, 0x8000, 1));
+    CHECK(board->ppu_read(0x0000) == 0x81);
+    board->cpu_write(0x8000, 0x22);  // PRG 2 -> 0, CHR 2 -> 0
+    CHECK(reads(*board, 0x8000, 0));
+    CHECK(board->ppu_read(0x0000) == 0x80);
+    return true;
+}
+
+TEST(gxrom_chr_is_rom_and_the_header_decides_mirroring) {
+    Cartridge cart = cartridge(66, 4, 32768, 4);
+
+    cart.mirroring = Mirroring::horizontal;
+    auto board = qnes::make_mapper(cart);
+
+    CHECK(board != nullptr);
+    CHECK(board->mirroring() == Mirroring::horizontal);
+    board->cpu_write(0x8000, 0x21);
+    CHECK(board->mirroring() == Mirroring::horizontal);  // no register touches it
+    board->ppu_write(0x0000, 0x55);
+    CHECK(board->ppu_read(0x0000) == 0x81);  // a write to ROM does nothing
+    return true;
+}
+
+TEST(gxrom_refuses_other_images) {
+    CHECK(qnes::Gxrom::create(cartridge(0, 4, 32768, 4)) == nullptr);   // not mapper 66
+    CHECK(qnes::Gxrom::create(cartridge(66, 1, 16384, 4)) == nullptr);  // not a multiple of 32 KB
+    CHECK(qnes::Gxrom::create(cartridge(66, 4, 32768, 0)) == nullptr);  // CHR RAM
+    CHECK(qnes::Gxrom::create(cartridge(66, 4, 32768, 1)) != nullptr);  // 8 KB of CHR is fine
     return true;
 }
 
