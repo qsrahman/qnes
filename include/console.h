@@ -36,6 +36,11 @@ public:
         ppu_.reset();
     }
 
+    /* The cartridge's battery-backed RAM, to keep between runs, and putting it back (before the
+     * first frame): empty and false if the board has none, or the bytes are not its size. */
+    std::vector<std::uint8_t> save_ram() const { return mapper_->save_ram(); }
+    bool load_ram(const std::vector<std::uint8_t>& bytes) { return mapper_->load_ram(bytes); }
+
     /*
      * Adds a source of IRQs. The CPU's IRQ line is the OR of all of them, read again at the end of
      * every cycle (after the dots), so what a source says in one cycle is what the CPU polls in

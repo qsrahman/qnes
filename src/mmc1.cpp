@@ -1,6 +1,7 @@
 /* Mapper 1: https://www.nesdev.org/wiki/MMC1 */
 #include <mmc1.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace qnes {
@@ -121,6 +122,21 @@ void Mmc1::ppu_write(std::uint16_t address, std::uint8_t value) {
     if (cart_.chr_ram) {
         chr_ram_[chr_index(address & 0x1FFFU)] = value;
     }
+}
+
+std::vector<std::uint8_t> Mmc1::save_ram() const {
+    if (!cart_.battery) {
+        return {};
+    }
+    return std::vector<std::uint8_t>(prg_ram_.begin(), prg_ram_.end());
+}
+
+bool Mmc1::load_ram(const std::vector<std::uint8_t>& bytes) {
+    if (!cart_.battery || bytes.size() != prg_ram_.size()) {
+        return false;
+    }
+    std::copy(bytes.begin(), bytes.end(), prg_ram_.begin());
+    return true;
 }
 
 Mirroring Mmc1::mirroring() const {

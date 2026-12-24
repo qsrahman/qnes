@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <vector>
 
 #include "test_common.h"
 
@@ -328,6 +329,69 @@ TEST(the_console_reports_every_cpu_cycle_to_the_board) {
         (void)console.tick();
         CHECK(board.cycles == i);
     }
+    return true;
+}
+
+Cartridge with_battery(Cartridge cart) {
+    cart.battery = true;
+    return cart;
+}
+
+TEST(a_battery_board_saves_its_prg_ram_and_loads_it_back) {
+    auto board = qnes::Mmc1::create(with_battery(cartridge(2, 0)));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x11);
+    board->cpu_write(0x7FFF, 0x22);
+    const std::vector<std::uint8_t> saved = board->save_ram();
+
+    CHECK(saved.size() == 8192 && saved[0] == 0x11 && saved[8191] == 0x22 && saved[1] == 0);
+
+    auto other = qnes::Mmc1::create(with_battery(cartridge(2, 0)));
+
+    CHECK(other != nullptr && other->load_ram(saved));
+    CHECK(reads(*other, 0x6000, 0x11) && reads(*other, 0x7FFF, 0x22) && reads(*other, 0x6001, 0));
+    return true;
+}
+
+TEST(load_ram_refuses_bytes_of_the_wrong_size_and_changes_nothing) {
+    auto board = qnes::Mmc1::create(with_battery(cartridge(2, 0)));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x33);
+    CHECK(!board->load_ram(std::vector<std::uint8_t>(8191, 0xFF)));
+    CHECK(!board->load_ram(std::vector<std::uint8_t>(8193, 0xFF)));
+    CHECK(!board->load_ram({}));
+    CHECK(reads(*board, 0x6000, 0x33) && reads(*board, 0x6001, 0));
+    return true;
+}
+
+TEST(a_board_without_a_battery_has_nothing_to_save) {
+    auto board = qnes::Mmc1::create(cartridge(2, 0));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x44);
+    CHECK(board->save_ram().empty());
+    CHECK(!board->load_ram(std::vector<std::uint8_t>(8192, 0xFF)));
+    CHECK(reads(*board, 0x6000, 0x44));
+
+    Cartridge uxrom = with_battery(cartridge(2, 0));  // a board with no RAM to keep, flag or not
+
+    uxrom.mapper = 2;
+    auto latch = qnes::make_mapper(uxrom);
+
+    CHECK(latch != nullptr && latch->save_ram().empty() && !latch->load_ram({}));
+    return true;
+}
+
+TEST(the_console_passes_the_battery_ram_through) {
+    qnes::Console console(qnes::Mmc1::create(with_battery(cartridge(2, 0))));
+    std::vector<std::uint8_t> bytes(8192, 0);
+
+    bytes[5] = 0x77;
+    CHECK(console.load_ram(bytes));
+    CHECK(console.bus().peek(0x6005) == 0x77);
+    CHECK(console.save_ram() == bytes);
     return true;
 }
 

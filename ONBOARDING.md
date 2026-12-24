@@ -314,7 +314,11 @@ The cartridge board as the console sees it: `cpu_read` and `cpu_write` on the CP
 `$FFFF`), `ppu_read` and `ppu_write` on the PPU side (the pattern tables, `$0000` to `$1FFF`), and
 `mirroring`, the nametable arrangement right now. `cpu_read` returns a `std::optional`: empty means
 the board puts nothing on the bus at that address, so the console can supply the open-bus value
-itself. Mappers are not copyable.
+itself. Mappers are not copyable. `cpu_cycle` (once per CPU cycle, default nothing) is for boards
+that count cycles. `save_ram` and `load_ram` are the battery-backed RAM as bytes: by default there
+is none (empty, and `load_ram` refuses); `Mmc1` has its 8 KB of PRG RAM when the header's battery
+flag is set, and `load_ram` refuses any other size and changes nothing. `Console::save_ram` and
+`load_ram` pass them on. The core touches no file: the caller keeps the bytes between runs.
 
 ### `Nrom`
 
@@ -384,7 +388,10 @@ fits and draws it centered on black. `Frame` owns the `Console` (null until a RO
 second, runs them with `Console::run_frame` (at most 4, dropping the rest if behind) and shows the
 last. `open` reads a file with `wxFile`, parses it as iNES, makes an `Nrom` and a new `Console`,
 and shows an error box if any of that fails. File > Open and a ROM path on the command line both
-end there. There is no sound yet.
+end there. The battery RAM goes in `game.sav` beside `game.nes`: `open` reads it into the new console
+(a file of the wrong size is ignored), and `save_battery` writes it (to `game.sav.tmp`, then a
+rename, so a crash leaves the old save) when another ROM is opened, when the window closes and
+every 3600 frames, and writes nothing for a board without battery RAM. There is no sound yet.
 
 Input: `Keypad` (`keypad.h`) is given a binding of key codes to `button::` bits, and told of key-downs
 and key-ups; `buttons()` is the OR of the buttons whose keys are down (a button with two keys stays
@@ -623,5 +630,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_512k_rom_takes_its_outer_half_from_chr_bank_0_bit_4` | The half applies to the fixed bank too |
 | `prg_mode_2_on_a_512k_rom_fixes_the_first_bank_of_the_chosen_half` | Bank 0 or 16 at `$8000` |
 | `the_console_reports_every_cpu_cycle_to_the_board` | A counting board sees one call per tick |
+| `a_battery_board_saves_its_prg_ram_and_loads_it_back` | Two writes to `$6000` and `$7FFF` come back from `save_ram` and into a new board |
+| `load_ram_refuses_bytes_of_the_wrong_size_and_changes_nothing` | 8191, 8193 and 0 bytes: false, RAM as it was |
+| `a_board_without_a_battery_has_nothing_to_save` | No battery flag, or a board with no RAM to keep: empty and refused |
+| `the_console_passes_the_battery_ram_through` | `Console::load_ram` shows at `$6005`; `save_ram` returns the bytes |
 | `mmc1_refuses_other_images` | Another mapper, 16 KB or 1 MB of PRG |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |

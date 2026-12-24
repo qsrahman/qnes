@@ -113,6 +113,10 @@ public:
         SetMenuBar(bar);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { choose_rom(); }, wxID_OPEN);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
+        Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) {
+            save_battery();
+            event.Skip();
+        });
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_paused(pause_item_->IsChecked()); },
              id_pause);
         Bind(wxEVT_MENU,
@@ -168,7 +172,9 @@ public:
         if (!board) {
             return fail(path + " needs a board this does not have yet");
         }
+        save_battery();  // of the game being left
         console_ = std::make_unique<qnes::Console>(std::move(board));
+        load_battery(wxFileName(path));
         frames_done_ = 0;
         clock_.Start(0);
         if (paused_) {
@@ -185,6 +191,40 @@ private:
 
         if (dialog.ShowModal() == wxID_OK) {
             (void)open(dialog.GetPath());
+        }
+    }
+
+    /* The battery RAM lives beside the ROM, as game.sav. A file of the wrong size is left alone
+     * and the game starts with empty RAM. */
+    void load_battery(wxFileName rom) {
+        rom.SetExt("sav");
+        save_path_ = rom.GetFullPath();
+        wxFile file(save_path_);
+
+        if (!file.IsOpened()) {
+            return;
+        }
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(file.Length()));
+
+        if (file.Read(bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size())) {
+            (void)console_->load_ram(bytes);
+        }
+    }
+
+    /* Written to a temporary file and renamed, so that a crash leaves the old save whole. */
+    void save_battery() {
+        const std::vector<std::uint8_t> bytes = console_ ? console_->save_ram()
+                                                         : std::vector<std::uint8_t>();
+
+        if (bytes.empty()) {
+            return;
+        }
+        const wxString temporary = save_path_ + ".tmp";
+        wxFile file(temporary, wxFile::write);
+
+        if (file.IsOpened() && file.Write(bytes.data(), bytes.size()) == bytes.size() &&
+            file.Close()) {
+            wxRenameFile(temporary, save_path_, true);
         }
     }
 
@@ -225,6 +265,11 @@ private:
                 break;
             }
         }
+        frames_since_save_ += static_cast<unsigned>(count);
+        if (frames_since_save_ >= save_every_frames) {
+            frames_since_save_ = 0;
+            save_battery();
+        }
         if (count != 0) {
             std::vector<std::uint32_t> pixels(qnes::Ppu::frame_width * qnes::Ppu::frame_height);
 
@@ -243,6 +288,9 @@ private:
     wxStopWatch clock_;
     std::unique_ptr<qnes::Console> console_;
     std::uint64_t frames_done_ = 0;
+    wxString save_path_;
+    unsigned frames_since_save_ = 0;
+    static constexpr unsigned save_every_frames = 3600;  // a minute
 };
 
 class App : public wxApp {

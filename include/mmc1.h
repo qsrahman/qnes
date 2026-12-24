@@ -37,6 +37,9 @@ public:
     std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
     void cpu_write(std::uint16_t address, std::uint8_t value) override;
     void cpu_cycle() override { ++cycle_; }
+    /* The 8 KB of PRG RAM, when the header says it has a battery. */
+    std::vector<std::uint8_t> save_ram() const override;
+    bool load_ram(const std::vector<std::uint8_t>& bytes) override;
     std::uint8_t ppu_read(std::uint16_t address) override;
     void ppu_write(std::uint16_t address, std::uint8_t value) override;
     Mirroring mirroring() const override;

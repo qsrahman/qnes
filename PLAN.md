@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2, 8.1 and 8.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2, 8.1, 8.2 and 8.4 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
@@ -136,7 +136,8 @@ the rest; the numbers stay as they are.
 - [ ] **8.3 — MMC3 (4):** bank registers, the scanline IRQ counter driven by PPU A12, PRG RAM.
   **Gate for each:** Unit tests on bank selection, plus a mapper test ROM where one exists
   (optional, external).
-- [ ] **8.4 — Battery RAM persistence** through caller-supplied load and save of the bytes.
+- [x] **8.4 — Battery RAM persistence** through caller-supplied load and save of the bytes. Only
+  `Mmc1` has any yet (MMC3 and NROM with a battery would add theirs); the window keeps `game.sav`.
 
 ### 9. Accuracy and tooling
 

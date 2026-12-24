@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace qnes {
 
@@ -27,6 +28,12 @@ public:
     virtual void ppu_write(std::uint16_t address, std::uint8_t value) = 0;
     /* Called once per CPU cycle, after the cycle's bus access. Most boards do not care. */
     virtual void cpu_cycle() {}
+    /* The contents of the battery-backed RAM, for the caller to keep between runs; empty when the
+     * board has none. */
+    virtual std::vector<std::uint8_t> save_ram() const { return {}; }
+    /* Puts back what save_ram gave. False, changing nothing, if the board has no such RAM or bytes
+     * is not its size. */
+    virtual bool load_ram(const std::vector<std::uint8_t>&) { return false; }
     /* The nametable arrangement now: fixed on some boards, set by registers on others. */
     virtual Mirroring mirroring() const = 0;
 };
