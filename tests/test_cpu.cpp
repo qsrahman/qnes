@@ -68,7 +68,7 @@ void start(C& cpu) {
     }
 }
 
-bool the_bus_sees_each_access_with_its_kind() {
+TEST(the_bus_sees_each_access_with_its_kind) {
     RecordingBus bus;
     Cpu<RecordingBus> cpu(bus);
 
@@ -95,7 +95,7 @@ bool the_bus_sees_each_access_with_its_kind() {
     return true;
 }
 
-bool tick_step_and_run_count_cycles() {
+TEST(tick_step_and_run_count_cycles) {
     RecordingBus bus;
     Cpu<RecordingBus> cpu(bus);
 
@@ -108,7 +108,7 @@ bool tick_step_and_run_count_cycles() {
     return true;
 }
 
-bool registers_can_be_set_only_between_instructions() {
+TEST(registers_can_be_set_only_between_instructions) {
     RecordingBus bus;
     Cpu<RecordingBus> cpu(bus);
 
@@ -127,7 +127,7 @@ bool registers_can_be_set_only_between_instructions() {
     return true;
 }
 
-bool a_snapshot_restores_the_same_run() {
+TEST(a_snapshot_restores_the_same_run) {
     RecordingBus bus;
     Cpu<RecordingBus> cpu(bus);
 
@@ -156,7 +156,7 @@ bool a_snapshot_restores_the_same_run() {
     return true;
 }
 
-bool the_input_lines_reach_the_cpu() {
+TEST(the_input_lines_reach_the_cpu) {
     RecordingBus bus;
     Cpu<RecordingBus> cpu(bus);
 
@@ -182,7 +182,7 @@ bool the_input_lines_reach_the_cpu() {
     return true;
 }
 
-bool a_bus_without_peek_still_works() {
+TEST(a_bus_without_peek_still_works) {
     BusWithoutPeek bus;
     Cpu<BusWithoutPeek> cpu(bus);
     char text[M6502_DISASSEMBLY_SIZE];
@@ -196,7 +196,7 @@ bool a_bus_without_peek_still_works() {
     return true;
 }
 
-bool peek_reaches_the_disassembler_and_causes_no_access() {
+TEST(peek_reaches_the_disassembler_and_causes_no_access) {
     RecordingBus bus;
     Cpu<RecordingBus> cpu(bus);
     char text[M6502_DISASSEMBLY_SIZE];
@@ -210,10 +210,3 @@ bool peek_reaches_the_disassembler_and_causes_no_access() {
 }
 
 }  // namespace
-
-bool test_cpu() {
-    return the_bus_sees_each_access_with_its_kind() && tick_step_and_run_count_cycles() &&
-           registers_can_be_set_only_between_instructions() && a_snapshot_restores_the_same_run() &&
-           the_input_lines_reach_the_cpu() && a_bus_without_peek_still_works() &&
-           peek_reaches_the_disassembler_and_causes_no_access();
-}

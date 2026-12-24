@@ -34,12 +34,28 @@ inline std::unique_ptr<qnes::Nrom> board(const std::vector<std::uint8_t>& progra
     return qnes::Nrom::create(std::move(cart));
 }
 
-/* Each test returns true when it passes and false when a CHECK fails. */
-bool test_cpu();
-bool test_cpu_bus();
-bool test_console();
-bool test_ppu();
-bool test_ines_loader();
-bool test_nrom();
+/*
+ * A test is written as TEST(name) { ... } and returns true when it passes and false when a CHECK
+ * fails. It registers itself, and main in test_main.cpp runs every one and names the failures.
+ */
+struct TestCase {
+    const char* name;
+    bool (*run)();
+};
+
+inline std::vector<TestCase>& registry() {
+    /* Built on first use: the order in which files register is unspecified. */
+    static std::vector<TestCase> tests;
+    return tests;
+}
+
+struct Registration {
+    Registration(const char* name, bool (*run)()) { registry().push_back({name, run}); }
+};
+
+#define TEST(name)                                              \
+    static bool name();                                         \
+    static const Registration registration_##name(#name, name); \
+    static bool name()
 
 #endif

@@ -15,15 +15,19 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
 | `include/mapper.h` | `Mapper`, the interface of a cartridge board |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
-| `tests/test_main.cpp` | The test program's `main`, and the version and flat-bus tests |
+| `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
 | `tests/test_cpu_bus.cpp` | The memory map's tests |
 | `tests/test_console.cpp` | The console clock's tests |
-| `tests/test_ppu.cpp` | The PPU's frame timing tests |
+| `tests/test_ppu_timing.cpp` | The PPU's frame timing and odd-frame skip tests |
+| `tests/test_ppu_status.cpp` | The PPU's `$2000`-`$2002` registers, the vblank flag and race, and the NMI pin tests |
+| `tests/test_ppu_ports.cpp` | The PPU's OAM, scroll, address and data port tests, and the palette |
+| `tests/test_ppu_mirroring.cpp` | The PPU's nametable mirroring tests |
+| `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
-| `tests/test_common.h` | The `CHECK` macro, the `board()` helper that builds an NROM board around a program, and the declarations of the tests `main` runs |
+| `tests/test_common.h` | The `CHECK` macro, the `board()` helper that builds an NROM board around a program, and the `TEST` macro and the registry |
 
 `CMakeLists.txt` builds `qnes_core` (a static library, linked to the sibling `m6502` CPU library) and
 `qnes_tests`. Both languages are enabled because `m6502` is C and asks every consumer for `c_std_17`.
@@ -223,7 +227,10 @@ the run with both lines printed. At the end the ROM's own verdict, `$02` (offici
 
 ## Tests
 
-Each test is a function returning `bool`; `CHECK` prints the failing line and returns `false`.
+A test is written `TEST(name) { ... }`, a function returning `bool` that registers itself in
+`registry()` when the program starts. `main` runs every one, whatever the others did, prints
+`FAILED: name` for each that returned `false`, and ends with the count; the exit code is 1 if any
+failed. `CHECK` prints the failing line and returns `false`. A new test needs no list to be added to.
 
 | Name | What it checks |
 |---|---|

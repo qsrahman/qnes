@@ -10,13 +10,13 @@
 
 namespace {
 
-bool the_library_reports_the_project_version() {
+TEST(the_library_reports_the_project_version) {
     CHECK(qnes::version() == "0.1.0");
     return true;
 }
 
 /* The CPU library is linked through qnes_core: NOP is opcode $EA and takes two cycles. */
-bool the_cpu_library_is_linked() {
+TEST(the_cpu_library_is_linked) {
     const m6502_opcode_info_t* nop = m6502_get_opcode_info(0xEA);
 
     CHECK(nop != nullptr);
@@ -71,7 +71,7 @@ std::uint64_t run_program(qnes::Cpu<FlatBus>& cpu, FlatBus& flat) {
 }
 
 /* Reset takes 7 cycles, then SED 2, CLC 2, LDA 2, ADC 2, STA 4, and the JMP's fetch is the 20th. */
-bool the_cpu_runs_a_program_on_a_flat_bus() {
+TEST(the_cpu_runs_a_program_on_a_flat_bus) {
     static FlatBus flat;
     qnes::Cpu<FlatBus> cpu(flat, qnes::ricoh_2a03_config());
 
@@ -86,7 +86,7 @@ bool the_cpu_runs_a_program_on_a_flat_bus() {
 }
 
 /* The same program on a CPU with decimal mode ends with BCD 10: the option makes the difference. */
-bool the_2a03_ignores_decimal_mode() {
+TEST(the_2a03_ignores_decimal_mode) {
     static FlatBus flat;
     qnes::Cpu<FlatBus> cpu(flat);
 
@@ -98,10 +98,14 @@ bool the_2a03_ignores_decimal_mode() {
 }  // namespace
 
 int main() {
-    const bool passed = the_library_reports_the_project_version() &&
-                        the_cpu_library_is_linked() && the_cpu_runs_a_program_on_a_flat_bus() &&
-                        the_2a03_ignores_decimal_mode() && test_cpu() && test_cpu_bus() &&
-                        test_console() && test_ppu() && test_ines_loader() && test_nrom();
+    unsigned failed = 0;
 
-    return passed ? 0 : 1;
+    for (const TestCase& test : registry()) {
+        if (!test.run()) {
+            std::fprintf(stderr, "FAILED: %s\n", test.name);
+            ++failed;
+        }
+    }
+    std::printf("%zu tests, %u failed\n", registry().size(), failed);
+    return failed == 0 ? 0 : 1;
 }

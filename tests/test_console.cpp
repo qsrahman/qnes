@@ -18,7 +18,7 @@ std::unique_ptr<Console> console_with(const std::vector<std::uint8_t>& program,
 }
 
 /* The dots are three per CPU cycle: after every tick, whatever the CPU is doing. */
-bool every_cpu_cycle_brings_three_dots() {
+TEST(every_cpu_cycle_brings_three_dots) {
     auto console = console_with({0xA9, 0x01, 0x8D, 0x00, 0x02, 0x4C, 0x05, 0x80});
     // LDA #$01, STA $0200, JMP $8005
 
@@ -36,7 +36,7 @@ bool every_cpu_cycle_brings_three_dots() {
 }
 
 /* Reset is seven cycles, the same 21 dots at which the nestest log's first line sits. */
-bool a_known_program_is_counted_instruction_by_instruction() {
+TEST(a_known_program_is_counted_instruction_by_instruction) {
     auto console = console_with({0xA9, 0x01, 0x8D, 0x00, 0x02, 0x4C, 0x05, 0x80});
 
     CHECK(console != nullptr);
@@ -60,7 +60,7 @@ bool a_known_program_is_counted_instruction_by_instruction() {
 }
 
 /* Power-on is a reset: a console that is never given one still starts at the reset vector. */
-bool a_new_console_starts_by_itself() {
+TEST(a_new_console_starts_by_itself) {
     auto console = console_with({0xE8});  // 8000 INX
 
     CHECK(console != nullptr);
@@ -73,7 +73,7 @@ bool a_new_console_starts_by_itself() {
 }
 
 /* A reset in the middle of the run costs its seven cycles and the dots, and the clock goes on. */
-bool a_later_reset_does_not_restart_the_clock() {
+TEST(a_later_reset_does_not_restart_the_clock) {
     auto console = console_with({0xEA});
 
     CHECK(console != nullptr);
@@ -90,7 +90,7 @@ bool a_later_reset_does_not_restart_the_clock() {
 }
 
 /* The CPU's stores and loads reach the PPU's registers, and its clock is the console's. */
-bool a_program_drives_the_ppu_registers() {
+TEST(a_program_drives_the_ppu_registers) {
     auto console = console_with({0xA9, 0x18,        // 8000 LDA #$18
                                  0x8D, 0x01, 0x20,  // 8002 STA $2001  (background and sprites on)
                                  0xAD, 0x02, 0x20,  // 8005 LDA $2002
@@ -153,7 +153,7 @@ constexpr std::uint64_t cycles_per_frame = 29781;  // 89342 dots / 3, near enoug
  * nothing; this NOP's, in its first cycle, 27,396, finds the NMI, so the entry's seven cycles are
  * 27,398-27,404.
  */
-bool the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give() {
+TEST(the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give) {
     auto console = console_with({}, {rti});
     Nmis nmis;
 
@@ -171,7 +171,7 @@ bool the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give() {
     return true;
 }
 
-bool with_nmi_disabled_no_nmi_comes() {
+TEST(with_nmi_disabled_no_nmi_comes) {
     auto console = console_with({}, {rti});
     Nmis nmis;
 
@@ -183,7 +183,7 @@ bool with_nmi_disabled_no_nmi_comes() {
 }
 
 /* One NMI a frame: the pin stays up through vblank, and only its rising edge counts. */
-bool one_nmi_per_vblank() {
+TEST(one_nmi_per_vblank) {
     auto console = console_with({}, {rti});
     Nmis nmis;
 
@@ -200,7 +200,7 @@ bool one_nmi_per_vblank() {
 }
 
 /* A status read as the flag rises, before the pin: the flag is read and the frame has no NMI. */
-bool a_status_read_at_241_1_keeps_the_nmi_from_firing() {
+TEST(a_status_read_at_241_1_keeps_the_nmi_from_firing) {
     auto console = console_with({}, {rti});
     Nmis nmis;
 
@@ -220,7 +220,7 @@ bool a_status_read_at_241_1_keeps_the_nmi_from_firing() {
 }
 
 /* A read three dots later, (241,4), finds the pin up and the CPU holding the edge: NMI comes. */
-bool a_status_read_at_241_4_is_too_late() {
+TEST(a_status_read_at_241_4_is_too_late) {
     auto console = console_with({}, {rti});
     Nmis nmis;
 
@@ -236,7 +236,7 @@ bool a_status_read_at_241_4_is_too_late() {
 }
 
 /* NMI enabled in the middle of vblank: it comes at once, and again for each new enable. */
-bool enabling_nmi_in_vblank_gives_an_immediate_nmi() {
+TEST(enabling_nmi_in_vblank_gives_an_immediate_nmi) {
     auto console = console_with({}, {rti});
     Nmis nmis;
 
@@ -263,15 +263,3 @@ bool enabling_nmi_in_vblank_gives_an_immediate_nmi() {
 }
 
 }  // namespace
-
-bool test_console() {
-    return every_cpu_cycle_brings_three_dots() &&
-           a_known_program_is_counted_instruction_by_instruction() &&
-           a_later_reset_does_not_restart_the_clock() && a_new_console_starts_by_itself() &&
-           a_program_drives_the_ppu_registers() &&
-           the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give() &&
-           with_nmi_disabled_no_nmi_comes() && one_nmi_per_vblank() &&
-           a_status_read_at_241_1_keeps_the_nmi_from_firing() &&
-           a_status_read_at_241_4_is_too_late() &&
-           enabling_nmi_in_vblank_gives_an_immediate_nmi();
-}

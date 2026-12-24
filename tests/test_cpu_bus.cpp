@@ -23,7 +23,7 @@ constexpr Access kind = Access::data;
 
 using Addresses = std::initializer_list<std::uint16_t>;
 
-bool ram_is_repeated_every_800() {
+TEST(ram_is_repeated_every_800) {
     auto nrom = board({});
     Ppu ppu;
     CpuBus bus(*nrom, ppu);
@@ -54,7 +54,7 @@ bool remembers(CpuBus& bus, std::uint16_t address) {
     return bus.read(address, kind) == 0x5A;
 }
 
-bool the_map_has_its_boundaries_where_it_should() {
+TEST(the_map_has_its_boundaries_where_it_should) {
     auto nrom = board({});
     Ppu ppu;
     CpuBus bus(*nrom, ppu);
@@ -71,7 +71,7 @@ bool the_map_has_its_boundaries_where_it_should() {
     return true;
 }
 
-bool unmapped_reads_return_the_last_value_on_the_bus() {
+TEST(unmapped_reads_return_the_last_value_on_the_bus) {
     auto nrom = board({});
     Ppu ppu;
     CpuBus bus(*nrom, ppu);
@@ -91,7 +91,7 @@ bool unmapped_reads_return_the_last_value_on_the_bus() {
     return true;
 }
 
-bool a_write_puts_its_value_on_the_bus_wherever_it_goes() {
+TEST(a_write_puts_its_value_on_the_bus_wherever_it_goes) {
     auto nrom = board({});
     Ppu ppu;
     CpuBus bus(*nrom, ppu);
@@ -111,7 +111,7 @@ bool a_write_puts_its_value_on_the_bus_wherever_it_goes() {
     return true;
 }
 
-bool the_cartridge_answers_from_4020_up() {
+TEST(the_cartridge_answers_from_4020_up) {
     auto nrom = board({0x12, 0x34});
     Ppu ppu;
     CpuBus bus(*nrom, ppu);
@@ -124,7 +124,7 @@ bool the_cartridge_answers_from_4020_up() {
 }
 
 /* The PPU's window: eight registers repeated to $3FFF, reached through the bus. */
-bool the_ppu_window_is_eight_registers_repeated_to_3fff() {
+TEST(the_ppu_window_is_eight_registers_repeated_to_3fff) {
     auto nrom = board({});
     Ppu ppu;
     CpuBus bus(*nrom, ppu);
@@ -158,7 +158,7 @@ bool the_ppu_window_is_eight_registers_repeated_to_3fff() {
 }
 
 /* A read of the PPU puts what the PPU returns on the CPU's bus, not the CPU's old value. */
-bool a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus() {
+TEST(a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus) {
     auto nrom = board({});
     Ppu ppu;
     CpuBus bus(*nrom, ppu);
@@ -188,7 +188,7 @@ public:
 };
 
 /* NROM answers nothing below $8000, so only a board that does shows where the cartridge starts. */
-bool the_cartridge_gets_exactly_the_space_from_4020() {
+TEST(the_cartridge_gets_exactly_the_space_from_4020) {
     ProbeMapper probe;
     Ppu ppu;
     CpuBus bus(probe, ppu);
@@ -212,7 +212,7 @@ bool the_cartridge_gets_exactly_the_space_from_4020() {
 }
 
 /* The CPU itself on the bus: the program is in the cartridge, the data goes through the map. */
-bool the_cpu_sees_the_map_through_its_accesses() {
+TEST(the_cpu_sees_the_map_through_its_accesses) {
     auto nrom = board({
         0xA9, 0x42,        /* 8000  LDA #$42   */
         0x8D, 0x00, 0x08,  /* 8002  STA $0800  (RAM, its first mirror) */
@@ -244,14 +244,3 @@ bool the_cpu_sees_the_map_through_its_accesses() {
 }
 
 }  // namespace
-
-bool test_cpu_bus() {
-    return ram_is_repeated_every_800() && the_map_has_its_boundaries_where_it_should() &&
-           unmapped_reads_return_the_last_value_on_the_bus() &&
-           a_write_puts_its_value_on_the_bus_wherever_it_goes() &&
-           the_ppu_window_is_eight_registers_repeated_to_3fff() &&
-           a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus() &&
-           the_cartridge_answers_from_4020_up() &&
-           the_cartridge_gets_exactly_the_space_from_4020() &&
-           the_cpu_sees_the_map_through_its_accesses();
-}

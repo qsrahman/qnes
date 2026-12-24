@@ -45,7 +45,7 @@ bool read(Mapper& mapper, std::uint16_t address, std::uint8_t expected) {
     return value.has_value() && *value == expected;
 }
 
-bool prg_32k_is_mapped_straight() {
+TEST(prg_32k_is_mapped_straight) {
     auto nrom = Nrom::create(cartridge(32768, false));
 
     CHECK(nrom != nullptr);
@@ -57,7 +57,7 @@ bool prg_32k_is_mapped_straight() {
     return true;
 }
 
-bool prg_16k_repeats_in_the_upper_half() {
+TEST(prg_16k_repeats_in_the_upper_half) {
     auto nrom = Nrom::create(cartridge(16384, false));
 
     CHECK(nrom != nullptr);
@@ -72,7 +72,7 @@ bool prg_16k_repeats_in_the_upper_half() {
     return true;
 }
 
-bool below_the_prg_the_board_drives_nothing() {
+TEST(below_the_prg_the_board_drives_nothing) {
     auto nrom = Nrom::create(cartridge(32768, false));
 
     CHECK(nrom != nullptr);
@@ -84,7 +84,7 @@ bool below_the_prg_the_board_drives_nothing() {
     return true;
 }
 
-bool writes_to_the_prg_rom_change_nothing() {
+TEST(writes_to_the_prg_rom_change_nothing) {
     auto nrom = Nrom::create(cartridge(32768, false));
 
     CHECK(nrom != nullptr);
@@ -101,7 +101,7 @@ bool writes_to_the_prg_rom_change_nothing() {
     return true;
 }
 
-bool chr_rom_reads_and_ignores_writes() {
+TEST(chr_rom_reads_and_ignores_writes) {
     auto nrom = Nrom::create(cartridge(16384, false));
 
     CHECK(nrom != nullptr);
@@ -114,7 +114,7 @@ bool chr_rom_reads_and_ignores_writes() {
     return true;
 }
 
-bool chr_ram_is_written_and_read_back() {
+TEST(chr_ram_is_written_and_read_back) {
     auto nrom = Nrom::create(cartridge(16384, true));
 
     CHECK(nrom != nullptr);
@@ -134,7 +134,7 @@ bool chr_ram_is_written_and_read_back() {
     return true;
 }
 
-bool mirroring_is_the_headers() {
+TEST(mirroring_is_the_headers) {
     Cartridge cart = cartridge(16384, false);
     auto vertical = Nrom::create(cart);
 
@@ -145,7 +145,7 @@ bool mirroring_is_the_headers() {
     return true;
 }
 
-bool unsupported_boards_are_refused() {
+TEST(unsupported_boards_are_refused) {
     Cartridge cart = cartridge(16384, false);
 
     cart.mapper = 1;
@@ -159,10 +159,3 @@ bool unsupported_boards_are_refused() {
 }
 
 }  // namespace
-
-bool test_nrom() {
-    return prg_32k_is_mapped_straight() && prg_16k_repeats_in_the_upper_half() &&
-           below_the_prg_the_board_drives_nothing() && writes_to_the_prg_rom_change_nothing() &&
-           chr_rom_reads_and_ignores_writes() && chr_ram_is_written_and_read_back() &&
-           mirroring_is_the_headers() && unsupported_boards_are_refused();
-}

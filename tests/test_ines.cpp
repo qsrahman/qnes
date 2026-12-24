@@ -65,7 +65,7 @@ bool rejects(const std::vector<std::uint8_t>& data, InesError error) {
            cart.prg == std::vector<std::uint8_t>{1, 2, 3} && cart.chr.empty();
 }
 
-bool a_plain_image_is_located() {
+TEST(a_plain_image_is_located) {
     ImageSpec spec;
     spec.prg_units = 2;
     spec.chr_units = 1;
@@ -83,7 +83,7 @@ bool a_plain_image_is_located() {
     return true;
 }
 
-bool no_chr_rom_means_chr_ram() {
+TEST(no_chr_rom_means_chr_ram) {
     ImageSpec spec;
     spec.prg_units = 1;
     Cartridge cart;
@@ -94,7 +94,7 @@ bool no_chr_rom_means_chr_ram() {
     return true;
 }
 
-bool battery_trainer_and_four_screen_flags() {
+TEST(battery_trainer_and_four_screen_flags) {
     ImageSpec spec;
     spec.prg_units = 1;
     spec.chr_units = 1;
@@ -115,7 +115,7 @@ bool battery_trainer_and_four_screen_flags() {
     return true;
 }
 
-bool the_mapper_comes_from_both_flag_bytes() {
+TEST(the_mapper_comes_from_both_flag_bytes) {
     ImageSpec spec;
     spec.prg_units = 1;
     spec.flags6 = 0x10;
@@ -133,7 +133,7 @@ bool the_mapper_comes_from_both_flag_bytes() {
     return true;
 }
 
-bool extra_bytes_after_the_chr_rom_are_ignored() {
+TEST(extra_bytes_after_the_chr_rom_are_ignored) {
     ImageSpec spec;
     spec.prg_units = 1;
     spec.chr_units = 1;
@@ -145,7 +145,7 @@ bool extra_bytes_after_the_chr_rom_are_ignored() {
     return true;
 }
 
-bool bad_images_are_rejected() {
+TEST(bad_images_are_rejected) {
     ImageSpec spec;
     spec.prg_units = 2;
     spec.chr_units = 1;
@@ -174,7 +174,7 @@ bool bad_images_are_rejected() {
     return true;
 }
 
-bool truncated_images_are_rejected() {
+TEST(truncated_images_are_rejected) {
     ImageSpec spec;
     spec.prg_units = 2;
     spec.chr_units = 1;
@@ -198,10 +198,3 @@ bool truncated_images_are_rejected() {
 }
 
 }  // namespace
-
-bool test_ines_loader() {
-    return a_plain_image_is_located() && no_chr_rom_means_chr_ram() &&
-           battery_trainer_and_four_screen_flags() && the_mapper_comes_from_both_flag_bytes() &&
-           extra_bytes_after_the_chr_rom_are_ignored() && bad_images_are_rejected() &&
-           truncated_images_are_rejected();
-}
