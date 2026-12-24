@@ -12,11 +12,10 @@ namespace qnes {
 /*
  * The NTSC 2C02 so far: where the beam is, the odd-frame skipped dot, the vblank flag, the NMI pin,
  * the registers $2000-$2007, the OAM and address space behind them, and the background: the tile
- * fetches, the shifters and the steps of v (https://www.nesdev.org/wiki/PPU_rendering). Sprites,
- * the left-edge mask and what a register access in mid-frame does are not done. Frames are 262
- * lines of 341 dots: lines 0-239 are visible, 240 is idle, 241-260 are vblank and 261 is the
- * pre-render line (https://www.nesdev.org/wiki/PPU_frame_timing). Dots count from 0, as on the
- * wiki. One call of tick is one dot.
+ * fetches, the shifters and the steps of v (https://www.nesdev.org/wiki/PPU_rendering). Sprites
+ * are not done. Frames are 262 lines of 341 dots: lines 0-239 are visible, 240 is idle, 241-260
+ * are vblank and 261 is the pre-render line (https://www.nesdev.org/wiki/PPU_frame_timing). Dots
+ * count from 0, as on the wiki. One call of tick is one dot.
  *
  * The CPU reaches the registers through read_register and write_register, with the register number
  * 0-7 that its address selects (the bus does the repeat of the eight every 8 bytes). The PPU's

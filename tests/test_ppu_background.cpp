@@ -101,12 +101,14 @@ struct Scene {
     }
 
     /* Draws the frame the scroll registers should give, with the nametable bits of $2000 as
-     * `ctrl & 3`: the first of the (x, y) scroll values is the horizontal. */
-    bool render(std::uint8_t ctrl, std::uint8_t scroll_x, std::uint8_t scroll_y) {
+     * `ctrl & 3`: the first of the (x, y) scroll values is the horizontal. The mask shows the
+     * background, with or without its leftmost 8 pixels. */
+    bool render(std::uint8_t ctrl, std::uint8_t scroll_x, std::uint8_t scroll_y,
+                std::uint8_t mask = 0x0A) {
         ppu->write_register(0, ctrl);
         ppu->write_register(5, scroll_x);
         ppu->write_register(5, scroll_y);
-        ppu->write_register(1, 0x08);
+        ppu->write_register(1, mask);
         /* The frame under way is a partial one; v is set from t on the pre-render line, so the
          * frame after it is the one to look at: run until the beam is past line 240 again. */
         bool seen_pre_render = false;
@@ -124,8 +126,10 @@ struct Scene {
 
         for (unsigned y = 0; y < Ppu::frame_height; ++y) {
             for (unsigned x = 0; x < Ppu::frame_width; ++x) {
+                const bool clipped = x < 8 && (mask & 0x02) == 0;
                 const std::uint8_t want =
-                    world((world_x + x) % 512, (world_y + y) % 480, (ctrl & 0x10) != 0);
+                    clipped ? palette[0]
+                            : world((world_x + x) % 512, (world_y + y) % 480, (ctrl & 0x10) != 0);
 
                 if (ppu->frame()[y * Ppu::frame_width + x] != want) {
                     std::fprintf(stderr, "pixel (%u,%u): got %02X, want %02X\n", x, y,
@@ -319,6 +323,205 @@ TEST(the_pre_render_line_copies_the_vertical_bits_from_dot_280) {
     CHECK((ppu.v() & 0x7BE0) != (ppu.t() & 0x7BE0));
     run_to(ppu, Ppu::pre_render_line, 280);
     CHECK((ppu.v() & 0x7BE0) == (ppu.t() & 0x7BE0));
+    return true;
+}
+
+/* The leftmost 8 pixels are the backdrop unless $2001 bit 1 shows them. */
+TEST(the_leftmost_8_pixels_are_hidden_unless_mask_bit_1_shows_them) {
+    for (const std::uint8_t scroll_x : Bytes{0, 5}) {
+        Scene hidden(Mirroring::vertical, 60U + scroll_x);
+        Scene shown(Mirroring::vertical, 60U + scroll_x);
+
+        CHECK(hidden.render(0x00, scroll_x, 3, 0x08));
+        CHECK(shown.render(0x00, scroll_x, 3, 0x0A));
+    }
+    return true;
+}
+
+/* A frame of one color: the first pixel and the last are the same, and so is everything between. */
+bool all_pixels_are(const Ppu& ppu, std::uint8_t color) {
+    for (const std::uint8_t pixel : ppu.frame()) {
+        if (pixel != color) {
+            return false;
+        }
+    }
+    return true;
+}
+
+void run_a_frame(Ppu& ppu) {
+    for (unsigned i = 0; i < Ppu::dots_per_line * Ppu::lines_per_frame; ++i) {
+        ppu.tick();
+    }
+}
+
+/* With the picture off, the PPU draws the palette entry v points at, with the sprite backdrops
+ * mirrored to the background's, and the backdrop where v is not in the palette. */
+TEST(with_rendering_off_v_in_the_palette_draws_that_entry) {
+    Scene scene(Mirroring::vertical, 70);
+    Ppu& ppu = *scene.ppu;
+    /* Entries 0, 4, 8 and 12 are the backdrops of each palette, the sprites' mirrored; the last
+     * is a sprite palette's own. */
+    const std::uint8_t entries[32] = {
+        0x11, 1, 2, 3, 0x22, 5, 6, 7, 0x33, 9, 10, 11, 0x44, 13, 14, 15,
+        0x11, 1, 2, 3, 0x22, 5, 6, 7, 0x33, 9, 10, 11, 0x44, 13, 14, 0x2A};
+
+    scene.store(0x3F00, entries, sizeof entries);
+    set_address(ppu, 0x3F1F);
+    run_a_frame(ppu);
+    CHECK(ppu.v() == 0x3F1F && all_pixels_are(ppu, 0x2A));  // not mirrored: a sprite palette's own
+    set_address(ppu, 0x3F08);
+    run_a_frame(ppu);
+    CHECK(all_pixels_are(ppu, 0x33));
+    set_address(ppu, 0x3F14);  // a sprite backdrop is the background's entry 4
+    run_a_frame(ppu);
+    CHECK(all_pixels_are(ppu, 0x22));
+    set_address(ppu, 0x2345);  // not the palette: the backdrop
+    run_a_frame(ppu);
+    CHECK(all_pixels_are(ppu, 0x11));
+    return true;
+}
+
+/* With the picture on, even without the background, it is the backdrop that shows. */
+TEST(with_rendering_on_v_in_the_palette_is_not_drawn) {
+    Scene scene(Mirroring::vertical, 71);
+    Ppu& ppu = *scene.ppu;
+    const std::uint8_t entries[8] = {0x11, 1, 2, 3, 4, 0x2A, 6, 7};
+
+    scene.store(0x3F00, entries, sizeof entries);
+    set_address(ppu, 0x3F05);
+    ppu.write_register(1, 0x10);  // sprites only
+    ppu.tick();
+    CHECK(ppu.v() == 0x3F05);
+    CHECK(ppu.frame()[0] == 0x11);
+    return true;
+}
+
+/*
+ * A $2007 access while the picture is drawn steps v by a tile and a row at once, whatever
+ * $2000 bit 2 says; in vblank, or with the picture off, it is 1 or 32 as usual. From v = t = 0,
+ * dot 100 of line 0 is 12 tiles on from the two prefetched: coarse X 14, fine Y 0.
+ */
+TEST(a_data_access_while_rendering_steps_x_and_y_together) {
+    Ppu ppu;
+
+    start_with(ppu, 0x04, 0, 0);  // $2000 bit 2: the usual step is 32
+    run_to(ppu, 0, 100);
+    CHECK(ppu.v() == 0x000E);
+    (void)ppu.read_register(7);
+    CHECK(ppu.v() == 0x100F);  // coarse X 15, fine Y 1
+    ppu.write_register(7, 0x00);
+    CHECK(ppu.v() == 0x2010);  // a write steps it the same way
+
+    /* The pre-render line is drawn too; vblank is not. */
+    run_to(ppu, Ppu::pre_render_line, 100);
+    const std::uint16_t before = ppu.v();
+
+    (void)ppu.read_register(7);
+    CHECK(ppu.v() != before + 32 && ppu.v() != before + 1);  // as drawing steps it, not as usual
+    run_to(ppu, 245, 100);
+    const std::uint16_t in_vblank = ppu.v();
+
+    (void)ppu.read_register(7);
+    CHECK(ppu.v() == in_vblank + 32);
+    return true;
+}
+
+TEST(a_data_access_with_the_picture_off_steps_as_usual) {
+    Ppu ppu;
+
+    set_address(ppu, 0x0000);
+    run_to(ppu, 100, 100);
+    (void)ppu.read_register(7);
+    CHECK(ppu.v() == 1);
+    ppu.write_register(0, 0x04);
+    (void)ppu.read_register(7);
+    CHECK(ppu.v() == 33);
+    return true;
+}
+
+/*
+ * The wiki's example of changing both scrolls in mid-frame, as a register sequence: $2006 $04,
+ * $2005 $3E, $2005 $7D, $2006 $EF, which ends with v = t = $64EF: fine Y 6, table 1, coarse Y 7,
+ * coarse X 15 and fine X 5, that is (x, y) = (381, 62) in the four tables. A later $2000 write
+ * changes t's table bits and leaves v alone.
+ */
+TEST(the_documented_split_sequence_sets_t_and_v) {
+    Ppu ppu;
+
+    ppu.write_register(6, 0x04);
+    CHECK(ppu.t() == 0x0400 && ppu.write_toggle());
+    ppu.write_register(5, 0x3E);
+    CHECK(ppu.t() == 0x64E0 && !ppu.write_toggle());  // the second-write form: fine Y and coarse Y
+    ppu.write_register(5, 0x7D);
+    CHECK(ppu.t() == 0x64EF && ppu.fine_x() == 5 && ppu.write_toggle());
+    CHECK(ppu.v() == 0);  // $2005 never touches v
+    ppu.write_register(6, 0xEF);
+    CHECK(ppu.t() == 0x64EF && ppu.v() == 0x64EF && !ppu.write_toggle());
+    ppu.write_register(0, 0x02);
+    CHECK(ppu.t() == 0x68EF && ppu.v() == 0x64EF);
+    return true;
+}
+
+/* The same sequence run in hblank of line 100 (after dot 257 has copied t's X bits): the picture
+ * goes on from the new place on line 101, as a reference of two lookups says. */
+TEST(the_documented_split_moves_the_picture_below_the_line) {
+    Scene scene(Mirroring::vertical, 91);
+    Ppu& ppu = *scene.ppu;
+
+    ppu.write_register(0, 0x00);
+    ppu.write_register(5, 0);
+    ppu.write_register(5, 0);
+    ppu.write_register(1, 0x0A);
+    bool seen_pre_render = false;
+
+    while (!seen_pre_render || ppu.scanline() != 100 || ppu.dot() != 260) {
+        ppu.tick();
+        seen_pre_render = seen_pre_render || ppu.scanline() == Ppu::pre_render_line;
+    }
+    ppu.write_register(6, 0x04);
+    ppu.write_register(5, 0x3E);
+    ppu.write_register(5, 0x7D);
+    ppu.write_register(6, 0xEF);
+    while (ppu.scanline() != 240) {
+        ppu.tick();
+    }
+    for (unsigned y = 0; y < Ppu::frame_height; ++y) {
+        for (unsigned x = 0; x < Ppu::frame_width; ++x) {
+            const std::uint8_t want = y <= 100
+                                          ? scene.world(x, y, false)
+                                          : scene.world((381 + x) % 512, 62 + (y - 101), false);
+
+            CHECK(ppu.frame()[y * Ppu::frame_width + x] == want);
+        }
+    }
+    return true;
+}
+
+/* Turning the picture off in mid-frame stops v and shows the backdrop from then on. */
+TEST(turning_rendering_off_mid_frame_freezes_v_and_shows_the_backdrop) {
+    Scene scene(Mirroring::vertical, 92);
+    Ppu& ppu = *scene.ppu;
+
+    ppu.write_register(0, 0x00);
+    ppu.write_register(5, 0);
+    ppu.write_register(5, 0);
+    ppu.write_register(1, 0x0A);
+    bool seen_pre_render = false;
+
+    while (!seen_pre_render || ppu.scanline() != 50 || ppu.dot() != 100) {
+        ppu.tick();
+        seen_pre_render = seen_pre_render || ppu.scanline() == Ppu::pre_render_line;
+    }
+    ppu.write_register(1, 0x00);
+    const std::uint16_t frozen = ppu.v();
+
+    while (ppu.scanline() != 240) {
+        ppu.tick();
+    }
+    CHECK(ppu.v() == frozen);
+    CHECK(ppu.frame()[51 * Ppu::frame_width + 200] == scene.palette[0]);
+    CHECK(ppu.frame()[239 * Ppu::frame_width] == scene.palette[0]);
+    CHECK(ppu.frame()[49 * Ppu::frame_width + 200] == scene.world(200, 49, false));
     return true;
 }
 

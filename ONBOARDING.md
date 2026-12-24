@@ -189,9 +189,15 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   dot 256 (`increment_y`, with its wrap at row 29 and at 31), takes `t`'s horizontal bits at dot 257,
   and on the pre-render line `t`'s vertical bits on every dot from 280 to 304. A line therefore
   starts with `v` two tiles on, the two prefetched. `frame()` holds the NES color number (0-63) of
-  each pixel, drawn at its own dot; with the background off a pixel is palette entry 0. Not done:
-  sprites, the left-edge mask, the picture's output delay (the wiki puts the first pixel at dot 4),
-  and `$2000`-`$2007` accesses while rendering.
+  each pixel, drawn at its own dot. A pixel is palette entry 0, the backdrop, where the background
+  is off (`$2001` bit 3 clear) and in the leftmost 8 pixels unless `$2001` bit 1 shows them. With
+  both bits 3 and 4 clear, v does not step or copy, and a pixel is the palette entry v points at
+  when its low 14 bits are in `$3F00`-`$3FFF` (the sprite backdrops mirrored), else the backdrop.
+  While the picture is drawn (lines 0-239 and 261, rendering on), an access of `$2007` steps v by a
+  coarse X and a Y increment together instead of 1 or 32. Not done: sprites, the picture's output
+  delay (the wiki puts the first pixel at dot 4), the 1-1.5 dots between a second `$2006` write and
+  v changing, the 3-4 dots a `$2001` write takes to turn rendering on or off, and the glitches
+  listed in `PLAN.md`.
 - Not done: the first ~29,658 CPU cycles after power-on or reset, in which the PPU ignores writes to
   `$2000`, `$2001`, `$2005` and `$2006` (the wiki gives only the cycle count, not a dot), and the
   power-on values the wiki calls random (the flag starts clear here).
@@ -345,6 +351,14 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `v_steps_at_the_dots_the_wiki_gives` | `v` at dots 7, 8, 16, 255, 256, 257, 328, 336 and the next line's 8 |
 | `y_wraps_at_row_29_with_a_table_switch_and_at_31_without` | Row 29 goes to row 0 of the next table, row 31 to row 0 of the same, with nothing carried |
 | `the_pre_render_line_copies_the_vertical_bits_from_dot_280` | `v`'s vertical bits equal `t`'s from dot 280 and not at 279 |
+| `the_leftmost_8_pixels_are_hidden_unless_mask_bit_1_shows_them` | Whole frames with `$2001` = `$08` and `$0A`, with and without fine X |
+| `with_rendering_off_v_in_the_palette_draws_that_entry` | Frames of one color for v = `$3F1F`, `$3F08`, `$3F14` (the mirror) and `$2345` (the backdrop) |
+| `with_rendering_on_v_in_the_palette_is_not_drawn` | With only sprites on, v at `$3F05` still gives the backdrop |
+| `a_data_access_while_rendering_steps_x_and_y_together` | A `$2007` read and write at line 0 dot 100 move v `$000E` to `$100F` to `$2010` with `$2000` bit 2 set; pre-render the same; vblank +32 |
+| `a_data_access_with_the_picture_off_steps_as_usual` | +1, then +32 after `$2000` bit 2 |
+| `the_documented_split_sequence_sets_t_and_v` | `$2006` `$04`, `$2005` `$3E`, `$2005` `$7D`, `$2006` `$EF`: t after each, v = t = `$64EF`, fine X 5, and a later `$2000` write moves t only |
+| `the_documented_split_moves_the_picture_below_the_line` | That sequence at line 100 dot 260: lines 101 on are the reference picture from (381, 62) |
+| `turning_rendering_off_mid_frame_freezes_v_and_shows_the_backdrop` | `$2001` = 0 at line 50: v is frozen to the frame's end and lines below are the backdrop |
 | `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
 | `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
 | `the_single_screen_boards_use_different_tables` | Low and high are separate tables; each shows all four addresses |

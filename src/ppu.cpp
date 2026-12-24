@@ -19,7 +19,8 @@ constexpr unsigned data = 7;
 constexpr std::uint8_t nmi_enable = 0x80;  // $2000 bit 7
 constexpr std::uint8_t increment_by_32 = 0x04;  // $2000 bit 2
 constexpr std::uint8_t background_table = 0x10;  // $2000 bit 4: the background's pattern table
-constexpr std::uint8_t show_background = 0x08;   // $2001 bit 3
+constexpr std::uint8_t show_left_background = 0x02;  // $2001 bit 1: in the leftmost 8 pixels
+constexpr std::uint8_t show_background = 0x08;       // $2001 bit 3
 constexpr std::uint16_t address_mask = 0x3FFF;  // the PPU's address space is 14 bits
 constexpr std::uint16_t v_mask = 0x7FFF;        // v and t are 15
 
@@ -207,8 +208,17 @@ void Ppu::reload_background() {
 
 void Ppu::draw_pixel() {
     std::uint8_t color = palette_[0];
+    const unsigned x = dot_ - 1;
 
-    if ((mask_ & show_background) != 0) {
+    if (!rendering_enabled()) {
+        /* With the picture off, the PPU draws the color v points at if that is in the palette,
+         * and the backdrop otherwise (PPU_rendering). */
+        const std::uint16_t address = v_ & address_mask;
+
+        if (address >= 0x3F00) {
+            color = palette_[palette_index(address)];
+        }
+    } else if ((mask_ & show_background) != 0 && (x >= 8 || (mask_ & show_left_background) != 0)) {
         const unsigned tap = 0x8000U >> fine_x_;
         const unsigned pixel =
             ((pattern_high_ & tap) != 0 ? 2U : 0U) | ((pattern_low_ & tap) != 0 ? 1U : 0U);
@@ -220,7 +230,7 @@ void Ppu::draw_pixel() {
             color = palette_[palette_index(static_cast<std::uint16_t>(palette * 4 + pixel))];
         }
     }
-    frame_[scanline_ * frame_width + (dot_ - 1)] = color;
+    frame_[scanline_ * frame_width + x] = color;
 }
 
 Mapper& Ppu::no_cartridge() {
@@ -282,6 +292,13 @@ void Ppu::memory_write(std::uint16_t address, std::uint8_t value) {
 }
 
 void Ppu::advance_address() {
+    /* While the picture is being drawn, an access of $2007 steps v the way the drawing does, one
+     * tile right and one row down at once, whatever $2000 bit 2 says (PPU_registers). */
+    if (rendering_enabled() && (scanline_ < frame_height || scanline_ == pre_render_line)) {
+        increment_coarse_x(v_);
+        increment_y(v_);
+        return;
+    }
     v_ = (v_ + ((ctrl_ & increment_by_32) != 0 ? 32 : 1)) & v_mask;
 }
 

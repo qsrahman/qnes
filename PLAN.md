@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.1 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring and the background (into a color-number frame), and
@@ -73,7 +73,7 @@ repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open d
 - [x] **4.1 — Background rendering:** Tile fetches, shifters, attribute bytes, fine X scroll and
   the `v` increments at the correct dots. **Gate:** A rendered frame from a hand-made CHR and
   nametable matches an expected pixel pattern.
-- [ ] **4.2 — Scrolling edge cases:** Mid-frame `$2005/$2006` writes, the left-edge mask,
+- [x] **4.2 — Scrolling edge cases:** Mid-frame `$2005/$2006` writes, the left-edge mask,
   rendering disabled. **Gate:** Tests on `v`/`t` after documented write sequences.
 - [ ] **4.3 — Sprites:** Secondary OAM evaluation, 8×8 and 8×16 sprites, flipping, priority,
   sprite 0 hit, the eight-sprite overflow flag with its hardware bug. **Gate:** Sprite 0 hit timing
@@ -168,6 +168,16 @@ repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open d
   dots after does not, without dot numbers or the CPU's alignment. It is modeled as a pin that rises
   2 dots after the flag (`Ppu::nmi_rise_delay`), so reads at (241,0), (241,1) and (241,2) cancel it.
   `ppu_vbl_nmi` 02, 03, 04, 06, 07 and 08 agree with it (06 is the one that pins the 2 dots).
+- Left unmodeled in step 4.2, all stated on the wiki (PPU_scrolling, PPU_registers): v takes `t`
+  1-1.5 dots after the second `$2006` write (here at once); a `$2001` write turns rendering on or off
+  3-4 dots later (here at once); a `$2000` write on dots 257-258 with vertical or four-screen
+  mirroring draws the next line from the left table; a second `$2006` write at some dots sets one
+  axis to the AND of the old and new values; a `$2007` write while rendering can corrupt VRAM
+  (the access goes to v's address here) and a `$2007` access on the dot of a normal step probably
+  does not double-step (it does here); turning rendering off mid-frame can corrupt OAM and, with v in
+  `$3C00`-`$3FFF`, the palette. The wiki gives no dot for the shift registers and latches decaying
+  after about 2 frames. The sprite half of the left-edge mask and of the left-edge hit rule is
+  step 4.3.
 - Background fetch timing (step 4.1): each 2-dot fetch reads memory on its second dot, as the wiki
   says ("on the second dot the read is performed"). The pixel for screen column x is taken on
   dot x + 1; the wiki puts the first pixel at dot 4 and sprite 0 hit from dot 2, so step 4.3
