@@ -526,13 +526,31 @@ void Ppu::advance_address() {
     v_ = (v_ + ((ctrl_ & increment_by_32) != 0 ? 32 : 1)) & v_mask;
 }
 
+void Ppu::drive_io_bus(std::uint8_t value, std::uint8_t mask) {
+    io_bus_ = static_cast<std::uint8_t>((io_bus_ & ~mask) | (value & mask));
+    for (unsigned bit = 0; bit < 8; ++bit) {
+        if (((value & mask) >> bit & 1) != 0) {
+            io_refreshed_[bit] = dots_;
+        }
+    }
+}
+
+void Ppu::decay_io_bus() {
+    for (unsigned bit = 0; bit < 8; ++bit) {
+        if (dots_ - io_refreshed_[bit] > io_decay_dots) {
+            io_bus_ = static_cast<std::uint8_t>(io_bus_ & ~(1u << bit));
+        }
+    }
+}
+
 std::uint8_t Ppu::read_register(unsigned reg) {
+    decay_io_bus();
     switch (reg) {
     case port::status:
         /* Only the flags go onto the latch (bits 7-5); the low five bits keep what it held. */
-        io_bus_ = static_cast<std::uint8_t>((io_bus_ & 0x1F) | (vblank_ ? 0x80 : 0) |
-                                            (sprite_zero_hit_ ? 0x40 : 0) |
-                                            (sprite_overflow_ ? 0x20 : 0));
+        drive_io_bus(static_cast<std::uint8_t>((vblank_ ? 0x80 : 0) | (sprite_zero_hit_ ? 0x40 : 0) |
+                                               (sprite_overflow_ ? 0x20 : 0)),
+                     0xE0);
         vblank_ = false;
         write_toggle_ = false;
         nmi_line_ = false;
@@ -548,11 +566,13 @@ std::uint8_t Ppu::read_register(unsigned reg) {
         /* Bits 2-4 of a sprite's attribute byte are not stored, and read as 0. */
         const bool attribute = (oam_addr_ & 3) == 2;
 
-        io_bus_ = attribute ? oam_[oam_addr_] & 0xE3 : oam_[oam_addr_];
+        std::uint8_t value = attribute ? oam_[oam_addr_] & 0xE3 : oam_[oam_addr_];
+
         /* The secondary OAM is being cleared, and the read sees that, $FF. */
         if (rendering_enabled() && scanline_ < frame_height && dot_ >= 1 && dot_ <= 64) {
-            io_bus_ = 0xFF;
+            value = 0xFF;
         }
+        drive_io_bus(value, 0xFF);
         break;
     }
     case port::data: {
@@ -563,11 +583,10 @@ std::uint8_t Ppu::read_register(unsigned reg) {
              * while the buffer takes the nametable byte underneath ($2Fxx). */
             const std::uint8_t entry = palette_[palette_index(address)];
 
-            io_bus_ = static_cast<std::uint8_t>(((mask_ & 1) != 0 ? entry & 0x30 : entry) |
-                                                (io_bus_ & 0xC0));
+            drive_io_bus(static_cast<std::uint8_t>((mask_ & 1) != 0 ? entry & 0x30 : entry), 0x3F);
             read_buffer_ = memory_read(address & 0x2FFF);
         } else {
-            io_bus_ = read_buffer_;
+            drive_io_bus(read_buffer_, 0xFF);
             read_buffer_ = memory_read(address);
         }
         advance_address();
@@ -580,7 +599,7 @@ std::uint8_t Ppu::read_register(unsigned reg) {
 }
 
 void Ppu::write_register(unsigned reg, std::uint8_t value) {
-    io_bus_ = value;
+    drive_io_bus(value, 0xFF);
     switch (reg) {
     case port::control: {
         const bool was_enabled = (ctrl_ & nmi_enable) != 0;

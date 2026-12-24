@@ -151,7 +151,13 @@ the rest; the numbers stay as they are.
   christopherpow/nes-test-roms into `../nes-test-roms/`). Two findings, both in the console and not
   the CPU core: `ricoh_2a03_config` sets the LXA magic to `$FF`, and `Console::run_dots` gives the CPU
   the IRQ line one cycle late (see the open decisions). Nothing in `../mos65xx` was changed.
-- [ ] **9.2 — PPU timing suites:** blargg `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`.
+- [x] **9.2 — PPU timing suites:** blargg `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`.
+  Done: `ppu_open_bus`, `oam_read` and `oam_stress` (downloaded, with the user's approval, from
+  christopherpow/nes-test-roms into `../nes-test-roms/`, 40,976 bytes each) pass under
+  `qnes_blargg`; `ppu_vbl_nmi` passes but for the open `10-even_odd_timing`. `oam_read` and
+  `oam_stress` passed as they were. `ppu_open_bus` failed its test 3 until the PPU's I/O latch
+  decayed (the one finding, in `Ppu`); the decay is 600 ms, the readme's figure, and the real
+  value varies by console and temperature.
 - [ ] **9.3 — Save states** using the CPU's snapshot API plus the rest of the console.
 - [ ] **9.4 — Debugger hooks:** per-cycle bus trace callback and breakpoints/watchpoints for a
   frontend; consider reusing the `mos65xx-monitor` app.

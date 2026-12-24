@@ -41,6 +41,72 @@ TEST(the_io_latch_is_what_write_only_ports_return) {
     return true;
 }
 
+void run_dots(Ppu& ppu, std::uint64_t dots) {
+    for (std::uint64_t i = 0; i < dots; ++i) {
+        ppu.tick();
+    }
+}
+
+/* A bit not refreshed with a 1 for `io_decay_dots` reads 0: still 1 at that age, 0 a dot later. */
+TEST(the_latch_decays_to_zero) {
+    Ppu ppu;
+
+    ppu.write_register(2, 0xFF);
+    run_dots(ppu, Ppu::io_decay_dots);
+    CHECK(ppu.read_register(0) == 0xFF);
+    run_dots(ppu, 1);
+    CHECK(ppu.read_register(0) == 0x00);
+    CHECK(ppu.io_bus() == 0x00);
+    return true;
+}
+
+/* Reading a write-only port returns the latch and does not refresh it; a write does. */
+TEST(a_read_of_a_write_only_port_does_not_refresh_the_latch_but_a_write_does) {
+    Ppu ppu;
+
+    ppu.write_register(2, 0xFF);
+    run_dots(ppu, Ppu::io_decay_dots / 2);
+    CHECK(ppu.read_register(0) == 0xFF);
+    run_dots(ppu, Ppu::io_decay_dots / 2 + 2);
+    CHECK(ppu.read_register(0) == 0x00);
+
+    ppu.write_register(2, 0xFF);
+    run_dots(ppu, Ppu::io_decay_dots / 2);
+    ppu.write_register(2, 0xFF);
+    run_dots(ppu, Ppu::io_decay_dots / 2 + 2);
+    CHECK(ppu.read_register(0) == 0xFF);
+    return true;
+}
+
+/* A bit written as 0 has nothing to decay, and one that is 1 decays on its own schedule. */
+TEST(each_bit_of_the_latch_decays_from_when_it_was_last_set) {
+    Ppu ppu;
+
+    ppu.write_register(2, 0x0F);
+    run_dots(ppu, Ppu::io_decay_dots * 2 / 3);
+    ppu.write_register(2, 0xF1);  // bits 7-4 and 0 set now, bits 3-1 cleared
+    run_dots(ppu, Ppu::io_decay_dots * 2 / 3);
+    CHECK(ppu.read_register(0) == 0xF1);
+    return true;
+}
+
+/* A palette read answers with the latch in bits 7-6 and refreshes only the six it defines. */
+TEST(a_palette_read_refreshes_the_low_six_bits_of_the_latch_only) {
+    Ppu ppu;
+
+    ppu.write_register(6, 0x3F);
+    ppu.write_register(6, 0x00);
+    ppu.write_register(7, 0x3F);  // entry 0 is $3F
+    ppu.write_register(6, 0x3F);
+    ppu.write_register(6, 0x00);
+    ppu.write_register(2, 0xFF);
+    run_dots(ppu, Ppu::io_decay_dots * 2 / 3);
+    CHECK(ppu.read_register(7) == 0xFF);  // the latch is still whole
+    run_dots(ppu, Ppu::io_decay_dots * 2 / 3);
+    CHECK(ppu.read_register(0) == 0x3F);  // bits 7-6 decayed, bits 5-0 were refreshed
+    return true;
+}
+
 /* The flag in bit 7, the latch in bits 4-0, and the flags only in the latch's bits 7-5. */
 TEST(a_status_read_returns_the_flag_over_the_latch_and_clears_it) {
     Ppu ppu = at(241, 1);

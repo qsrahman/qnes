@@ -21,8 +21,8 @@ namespace qnes {
  *
  * The CPU reaches the registers through read_register and write_register, with the register number
  * 0-7 that its address selects (the bus does the repeat of the eight every 8 bytes). The PPU's
- * I/O bus latch, the byte the CPU sees from write-only ports, is modeled; its decay over some
- * milliseconds is not (https://www.nesdev.org/wiki/Open_bus_behavior).
+ * I/O bus latch, the byte the CPU sees from write-only ports, is modeled, with each bit decaying
+ * to 0 if it is not refreshed with a 1 for `io_decay_dots` (https://www.nesdev.org/wiki/Open_bus_behavior).
  */
 class Ppu {
 public:
@@ -31,6 +31,9 @@ public:
     static constexpr unsigned vblank_line = 241;
     static constexpr unsigned pre_render_line = 261;
     static constexpr unsigned nmi_rise_delay = 2;
+    /* 600 ms of dots (5,369,318 a second): the wiki and blargg's ppu_open_bus say about that, and
+     * that it varies from console to console and with the temperature. */
+    static constexpr std::uint64_t io_decay_dots = 3'221'591;
     static constexpr unsigned frame_width = 256;
     static constexpr unsigned frame_height = 240;
 
@@ -113,6 +116,10 @@ private:
     void memory_write(std::uint16_t address, std::uint8_t value);
     /* Moves v on by one access of $2007: 1, or 32 with $2000 bit 2. */
     void advance_address();
+    /* Puts the bits of `value` selected by `mask` on the I/O bus latch, refreshing the ones that are
+     * 1; `decay_io_bus` clears those not refreshed for `io_decay_dots`. */
+    void drive_io_bus(std::uint8_t value, std::uint8_t mask);
+    void decay_io_bus();
     /* What the background does on the dot just reached, on a visible or the pre-render line. */
     void render_dot();
     void fetch_tile_byte();
@@ -135,6 +142,7 @@ private:
     std::uint8_t ctrl_ = 0;
     std::uint8_t mask_ = 0;
     std::uint8_t io_bus_ = 0;
+    std::array<std::uint64_t, 8> io_refreshed_{};  // the dot each bit of io_bus_ was last set at
     bool write_toggle_ = false;
     bool nmi_line_ = false;
     unsigned nmi_delay_ = 0;  // dots until a risen flag raises the line

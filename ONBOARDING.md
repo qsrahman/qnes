@@ -167,8 +167,11 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   Bits 6 and 5 are the sprite 0 hit and the overflow (see Sprites below). A read does not clear
   them, and drops the NMI pin.
 - The I/O bus latch (`io_bus`) is loaded by every register write, `$2002`'s included, and is what a read of
-  a write-only port returns. Its decay over milliseconds is not modeled. Reads of `$2004` and
-  `$2007` load it with what they return.
+  a write-only port returns. Each of its bits is 0 if it has not been set to 1 for `io_decay_dots`
+  (600 ms of dots): `drive_io_bus` puts bits on it and stamps the 1s with `dots()` in
+  `io_refreshed_`, and `decay_io_bus` (at the start of every read) clears the stale ones, so nothing
+  runs per dot. A write drives all 8 bits; a read of `$2004` or of `$2007` below the palettes drives
+  all 8, a palette read drives bits 5-0, and a `$2002` read drives bits 7-5 only.
 - The write toggle (`write_toggle`, "w") is flipped by each write to `$2005` and `$2006`, and cleared
   by a `$2002` read.
 - `$2003`/`$2004` (OAM): `$2003` sets `oam_addr`; a `$2004` write stores at it and adds 1 (wrapping at
@@ -730,6 +733,10 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_skip_follows_the_rendering_switch_at_the_last_moment` | Switching on before dot 339 skips; after it, no |
 | `rendering_is_on_with_background_or_sprites` | Mask bits 3 and 4 turn rendering on; the other six bits do not |
 | `control_and_mask_keep_what_was_written` | `$2000` and `$2001` hold their bytes independently |
+| `the_latch_decays_to_zero` | A latch of `$FF` still reads `$FF` at `io_decay_dots` and 0 a dot later |
+| `a_read_of_a_write_only_port_does_not_refresh_the_latch_but_a_write_does` | Reads let it decay; a write at half time restarts it |
+| `each_bit_of_the_latch_decays_from_when_it_was_last_set` | Bits set at different times decay at different times |
+| `a_palette_read_refreshes_the_low_six_bits_of_the_latch_only` | After two thirds of the time a palette read keeps bits 5-0; bits 7-6 go at the next |
 | `the_io_latch_is_what_write_only_ports_return` | Every register write, `$2002`'s included, loads the latch, and write-only reads return it |
 | `a_status_read_returns_the_flag_over_the_latch_and_clears_it` | `$9F`, then the flag on the latch, then `$1F` once cleared; bits 6 and 5 stay clear |
 | `the_status_read_clears_the_write_toggle_and_the_others_do_not` | `$2005`/`$2006` flip the toggle; `$2000`, `$2001`, `$2003` and other reads do not; `$2002` clears it |
