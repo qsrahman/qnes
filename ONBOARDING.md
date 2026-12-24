@@ -589,7 +589,10 @@ last second. Machine > Resume where you left off (on by default, kept in the set
 state like the slots', and `open` runs `resume` after the battery RAM is read, which loads it
 and says so in the status bar; a file that does not fit (the ROM was replaced, a damaged file) is
 ignored and the game starts at power-on, and Machine > Reset always starts over. A crash leaves the
-older file. File > Save Screenshot (F12, `screenshot`) writes `Screen::snapshot`, the picture at its own
+older file. While the window is full screen, where there is no status bar, `Screen` draws `say`'s message in a
+dark translucent box at the bottom left (`set_toast`, cleared with the status bar's message) and a
+"Paused" badge at the top right while paused, through a `wxGCDC` for the alpha (`set_overlay`,
+followed from `toggle_fullscreen` and each tick). File > Save Screenshot (F12, `screenshot`) writes `Screen::snapshot`, the picture at its own
 256 x 240 whatever the window's scale, as `game-20261224-141502.png` in the Pictures folder's `qnes`
 folder (made if missing), and names the file in the status bar. Machine > Pause in the background (off by default, kept in the settings) works through `follow_activation`, called from `wxEVT_ACTIVATE`: it pauses a running game when
 the window is left and resumes it on return; `auto_paused_` marks a pause it made, so a pause the user made with Pause is never undone. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they

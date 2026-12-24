@@ -15,6 +15,7 @@
 #include <wx/dnd.h>
 #include <wx/file.h>
 #include <wx/filehistory.h>
+#include <wx/dcgraph.h>
 #include <wx/filename.h>
 #include <wx/stdpaths.h>
 #include <wx/wx.h>
@@ -171,6 +172,25 @@ public:
         Refresh(false);
     }
 
+    /* On-screen messages, drawn over the picture while the window is full screen, where the status
+     * bar is not. */
+    void set_overlay(bool overlay) {
+        if (overlay != overlay_) {
+            overlay_ = overlay;
+            Refresh(false);
+        }
+    }
+
+    void set_toast(const wxString& text) {
+        toast_ = text;
+        Refresh(false);
+    }
+
+    void set_paused_badge(bool paused) {
+        paused_badge_ = paused;
+        Refresh(false);
+    }
+
     void set_options(const ViewOptions& options) {
         options_ = options;
         Refresh(false);
@@ -223,6 +243,34 @@ private:
                                            options_.smooth ? wxIMAGE_QUALITY_BILINEAR
                                                            : wxIMAGE_QUALITY_NEAREST)),
                       (area.x - size.x) / 2, (area.y - size.y) / 2);
+        if (overlay_) {
+            wxGCDC overlay(dc);  // for the translucent boxes
+
+            overlay.SetFont(GetFont().Scaled(1.5F));
+            if (!toast_.empty()) {
+                draw_label(overlay, toast_, area, false);
+            }
+            if (paused_badge_) {
+                draw_label(overlay, "Paused", area, true);
+            }
+        }
+    }
+
+    /* Text in a dark translucent box, at the window's bottom left or, as the badge, top right. */
+    static void draw_label(wxDC& dc, const wxString& text, const wxSize& area, bool badge) {
+        constexpr int margin = 24;
+        constexpr int pad_x = 14;
+        constexpr int pad_y = 8;
+        const wxSize extent = dc.GetTextExtent(text);
+        const wxSize box(extent.x + 2 * pad_x, extent.y + 2 * pad_y);
+        const wxPoint at(badge ? area.x - box.x - margin : margin,
+                         badge ? margin : area.y - box.y - margin);
+
+        dc.SetPen(*wxTRANSPARENT_PEN);
+        dc.SetBrush(wxBrush(wxColour(0, 0, 0, 170)));
+        dc.DrawRoundedRectangle(at, box, 8);
+        dc.SetTextForeground(*wxWHITE);
+        dc.DrawText(text, at.x + pad_x, at.y + pad_y);
     }
 
     void draw_hint(wxDC& dc, const wxSize& area) {
@@ -252,6 +300,9 @@ private:
 
     std::vector<unsigned char> rgb_;
     std::vector<wxString> hint_;
+    wxString toast_;
+    bool overlay_ = false;
+    bool paused_badge_ = false;
     ViewOptions options_;
 };
 
@@ -789,6 +840,7 @@ private:
             fps_clock_.Start(0);
         }
         pause_item_->Check(paused);
+        screen_->set_paused_badge(paused);
         update_state_field();
         say(paused ? "Paused" : "Resumed");
     }
@@ -839,12 +891,14 @@ private:
     void toggle_fullscreen() {
         ShowFullScreen(!IsFullScreen());
         fullscreen_item_->Check(IsFullScreen());
+        screen_->set_overlay(IsFullScreen());
         screen_->SetFocus();
     }
 
     /* A line in the status bar's first field, for a few seconds. */
     void say(const wxString& message) {
         SetStatusText(message, 0);
+        screen_->set_toast(message);
         message_until_ = ui_clock_.Time() + message_milliseconds;
     }
 
@@ -864,9 +918,11 @@ private:
 
         if (message_until_ != 0 && now >= message_until_) {
             message_until_ = 0;
+            screen_->set_toast("");
             update_state_field();
         }
         fullscreen_item_->Check(IsFullScreen());  // the system's own button can change it too
+        screen_->set_overlay(IsFullScreen());
         if (console_ && !paused_ && fps_clock_.Time() >= 1000) {
             SetStatusText(wxString::Format("%.1f fps", fps_frames_ * 1000.0 /
                                                            static_cast<double>(fps_clock_.Time())),
