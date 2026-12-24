@@ -4,9 +4,10 @@ A Nintendo Entertainment System emulator in C++17. The CPU is the cycle-stepped 
 sibling `mos65xx` library (`../mos65xx`, with `decimal_disabled` set); everything else is written
 here.
 
-The window frontend uses wxWidgets (optional, built only when found). Status: the CPU, PPU
+The window frontend (`qnes_wx`) uses wxWidgets (optional, built only when found; `-DQNES_BUILD_FRONTEND=OFF`
+skips it). Status: the CPU, PPU
 timing and registers, the picture (background, sprites, colors) and NROM cartridges work and are
-tested; there is no window or sound yet, and no controller, so games do not run far. `PLAN.md` lists
+tested; there is a window but no sound and no controller yet, so games do not run far. `PLAN.md` lists
 the steps and where they stand; `AGENTS.md` says how work on it is done.
 
 ## Build
@@ -23,6 +24,10 @@ somewhere else. To also compare the CPU with nestest, configure with
 them. `-DQNES_BLARGG_DIR=<dir>` adds one CTest test for each blargg `.nes` ROM in a directory (the
 `ppu_vbl_nmi` singles, for now). The default build needs no network and no libraries beyond a C and a C++ compiler (the CPU
 library is C).
+
+`qnes_wx` opens a window: File > Open a ROM, or give it on the command line (on macOS run the
+bundle, `open build/frontend/qnes_wx.app --args game.nes`). It draws the picture at the largest whole
+scale that fits.
 
 `qnes_dump` runs a ROM and writes a frame as an image, the way to see what is drawn so far:
 

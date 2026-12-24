@@ -60,6 +60,24 @@ TEST(a_known_program_is_counted_instruction_by_instruction) {
 }
 
 /* Power-on is a reset: a console that is never given one still starts at the reset vector. */
+/* A frame is the 89,342 dots (89,341 when the skip applies) from one leaving of line 239 to the
+ * next, within the 3 dots of the cycle that ends it. */
+TEST(a_frame_ends_as_the_beam_leaves_the_visible_lines) {
+    auto console = console_with({0x4C, 0x00, 0x80});  // JMP $8000
+
+    CHECK(console != nullptr);
+    console->run_frame();
+    CHECK(console->ppu().scanline() == 240 && console->ppu().dot() < 3);
+    const std::uint64_t first = console->ppu_dots();
+
+    console->run_frame();
+    CHECK(console->ppu().scanline() == 240 && console->ppu().dot() < 3);
+    const std::uint64_t length = console->ppu_dots() - first;
+
+    CHECK(length > 89341 - 3 && length < 89342 + 3);
+    return true;
+}
+
 TEST(a_new_console_starts_by_itself) {
     auto console = console_with({0xE8});  // 8000 INX
 

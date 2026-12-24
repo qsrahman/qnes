@@ -4,8 +4,7 @@
  *
  *     qnes_dump rom.nes frames out.ppm
  *
- * A frame ends when the beam reaches line 240, so frame 1 is the picture the PPU has drawn by the
- * end of its first visible lines after power-on. Exit status: 0 on success, 2 on bad input.
+ * A frame ends as the beam reaches line 240 (`Console::run_frame`). Exit status: 0 on success, 2 on bad input.
  */
 #include <console.h>
 #include <ines.h>
@@ -46,19 +45,13 @@ int main(int argc, char** argv) {
     }
 
     qnes::Console console(std::move(nrom));
-    const qnes::Ppu& ppu = console.ppu();
 
-    for (unsigned long done = 0; done < frames;) {
-        const bool was_drawing = ppu.scanline() < qnes::Ppu::frame_height;
-
-        (void)console.tick();
-        if (was_drawing && ppu.scanline() >= qnes::Ppu::frame_height) {
-            ++done;
-        }
+    for (unsigned long done = 0; done < frames; ++done) {
+        console.run_frame();
     }
     std::vector<std::uint32_t> rgb(qnes::Ppu::frame_width * qnes::Ppu::frame_height);
 
-    ppu.copy_rgb(rgb.data());
+    console.ppu().copy_rgb(rgb.data());
     std::vector<char> bytes;
 
     for (const std::uint32_t pixel : rgb) {

@@ -26,6 +26,17 @@ Console::Console(std::unique_ptr<Mapper> mapper)
     cpu_.reset();  // power-on is a reset
 }
 
+void Console::run_frame() {
+    while (true) {
+        const bool drawing = ppu_.scanline() < Ppu::frame_height;
+
+        (void)tick();
+        if (drawing && ppu_.scanline() >= Ppu::frame_height) {
+            return;
+        }
+    }
+}
+
 void Console::run_dots() {
     /*
      * The CPU's access comes first, then the cycle's three dots, then the CPU polls for interrupts.

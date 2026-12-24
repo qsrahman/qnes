@@ -11,16 +11,20 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.5 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5 and 6.1 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
-frame, and into RGB), and NROM cartridges are in, with `qnes_dump` to write a frame as a PPM.
+frame, and into RGB), and NROM cartridges are in, with `qnes_dump` to write a frame as a PPM and `qnes_wx`, a window that runs NROM ROMs
+(no input yet).
 The blargg `ppu_vbl_nmi` gate runs with `QNES_BLARGG_DIR` (the ten ROMs are kept outside the
 repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open decisions).
 `ONBOARDING.md` walks through what exists.
 
 ## Steps
+
+Order of work: phase 6.1 comes before 5.1, then 6.2 (the window, controllers, its keys), then 5.2 and
+the rest; the numbers stay as they are.
 
 ### 0. Foundation
 
@@ -94,7 +98,7 @@ repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open d
 
 ### 6. Interactive frontend
 
-- [ ] **6.1 — wxWidgets window:** An optional target in `frontend/` (`find_package(wxWidgets
+- [x] **6.1 — wxWidgets window:** An optional target in `frontend/` (`find_package(wxWidgets
   COMPONENTS core base)`, skipped with a message when wxWidgets is absent; 3.4.0 is installed on the
   development machine). A frame with a panel that draws the caller-owned frame buffer, scaled with
   nearest-neighbor, driven at 60 Hz by a timer, and a File > Open for a ROM.

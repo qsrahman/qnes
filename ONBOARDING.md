@@ -30,6 +30,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
+| `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes_wx`, the optional wxWidgets window |
 | `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
 | `tests/blargg.cpp` | The optional runner for blargg's test ROMs, its own executable |
@@ -256,7 +257,8 @@ built in that order. It cannot be copied. The constructor schedules the CPU's re
 one, so a new console starts at the reset vector. `CycleBus` is the bus the CPU sees: it forwards each
 access to the `CpuBus` and then runs `run_dots`, the cycle's three PPU dots (NTSC: the master clock
 divided by 12 for the CPU and by 4 for the PPU), handing the CPU the PPU's NMI pin after each dot.
-`tick` is therefore just the CPU's tick; `ppu_dots` is the PPU's own count. `step_instruction` ticks until
+`tick` is therefore just the CPU's tick; `ppu_dots` is the PPU's own count. `run_frame` ticks until the
+beam goes from line 239 to 240, which leaves a complete picture in the PPU's `frame()`. `step_instruction` ticks until
 the CPU reports the end of an instruction, an interrupt entry or the reset, and returns that result.
 `reset` schedules the CPU's reset and resets the PPU's registers; the clock goes on, as the reset
 button does not stop the PPU.
@@ -301,6 +303,19 @@ dot, compares them with the CPU's registers, the cycle count and the `Ppu`'s lin
 instruction, and runs one instruction with `Console::step_instruction`. The disassembly is not compared. The first difference ends
 the run with both lines printed. At the end the ROM's own verdict, `$02` (official opcodes) and
 `$03` (unofficial ones), must be zero. Exit status: 0 for a match, 1 for a mismatch, 2 for bad input.
+
+## The window (`frontend/main.cpp`)
+
+`qnes_wx`, built when `find_package(wxWidgets COMPONENTS core base)` succeeds (it says so and skips
+otherwise; `QNES_BUILD_FRONTEND=OFF` skips it too). The classes live in `namespace qnes`. `Screen` is
+a panel that keeps an RGB byte buffer, `show` converts the `copy_rgb` pixels into it, and on paint
+it wraps the bytes in a `wxImage`, scales it with nearest-neighbor by the largest whole number that
+fits and draws it centered on black. `Frame` owns the `Console` (null until a ROM is opened) and a
+`wxTimer` of 8 ms; on each tick `run` asks a `wxStopWatch` how many frames are due at 60.0988 a
+second, runs them with `Console::run_frame` (at most 4, dropping the rest if behind) and shows the
+last. `open` reads a file with `wxFile`, parses it as iNES, makes an `Nrom` and a new `Console`,
+and shows an error box if any of that fails. File > Open and a ROM path on the command line both
+end there. There is no input and no sound yet.
 
 ## The image dump (`tools/dump.cpp`)
 
@@ -359,6 +374,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_status_read_at_241_4_is_too_late` | A read at (241,4): the NMI is taken as usual |
 | `enabling_nmi_in_vblank_gives_an_immediate_nmi` | An enable in mid-vblank is taken within a few cycles (entry ends on 27,510), and an off-and-on with a cycle between is a second one |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
+| `a_frame_ends_as_the_beam_leaves_the_visible_lines` | `run_frame` stops at line 240 within the cycle's dots, twice, a frame about 89,342 dots apart |
 | `a_new_console_starts_by_itself` | Power-on is a reset: no `reset()` call, and the first instruction is the one at the vector |
 | `a_pin_raised_in_a_cycle_is_seen_by_that_cycles_poll` | With the NOPs on odd cycles, the NMI entry is 27,397-27,403: the poll sees the pin raised by its own cycle's dots |
 | `a_later_reset_does_not_restart_the_clock` | A second reset adds its 7 cycles and 21 dots to the running totals |

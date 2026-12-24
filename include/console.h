@@ -37,6 +37,10 @@ public:
     /* Runs one CPU cycle, in which the CPU's bus access is followed by the three PPU dots. */
     Tick tick() { return cpu_.tick(); }
 
+    /* Ticks until the beam next leaves the visible lines, which completes a picture in
+     * `ppu().frame()`: from line 239 to 240, wherever it starts. */
+    void run_frame();
+
     /* Ticks to the next instruction boundary and returns how that tick ended; waits forever if RDY
      * holds a read. */
     m6502_tick_result_t step_instruction();
