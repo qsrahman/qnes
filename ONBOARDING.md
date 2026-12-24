@@ -23,6 +23,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu_status.cpp` | The PPU's `$2000`-`$2002` registers, the vblank flag and race, and the NMI pin tests |
 | `tests/test_ppu_ports.cpp` | The PPU's OAM, scroll, address and data port tests, and the palette |
 | `tests/test_ppu_mirroring.cpp` | The PPU's nametable mirroring tests |
+| `tests/test_ppu_background.cpp` | The background: whole frames against a reference lookup, and the dots at which `v` steps |
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
@@ -169,12 +170,28 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   together, and a read two or more dots after finds the pin up and only takes it down, too late for
   the CPU, which has latched the edge. Setting bit 7 while the flag is up raises the pin at once;
   clearing it drops it; the pre-render clear and `reset` drop it. The 2 dots are the wiki's
-  relative wording turned into a delay: the blargg `ppu_vbl_nmi` tests are to confirm it (see
-  `PLAN.md`). `Console::tick` copies the pin to the CPU's NMI line after each cycle's dots, so a
-  change is seen from the next cycle; the CPU library does the edge detection.
+  relative wording turned into a delay, which blargg's `ppu_vbl_nmi` 06 agrees with (see `PLAN.md`).
+  `Console` hands the pin to the CPU's NMI line after each dot, and the CPU's poll at the end of
+  the same cycle sees it; the CPU library does the edge detection.
 - `reset` (the button) clears `$2000`, `$2001`, the toggle and the pin. The flag, the beam, `t`, `v`,
   `x` and the memories stay (the wiki's power-up page is unclear about whether the reset signal
   clears `t` and `x`; PLAN.md, Open decisions).
+- The background (`render_dot`, called from `tick` for each dot of a visible or the pre-render line):
+  when `$2001` bit 3 or 4 is set, tiles are fetched in 8-dot groups on dots 1-256 and 321-336,
+  each of the nametable byte, the attribute byte and the two pattern bytes taking 2 dots with the
+  read on the second (the wiki's wording), at the addresses `v` gives: `$2000 | v & $0FFF` for the
+  tile, `$23C0 | ...` for the attribute (the 2-bit palette picked by coarse X bit 1 and coarse Y bit
+  1), and the table of `$2000` bit 4 plus `tile * 16 + fine Y` for a pattern. The pattern and
+  attribute shifters (16 bits each, the tile being drawn in the high byte) shift on dots 2-257 and
+  322-337 and take the tile fetched in the 8 dots before on dots 9, 17, ..., 249, 329 and 337; the
+  pixel of dot `d` (1-256) is bit 15 less fine X, after that dot's shift and reload. `v` steps one
+  tile right (`increment_coarse_x`) after each pattern high fetch (dot 8, 16, ...), down one row at
+  dot 256 (`increment_y`, with its wrap at row 29 and at 31), takes `t`'s horizontal bits at dot 257,
+  and on the pre-render line `t`'s vertical bits on every dot from 280 to 304. A line therefore
+  starts with `v` two tiles on, the two prefetched. `frame()` holds the NES color number (0-63) of
+  each pixel, drawn at its own dot; with the background off a pixel is palette entry 0. Not done:
+  sprites, the left-edge mask, the picture's output delay (the wiki puts the first pixel at dot 4),
+  and `$2000`-`$2007` accesses while rendering.
 - Not done: the first ~29,658 CPU cycles after power-on or reset, in which the PPU ignores writes to
   `$2000`, `$2001`, `$2005` and `$2006` (the wiki gives only the cycle count, not a dot), and the
   power-on values the wiki calls random (the flag starts clear here).
@@ -317,6 +334,17 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `control_bit_2_makes_the_address_step_by_32` | Writes and reads both step by 32, and by 1 again after clearing |
 | `the_address_wraps_at_15_bits_and_the_port_uses_14` | `v` past `$3FFF` goes to `$0000` in the PPU's space but keeps counting to 15 bits |
 | `nametable_memory_is_two_kilobytes_with_the_upper_range_mirrored` | `$3123` is `$2123` |
+| `the_background_is_the_tables_looked_up_with_no_scroll` | A frame of noise tables (patterns, two pages, palette) equals a reference that looks each pixel up in the arrays |
+| `the_second_pattern_table_is_chosen_by_control_bit_4` | The same with `$2000` bit 4 |
+| `horizontal_scrolling_moves_the_picture_across_the_tables` | Fine and coarse X scroll values, the right edge into the next table (vertical mirroring) |
+| `the_control_nametable_bits_choose_the_starting_table` | `$2000` bits 1-0, under both arrangements |
+| `vertical_scrolling_moves_the_picture_down_the_tables` | Fine and coarse Y scroll values, rows past 29 into the table below (horizontal mirroring) |
+| `both_scrolls_together_and_a_far_table` | X 250, Y 235, table 3 and pattern table 1 at once |
+| `with_rendering_off_the_frame_is_the_backdrop_and_v_stays` | A frame with `$2001` = 0 is palette entry 0 everywhere and `v` is not touched |
+| `with_only_sprites_on_v_steps_and_the_background_is_not_drawn` | `$2001` bit 4 alone steps `v` and draws the backdrop |
+| `v_steps_at_the_dots_the_wiki_gives` | `v` at dots 7, 8, 16, 255, 256, 257, 328, 336 and the next line's 8 |
+| `y_wraps_at_row_29_with_a_table_switch_and_at_31_without` | Row 29 goes to row 0 of the next table, row 31 to row 0 of the same, with nothing carried |
+| `the_pre_render_line_copies_the_vertical_bits_from_dot_280` | `v`'s vertical bits equal `t`'s from dot 280 and not at 279 |
 | `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
 | `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
 | `the_single_screen_boards_use_different_tables` | Low and high are separate tables; each shows all four addresses |

@@ -18,6 +18,8 @@ constexpr unsigned data = 7;
 
 constexpr std::uint8_t nmi_enable = 0x80;  // $2000 bit 7
 constexpr std::uint8_t increment_by_32 = 0x04;  // $2000 bit 2
+constexpr std::uint8_t background_table = 0x10;  // $2000 bit 4: the background's pattern table
+constexpr std::uint8_t show_background = 0x08;   // $2001 bit 3
 constexpr std::uint16_t address_mask = 0x3FFF;  // the PPU's address space is 14 bits
 constexpr std::uint16_t v_mask = 0x7FFF;        // v and t are 15
 
@@ -30,6 +32,34 @@ public:
     void ppu_write(std::uint16_t, std::uint8_t) override {}
     Mirroring mirroring() const override { return Mirroring::horizontal; }
 };
+
+/* v's two increments, as the rendering steps them (https://www.nesdev.org/wiki/PPU_scrolling). */
+void increment_coarse_x(std::uint16_t& v) {
+    if ((v & 0x001F) == 31) {
+        v = static_cast<std::uint16_t>((v & ~0x001F) ^ 0x0400);  // the next table across
+    } else {
+        ++v;
+    }
+}
+
+void increment_y(std::uint16_t& v) {
+    if ((v & 0x7000) != 0x7000) {
+        v = static_cast<std::uint16_t>(v + 0x1000);  // fine Y
+        return;
+    }
+    unsigned y = (v & 0x03E0) >> 5;  // coarse Y
+
+    v = static_cast<std::uint16_t>(v & ~0x7000);
+    if (y == 29) {  // the last row of tiles: the next table down
+        y = 0;
+        v ^= 0x0800;
+    } else if (y == 31) {  // the attribute rows: wrap without a switch
+        y = 0;
+    } else {
+        ++y;
+    }
+    v = static_cast<std::uint16_t>((v & ~0x03E0) | (y << 5));
+}
 
 /* The palette's 32 bytes repeat to $3FFF, and the sprite palettes' backdrop entries ($10, $14, $18
  * and $1C) are the background's ($00, $04, $08, $0C). */
@@ -65,6 +95,7 @@ void Ppu::tick() {
             odd_frame_ = !odd_frame_;
         }
     }
+    render_dot();
     if (dot_ == 1) {
         if (scanline_ == vblank_line) {
             vblank_ = !vblank_suppressed_;
@@ -78,6 +109,118 @@ void Ppu::tick() {
             nmi_delay_ = 0;
         }
     }
+}
+
+/*
+ * The background, a dot at a time. A tile is 8 dots: the nametable, attribute and two pattern
+ * bytes, each fetched in 2 dots with the read on the second, then the shifters take them on the
+ * next dot and v steps one tile right. Dots 321-336 fetch the first two tiles of the next line.
+ * Only when the background or the sprites are on does any of this happen to the registers
+ * (https://www.nesdev.org/wiki/PPU_rendering). The pixel is taken after the shift and the reload of
+ * its dot: with the tile's bits in the high byte, dot 1 draws bit 15 less the fine X.
+ */
+void Ppu::render_dot() {
+    const bool visible = scanline_ < frame_height;
+
+    if (!visible && scanline_ != pre_render_line) {
+        return;
+    }
+    if (rendering_enabled()) {
+        const bool tile_dot = (dot_ >= 1 && dot_ <= 256) || (dot_ >= 321 && dot_ <= 336);
+
+        if ((dot_ >= 2 && dot_ <= 257) || (dot_ >= 322 && dot_ <= 337)) {
+            shift_background();
+        }
+        /* The tile fetched in the 8 dots before takes its place; 329 and 337 bring in the two tiles
+         * of the pre-fetch (321 would take what the sprite fetches' lull left, and 1 and 257 are
+         * not needed). */
+        if (dot_ % 8 == 1 && ((dot_ >= 9 && dot_ <= 249) || dot_ == 329 || dot_ == 337)) {
+            reload_background();
+        }
+        if (tile_dot) {
+            fetch_tile_byte();
+            if (dot_ % 8 == 0) {
+                increment_coarse_x(v_);
+            }
+            if (dot_ == 256) {
+                increment_y(v_);
+            }
+        }
+        if (dot_ == 257) {
+            v_ = static_cast<std::uint16_t>((v_ & ~0x041F) | (t_ & 0x041F));
+        } else if (scanline_ == pre_render_line && dot_ >= 280 && dot_ <= 304) {
+            v_ = static_cast<std::uint16_t>((v_ & ~0x7BE0) | (t_ & 0x7BE0));
+        }
+    }
+    if (visible && dot_ >= 1 && dot_ <= 256) {
+        draw_pixel();
+    }
+}
+
+void Ppu::fetch_tile_byte() {
+    switch (dot_ % 8) {
+    case 2:
+        next_tile_ = memory_read(static_cast<std::uint16_t>(0x2000 | (v_ & 0x0FFF)));
+        break;
+    case 4: {
+        const std::uint16_t address = static_cast<std::uint16_t>(
+            0x23C0 | (v_ & 0x0C00) | ((v_ >> 4) & 0x38) | ((v_ >> 2) & 0x07));
+        /* The byte holds four palettes, one per 2x2 tiles: coarse X bit 1 and coarse Y bit 1 pick
+         * which, as a shift of 0, 2, 4 or 6. */
+        const unsigned shift = ((v_ >> 4) & 4) | (v_ & 2);
+
+        next_attribute_ = (memory_read(address) >> shift) & 3;
+        break;
+    }
+    case 6:
+    case 0: {
+        const std::uint16_t table = (ctrl_ & background_table) != 0 ? 0x1000 : 0x0000;
+        const std::uint16_t address = static_cast<std::uint16_t>(
+            table + next_tile_ * 16 + ((v_ >> 12) & 7) + (dot_ % 8 == 0 ? 8 : 0));
+
+        (dot_ % 8 == 0 ? next_pattern_high_ : next_pattern_low_) = memory_read(address);
+        break;
+    }
+    default:
+        break;
+    }
+}
+
+void Ppu::shift_background() {
+    pattern_low_ = static_cast<std::uint16_t>(pattern_low_ << 1);
+    pattern_high_ = static_cast<std::uint16_t>(pattern_high_ << 1);
+    attribute_low_ = static_cast<std::uint16_t>(attribute_low_ << 1);
+    attribute_high_ = static_cast<std::uint16_t>(attribute_high_ << 1);
+}
+
+/* The fetched tile goes into the low bytes; its palette bits fill a whole byte each, as they apply
+ * to all 8 of its pixels. */
+void Ppu::reload_background() {
+    pattern_low_ = static_cast<std::uint16_t>((pattern_low_ & 0xFF00) | next_pattern_low_);
+    pattern_high_ = static_cast<std::uint16_t>((pattern_high_ & 0xFF00) | next_pattern_high_);
+    const unsigned low = (next_attribute_ & 1) != 0 ? 0xFF : 0;
+    const unsigned high = (next_attribute_ & 2) != 0 ? 0xFF : 0;
+
+    attribute_low_ = static_cast<std::uint16_t>((attribute_low_ & 0xFF00) | low);
+    attribute_high_ = static_cast<std::uint16_t>((attribute_high_ & 0xFF00) | high);
+}
+
+void Ppu::draw_pixel() {
+    std::uint8_t color = palette_[0];
+
+    if ((mask_ & show_background) != 0) {
+        const unsigned tap = 0x8000U >> fine_x_;
+        const unsigned pixel =
+            ((pattern_high_ & tap) != 0 ? 2U : 0U) | ((pattern_low_ & tap) != 0 ? 1U : 0U);
+
+        if (pixel != 0) {
+            const unsigned palette =
+                ((attribute_high_ & tap) != 0 ? 2U : 0U) | ((attribute_low_ & tap) != 0 ? 1U : 0U);
+
+            color = palette_[palette_index(static_cast<std::uint16_t>(palette * 4 + pixel))];
+        }
+    }
+    frame_[scanline_ * frame_width + (dot_ - 1)] = color;
 }
 
 Mapper& Ppu::no_cartridge() {

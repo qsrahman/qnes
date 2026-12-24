@@ -11,10 +11,12 @@ namespace qnes {
 
 /*
  * The NTSC 2C02 so far: where the beam is, the odd-frame skipped dot, the vblank flag, the NMI pin,
- * the registers $2000-$2007, and the OAM and address space behind them. Frames are 262 lines of
- * 341 dots: lines 0-239 are visible, 240 is idle, 241-260 are vblank and 261 is the pre-render
- * line (https://www.nesdev.org/wiki/PPU_frame_timing). Dots count from 0, as on the wiki. One call
- * of tick is one dot.
+ * the registers $2000-$2007, the OAM and address space behind them, and the background: the tile
+ * fetches, the shifters and the steps of v (https://www.nesdev.org/wiki/PPU_rendering). Sprites,
+ * the left-edge mask and what a register access in mid-frame does are not done. Frames are 262
+ * lines of 341 dots: lines 0-239 are visible, 240 is idle, 241-260 are vblank and 261 is the
+ * pre-render line (https://www.nesdev.org/wiki/PPU_frame_timing). Dots count from 0, as on the
+ * wiki. One call of tick is one dot.
  *
  * The CPU reaches the registers through read_register and write_register, with the register number
  * 0-7 that its address selects (the bus does the repeat of the eight every 8 bytes). The PPU's
@@ -28,6 +30,8 @@ public:
     static constexpr unsigned vblank_line = 241;
     static constexpr unsigned pre_render_line = 261;
     static constexpr unsigned nmi_rise_delay = 2;
+    static constexpr unsigned frame_width = 256;
+    static constexpr unsigned frame_height = 240;
 
     /* The cartridge answers the pattern tables at $0000-$1FFF; it must outlive the PPU. A PPU
      * built without one has none: reads there are 0 and writes are lost. */
@@ -68,6 +72,14 @@ public:
     std::uint8_t io_bus() const { return io_bus_; }
 
     /*
+     * The picture so far, row by row: the NES color (0-63, the palette's own number) of each pixel
+     * drawn on its dot, so a line is complete after dot 256 and the frame after line 239. Where the
+     * background is off the pixel is the backdrop, palette entry 0. Turning these numbers into RGB
+     * and a buffer the caller owns is PLAN.md, step 4.4.
+     */
+    const std::array<std::uint8_t, frame_width * frame_height>& frame() const { return frame_; }
+
+    /*
      * The NMI pin the CPU is wired to: true while the vblank flag and $2000 bit 7 are both set, so
      * the CPU's edge detector sees it rise once per vblank. It rises 2 dots after the flag does,
      * and a status read before then takes the flag and the NMI away together: the wiki says a read
@@ -86,6 +98,12 @@ private:
     void memory_write(std::uint16_t address, std::uint8_t value);
     /* Moves v on by one access of $2007: 1, or 32 with $2000 bit 2. */
     void advance_address();
+    /* What the background does on the dot just reached, on a visible or the pre-render line. */
+    void render_dot();
+    void fetch_tile_byte();
+    void shift_background();
+    void reload_background();
+    void draw_pixel();
     static Mapper& no_cartridge();
 
     Mapper* mapper_;
@@ -111,6 +129,17 @@ private:
      * only on a four-screen board, where the cartridge supplies them. */
     std::array<std::uint8_t, 4096> vram_{};
     std::array<std::uint8_t, 32> palette_{};
+    /* The background's pipeline: the four bytes fetched for the next tile, the pattern shifters
+     * (the tile being drawn in the high byte, the next in the low) and the attribute ones. */
+    std::uint8_t next_tile_ = 0;
+    std::uint8_t next_attribute_ = 0;  // the 2 palette bits of the next tile
+    std::uint8_t next_pattern_low_ = 0;
+    std::uint8_t next_pattern_high_ = 0;
+    std::uint16_t pattern_low_ = 0;
+    std::uint16_t pattern_high_ = 0;
+    std::uint16_t attribute_low_ = 0;
+    std::uint16_t attribute_high_ = 0;
+    std::array<std::uint8_t, frame_width * frame_height> frame_{};
     /* The parity of the frame that runs from one (0,0) to the next; the pre-render line at its end
      * belongs to the next frame, as on the wiki. The first frame is even. */
     bool odd_frame_ = false;
