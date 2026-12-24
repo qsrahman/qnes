@@ -11,6 +11,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/palette.h`, `src/palette.cpp` | `rgb(entry)`: the 512-entry RGB table (color number and emphasis), made from the NTSC signal |
 | `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM, address space, background and sprites |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
+| `include/controller.h` | `Controller`, a standard controller's shift register, and the `button::` bits |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
@@ -18,6 +19,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
+| `tests/test_controller.cpp` | The controller and its ports |
 | `tests/test_cpu_bus.cpp` | The memory map's tests |
 | `tests/test_console.cpp` | The console clock's tests |
 | `tests/test_ppu_timing.cpp` | The PPU's frame timing and odd-frame skip tests |
@@ -94,7 +96,8 @@ the data bus, and refers to the cartridge's `Mapper`. `read` and `write` choose 
 |---|---|---|
 | `$0000`-`$1FFF` | RAM at `address & $7FF` | RAM at `address & $7FF` |
 | `$2000`-`$3FFF` | `Ppu::read_register(address & 7)` | `Ppu::write_register(address & 7, value)` |
-| `$4000`-`$401F` | APU and I/O: a placeholder, so open bus | ignored |
+| `$4016`, `$4017` | The controller in port 1 or 2 (`Controller::read`) in bit 0, the bus in bits 7-5 | `$4016` bit 0 is the strobe of both controllers |
+| the rest of `$4000`-`$401F` | APU and I/O: a placeholder, so open bus | ignored |
 | `$4020`-`$FFFF` | `Mapper::cpu_read`, or open bus if it answers nothing | `Mapper::cpu_write` |
 
 Open bus is one byte, `data_bus_`: a read that something drives loads it with the value, and a read
@@ -107,6 +110,18 @@ CPU's latch. RAM starts as zero, though the real RAM's contents are undefined. T
 reads reach the bus as they should. `peek(address)` is a read with no effects, for a debugger or a
 test that watches memory (the blargg runner reads `$6000` with it): RAM and the cartridge answer, and
 everything else, the PPU's registers included, returns the data bus without touching anything.
+
+The controllers (`controller.h`): `CpuBus` owns two `Controller`s, reached with `controller(port)`
+(and `Console::controller(port)`); the caller sets the held buttons with `set_buttons`, a mask of
+`button::` bits in the order of the serial reads (A, B, Select, Start, Up, Down, Left, Right). A write
+to `$4016` sets the strobe of both from bit 0 (bits 1-2, the expansion port's latches, are ignored;
+`$4017` writes are the APU's and do nothing here). While the strobe is high the register follows the
+buttons and a read gives A without shifting; after it falls a read gives the next bit and shifts a 1
+in behind, so a ninth read and on give 1, as official controllers do. A read of `$4016` or `$4017`
+is that bit 0 with bits 4-1 clear (a standard controller drives only D0) and bits 7-5 from the data
+bus, then the value goes on the bus. The wiki's other bits (the Famicom's expansion port, the
+Zapper's, the microphone) and the clock glitch when a DMC fetch coincides with a read (step 7.3) are
+not modeled.
 
 ### `Ppu` (`src/ppu.cpp`)
 
@@ -358,6 +373,17 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `ram_is_repeated_every_800` | RAM at `$0000`, `$0800`, `$1000` and `$1800` is one RAM, and neighbours stay apart |
 | `the_map_has_its_boundaries_where_it_should` | Which of 17 addresses around each boundary hold a value, by writing, reading elsewhere and reading back |
 | `unmapped_reads_return_the_last_value_on_the_bus` | Open-bus reads return and keep the latch; driven reads replace it |
+| `the_buttons_come_out_in_order_after_a_strobe` | A, Select, Up and Right held: the eight reads in order |
+| `each_button_is_its_own_position` | Each of the eight bits read back at its own position |
+| `after_eight_reads_an_official_controller_gives_ones` | Twenty more reads give 1 |
+| `the_buttons_are_frozen_when_the_strobe_falls` | A change after the latch is not seen |
+| `while_the_strobe_is_high_a_read_gives_the_current_a` | Reads shift nothing and follow A; the falling edge holds the buttons then |
+| `a_new_strobe_starts_the_read_out_again` | Two reads, strobe, then all eight |
+| `the_ports_read_the_two_controllers_after_one_strobe` | One `$4016` strobe latches both; `$4016` and `$4017` read their own |
+| `a_port_read_has_the_bus_in_bits_7_to_5_and_zeros_in_bits_4_to_1` | `$E1`, `$E0`, `$40`: the data bus above bit 0 |
+| `the_strobe_is_bit_0_only_and_a_write_to_4017_does_not_reach_the_controllers` | Bit 0 clear is no strobe; `$4017` writes change nothing |
+| `peek_does_not_shift_the_controller` | `peek` of `$4016` twice leaves A and B to read |
+| `a_program_reads_the_buttons_through_the_console` | A 6502 loop of eight `LDA $4016; LSR; ROR` reads the held buttons into RAM |
 | `a_write_puts_its_value_on_the_bus_wherever_it_goes` | A write loads the latch, and writes to the APU placeholder and ROM change no memory |
 | `the_ppu_window_is_eight_registers_repeated_to_3fff` | Writes reach `$2000`/`$2001`/`$2006` at their repeats up to `$3FFF`, and the status read at four of its addresses |
 | `a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus` | A read of a write-only port gives the PPU's latch, not the CPU's, and puts it on the CPU's bus |

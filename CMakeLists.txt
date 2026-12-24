@@ -67,6 +67,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_main.cpp
         tests/test_cpu.cpp
         tests/test_cpu_bus.cpp
+        tests/test_controller.cpp
         tests/test_console.cpp
         tests/test_ines.cpp
         tests/test_ppu_timing.cpp

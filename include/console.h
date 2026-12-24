@@ -53,6 +53,8 @@ public:
     auto& cpu() { return cpu_; }
     CpuBus& bus() { return bus_; }
     Ppu& ppu() { return ppu_; }
+    /* The controller in port 0 or 1, whose buttons the caller sets. */
+    Controller& controller(unsigned port) { return bus_.controller(port); }
 
 private:
     /*

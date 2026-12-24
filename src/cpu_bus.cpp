@@ -7,6 +7,8 @@ namespace {
 constexpr std::uint16_t ram_end = 0x1FFF;
 constexpr std::uint16_t ram_mask = 0x07FF;
 constexpr std::uint16_t ppu_end = 0x3FFF;
+constexpr std::uint16_t controller_1 = 0x4016;
+constexpr std::uint16_t controller_2 = 0x4017;
 constexpr std::uint16_t cartridge_start = 0x4020;
 
 }  // namespace
@@ -18,6 +20,12 @@ std::uint8_t CpuBus::read(std::uint16_t address, Access) {
         data_bus_ = ram_[address & ram_mask];
     } else if (address <= ppu_end) {
         data_bus_ = ppu_.read_register(address & 7);
+    } else if (address == controller_1 || address == controller_2) {
+        /* Bit 0 is the controller's; bits 4-1 are not driven by a standard controller and read 0;
+         * bits 7-5 are open bus, the last value on the data bus. */
+        const std::uint8_t bit = controllers_[address - controller_1].read();
+
+        data_bus_ = static_cast<std::uint8_t>((data_bus_ & 0xE0) | bit);
     } else if (address >= cartridge_start) {
         if (const auto value = mapper_.cpu_read(address)) {
             data_bus_ = *value;
@@ -43,6 +51,10 @@ void CpuBus::write(std::uint16_t address, std::uint8_t value, Access) {
         ram_[address & ram_mask] = value;
     } else if (address <= ppu_end) {
         ppu_.write_register(address & 7, value);
+    } else if (address == controller_1) {
+        /* Bit 0 is the strobe, wired to both ports; bits 1-2 go to the expansion port. */
+        controllers_[0].set_strobe((value & 1) != 0);
+        controllers_[1].set_strobe((value & 1) != 0);
     } else if (address >= cartridge_start) {
         mapper_.cpu_write(address, value);
     }

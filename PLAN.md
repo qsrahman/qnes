@@ -11,12 +11,12 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.5 and 6.1 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5, 5.1 and 6.1 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
 frame, and into RGB), and NROM cartridges are in, with `qnes_dump` to write a frame as a PPM and `qnes_wx`, a window that runs NROM ROMs
-(no input yet).
+(no input yet, though the core takes button state).
 The blargg `ppu_vbl_nmi` gate runs with `QNES_BLARGG_DIR` (the ten ROMs are kept outside the
 repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open decisions).
 `ONBOARDING.md` walks through what exists.
@@ -89,7 +89,7 @@ the rest; the numbers stay as they are.
 
 ### 5. DMA, input and interrupts
 
-- [ ] **5.1 — Controllers:** The `$4016/$4017` shift registers, strobe, open-bus upper bits.
+- [x] **5.1 — Controllers:** The `$4016/$4017` shift registers, strobe, open-bus upper bits.
   **Gate:** Strobe and read-out tests.
 - [ ] **5.2 — OAM DMA:** `$4014` halts the CPU for 513 or 514 cycles through RDY and copies a page
   to OAM, starting on the right cycle parity. **Gate:** A cycle-count test for both parities.

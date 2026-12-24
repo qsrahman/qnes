@@ -1,6 +1,7 @@
 #ifndef CPU_BUS_H
 #define CPU_BUS_H
 
+#include <controller.h>
 #include <cpu.h>
 #include <mapper.h>
 #include <ppu.h>
@@ -15,7 +16,8 @@ namespace qnes {
  *
  *     $0000-$1FFF  2 KB of RAM, repeated every $800
  *     $2000-$3FFF  the PPU's eight registers, repeated every 8 bytes
- *     $4000-$401F  the APU and I/O registers (a placeholder for now)
+ *     $4016, $4017 the controller ports (a write to $4016 is the strobe)
+ *     $4000-$401F  the rest of the APU and I/O registers (a placeholder for now)
  *     $4020-$FFFF  the cartridge, through its Mapper
  *
  * The PPU drives the bus when it is read, with its own I/O bus latch (not the CPU's). Where
@@ -38,6 +40,9 @@ public:
      * test that watches memory; it reads the cartridge through Mapper::cpu_read. */
     std::uint8_t peek(std::uint16_t address);
 
+    /* The controllers in ports 1 and 2 (`$4016` and `$4017`); the caller sets their buttons. */
+    Controller& controller(unsigned port) { return controllers_[port]; }
+
     /* The value now on the data bus. */
     std::uint8_t data_bus() const { return data_bus_; }
 
@@ -45,6 +50,7 @@ private:
     Mapper& mapper_;
     Ppu& ppu_;
     std::array<std::uint8_t, 2048> ram_{};  // zero at start; the real RAM's contents are undefined
+    std::array<Controller, 2> controllers_{};
     std::uint8_t data_bus_ = 0;
 };
 
