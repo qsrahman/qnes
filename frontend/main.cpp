@@ -110,30 +110,9 @@ wxString help_text() {
         "  A game with battery RAM keeps it in a .sav file beside the ROM,\n"
         "  saved when you open another ROM, quit, and every minute.\n"
         "  A saved state is a .stateN file beside the ROM, N the slot, 1 to 10.\n"
-        "  Boards: mappers 0, 1, 2, 3, 4, 7 and 66.\n";
+        "  Boards: mappers ";
+    text += qnes::supported_mappers() + ".\n";
     return text;
-}
-
-/* What the board is called, for the status bar. */
-const char* board_name(int mapper) {
-    switch (mapper) {
-    case 0:
-        return "NROM";
-    case 1:
-        return "MMC1";
-    case 2:
-        return "UxROM";
-    case 3:
-        return "CNROM";
-    case 4:
-        return "MMC3";
-    case 7:
-        return "AxROM";
-    case 66:
-        return "GxROM";
-    default:
-        return "?";
-    }
 }
 
 /* How the picture is laid out in the window. */
@@ -540,8 +519,8 @@ public:
         if (!board) {
             return fail(wxString::Format(
                 "%s uses mapper %d, or a size of one, that qnes does not run yet.\n\n"
-                "It runs mappers 0, 1, 2, 3, 4, 7 and 66.",
-                name, mapper));
+                "It runs mappers %s.",
+                name, mapper, qnes::supported_mappers()));
         }
         save_resume();  // of the game being left
         save_battery();
@@ -556,7 +535,7 @@ public:
         rom_ = wxFileName(path);
         rom_.MakeAbsolute();
         update_slot_labels();
-        idle_text_ = wxString::Format("%s - %s (mapper %d)", name, board_name(mapper), mapper);
+        idle_text_ = wxString::Format("%s - %s (mapper %d)", name, qnes::board_name(static_cast<unsigned>(mapper)), mapper);
         SetTitle("qnes - " + name);
         wxFileName absolute(path);
 

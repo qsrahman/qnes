@@ -38,9 +38,12 @@ int main(int argc, char** argv) {
         std::fputs("cannot read the ROM as an iNES image\n", stderr);
         return 2;
     }
+    const unsigned mapper = cart.mapper;
     auto board = qnes::make_mapper(std::move(cart));
+
     if (!board) {
-        std::fputs("the ROM needs a board this does not have\n", stderr);
+        std::fprintf(stderr, "the ROM needs a board this does not have (mapper %u; it has %s)\n",
+                     mapper, qnes::supported_mappers().c_str());
         return 2;
     }
 

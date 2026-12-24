@@ -1,4 +1,5 @@
 /* Mappers 2, 3, 7 and 66. */
+#include <board.h>
 #include <discrete.h>
 #include <state.h>
 
@@ -8,28 +9,11 @@ namespace qnes {
 
 namespace {
 
-constexpr std::uint16_t prg_start = 0x8000;
-constexpr std::size_t prg_16k = 16384;
-constexpr std::size_t prg_32k = 32768;
-constexpr std::size_t chr_size = 8192;
+using namespace board;
 
 /* A CHR that is 8 KB of ROM, or has none and is RAM; the other board sizes are refused. */
 bool chr_is_8k(const Cartridge& cart) {
-    return cart.chr_ram ? cart.chr.empty() : cart.chr.size() == chr_size;
-}
-
-std::uint8_t chr_read(const Cartridge& cart, const std::array<std::uint8_t, 8192>& ram,
-                      std::uint16_t address) {
-    const std::size_t index = address & (chr_size - 1);
-
-    return cart.chr_ram ? ram[index] : cart.chr[index];
-}
-
-void chr_write(const Cartridge& cart, std::array<std::uint8_t, 8192>& ram, std::uint16_t address,
-               std::uint8_t value) {
-    if (cart.chr_ram) {
-        ram[address & (chr_size - 1)] = value;
-    }
+    return cart.chr_ram ? cart.chr.empty() : cart.chr.size() == chr_8k;
 }
 
 }  // namespace
@@ -60,11 +44,11 @@ void Uxrom::cpu_write(std::uint16_t address, std::uint8_t value) {
 }
 
 std::uint8_t Uxrom::ppu_read(std::uint16_t address) {
-    return chr_read(cart_, chr_ram_, address);
+    return chr_byte(cart_, chr_ram_, address & (chr_8k - 1));
 }
 
 void Uxrom::ppu_write(std::uint16_t address, std::uint8_t value) {
-    chr_write(cart_, chr_ram_, address, value);
+    chr_store(cart_, chr_ram_, address & (chr_8k - 1), value);
 }
 
 std::unique_ptr<Cnrom> Cnrom::create(Cartridge cart) {
@@ -87,12 +71,12 @@ std::optional<std::uint8_t> Cnrom::cpu_read(std::uint16_t address) {
 
 void Cnrom::cpu_write(std::uint16_t address, std::uint8_t value) {
     if (address >= prg_start) {
-        bank_ = value % (cart_.chr.size() / chr_size);
+        bank_ = value % (cart_.chr.size() / chr_8k);
     }
 }
 
 std::uint8_t Cnrom::ppu_read(std::uint16_t address) {
-    return cart_.chr[bank_ * chr_size + (address & (chr_size - 1))];
+    return cart_.chr[bank_ * chr_8k + (address & (chr_8k - 1))];
 }
 
 std::unique_ptr<Axrom> Axrom::create(Cartridge cart) {
@@ -120,16 +104,16 @@ void Axrom::cpu_write(std::uint16_t address, std::uint8_t value) {
 }
 
 std::uint8_t Axrom::ppu_read(std::uint16_t address) {
-    return chr_read(cart_, chr_ram_, address);
+    return chr_byte(cart_, chr_ram_, address & (chr_8k - 1));
 }
 
 void Axrom::ppu_write(std::uint16_t address, std::uint8_t value) {
-    chr_write(cart_, chr_ram_, address, value);
+    chr_store(cart_, chr_ram_, address & (chr_8k - 1), value);
 }
 
 std::unique_ptr<Gxrom> Gxrom::create(Cartridge cart) {
     if (cart.mapper != 66 || cart.prg.empty() || cart.prg.size() % prg_32k != 0 || cart.chr_ram ||
-        cart.chr.empty() || cart.chr.size() % chr_size != 0) {
+        cart.chr.empty() || cart.chr.size() % chr_8k != 0) {
         return nullptr;
     }
     return std::unique_ptr<Gxrom>(new Gxrom(std::move(cart)));
@@ -147,12 +131,12 @@ std::optional<std::uint8_t> Gxrom::cpu_read(std::uint16_t address) {
 void Gxrom::cpu_write(std::uint16_t address, std::uint8_t value) {
     if (address >= prg_start) {
         prg_bank_ = ((value >> 4) & 0x03U) % (cart_.prg.size() / prg_32k);
-        chr_bank_ = (value & 0x03U) % (cart_.chr.size() / chr_size);
+        chr_bank_ = (value & 0x03U) % (cart_.chr.size() / chr_8k);
     }
 }
 
 std::uint8_t Gxrom::ppu_read(std::uint16_t address) {
-    return cart_.chr[chr_bank_ * chr_size + (address & (chr_size - 1))];
+    return cart_.chr[chr_bank_ * chr_8k + (address & (chr_8k - 1))];
 }
 
 void Uxrom::state(StateIo& io) {
@@ -163,7 +147,7 @@ void Uxrom::state(StateIo& io) {
 
 void Cnrom::state(StateIo& io) {
     state_cartridge(io, cart_);
-    io.bounded(bank_, cart_.chr.size() / chr_size);
+    io.bounded(bank_, cart_.chr.size() / chr_8k);
 }
 
 void Axrom::state(StateIo& io) {
@@ -176,7 +160,7 @@ void Axrom::state(StateIo& io) {
 void Gxrom::state(StateIo& io) {
     state_cartridge(io, cart_);
     io.bounded(prg_bank_, cart_.prg.size() / prg_32k);
-    io.bounded(chr_bank_, cart_.chr.size() / chr_size);
+    io.bounded(chr_bank_, cart_.chr.size() / chr_8k);
 }
 
 }  // namespace qnes

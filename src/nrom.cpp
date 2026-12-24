@@ -1,4 +1,5 @@
 /* Mapper 0: https://www.nesdev.org/wiki/NROM */
+#include <board.h>
 #include <nrom.h>
 #include <state.h>
 
@@ -8,17 +9,13 @@ namespace qnes {
 
 namespace {
 
-constexpr std::uint16_t prg_ram_start = 0x6000;
-constexpr std::uint16_t prg_start = 0x8000;  // the RAM ends where the ROM starts
-constexpr std::size_t prg_16k = 16384;
-constexpr std::size_t prg_32k = 32768;
-constexpr std::size_t chr_size = 8192;
+using namespace board;
 
 }  // namespace
 
 std::unique_ptr<Nrom> Nrom::create(Cartridge cart) {
     if (cart.mapper != 0 || (cart.prg.size() != prg_16k && cart.prg.size() != prg_32k) ||
-        (!cart.chr_ram && cart.chr.size() != chr_size)) {
+        (!cart.chr_ram && cart.chr.size() != chr_8k)) {
         return nullptr;
     }
     // make_unique cannot reach the private constructor.
@@ -46,15 +43,11 @@ void Nrom::cpu_write(std::uint16_t address, std::uint8_t value) {
 }
 
 std::uint8_t Nrom::ppu_read(std::uint16_t address) {
-    const std::size_t index = address & (chr_size - 1);
-
-    return cart_.chr_ram ? chr_ram_[index] : cart_.chr[index];
+    return chr_byte(cart_, chr_ram_, address & (chr_8k - 1));
 }
 
 void Nrom::ppu_write(std::uint16_t address, std::uint8_t value) {
-    if (cart_.chr_ram) {
-        chr_ram_[address & (chr_size - 1)] = value;
-    }
+    chr_store(cart_, chr_ram_, address & (chr_8k - 1), value);
 }
 
 Mirroring Nrom::mirroring() const {

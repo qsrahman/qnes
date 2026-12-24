@@ -21,7 +21,8 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/observer.h` | `Observer`, what a debugger gives the console to call: `BusAccess` for each access that reaches the bus (and which `Master` made it) and `CycleEvent` at the end of each cycle |
 | `include/debugger.h`, `src/debugger.cpp` | `Debugger`, an `Observer` with breakpoints, watchpoints and a per-cycle trace callback |
 | `include/state.h`, `src/state.cpp` | `StateIo`, which saves or loads a component's fields, the state file's frame (header, length, CRC-32), and the cartridge check |
-| `include/mapper.h`, `src/mapper.cpp` | `Mapper`, the interface of a cartridge board, and `make_mapper`, which picks the board by mapper number |
+| `include/mapper.h`, `src/mapper.cpp` | `Mapper`, the interface of a cartridge board, and the table of boards (number, name, `create`) behind `make_mapper`, `board_name` and `supported_mappers` |
+| `include/board.h` | What the boards share: the memory sizes and addresses, `chr_byte` and `chr_store` (CHR that is ROM or RAM), and `battery_ram` and `load_battery_ram`; header only, used by the board sources |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
 | `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter |
@@ -40,7 +41,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu_background.cpp` | The background: whole frames against a reference lookup, and the dots at which `v` steps |
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
-| `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
+| `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface, and the table of boards |
 | `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
@@ -531,9 +532,10 @@ write elsewhere does not make the next one ignored.
 
 ### The latch boards (`discrete.h`)
 
-`make_mapper(cart)` switches on `cart.mapper` (0, 2, 3, 7, 66) and calls that board's `create`, which like
-`Nrom::create` returns null for sizes the board never had; `qnes_dump` and the window use it, so
-they run any of these. Each board has one register, written by any write to `$8000`-`$FFFF`, no PRG
+`make_mapper(cart)` finds `cart.mapper` in the table in `mapper.cpp`, the one list of boards (it also
+gives the names and the numbers the window and `qnes_dump` show), and calls that board's `create`,
+which like `Nrom::create` returns null for sizes the board never had; `qnes_dump` and the window use
+it, so they run any of these. A new board is a line in that table. Each board has one register, written by any write to `$8000`-`$FFFF`, no PRG
 RAM (reads below `$8000` are open bus) and no bus conflicts (the class comment says why). A bank
 number past the ROM wraps with `%`, and every board starts on bank 0; neither is given on the wiki.
 - `Uxrom`: `bank_` (16 KB) shows at `$8000`-`$BFFF`; `$C000`-`$FFFF` is always the last bank. CHR is
@@ -990,6 +992,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `chr_without_inversion_puts_the_2k_banks_low_and_the_1k_banks_high` | R0-R5 at their windows, the low bit of R1 ignored |
 | `chr_inversion_swaps_the_halves` | The same registers at the other halves |
 | `chr_ram_is_8k_and_keeps_writes` | CHR RAM |
+| `chr_ram_is_banked_in_eight_1k_banks` | R2 = 5 writes a byte that R2 = 1 does not see; 13 wraps to 5 |
 | `a000_sets_the_mirroring_unless_the_board_is_four_screen` | 0 horizontal, 1 vertical; four-screen stays |
 | `prg_ram_has_an_enable_and_a_write_protect_bit` | `$A001`: write protect, disable (open bus), re-enable |
 | `a_board_with_a_battery_saves_and_loads_its_ram` | `save_ram`/`load_ram` with and without the flag |
@@ -1008,6 +1011,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_2006_write_that_raises_a12_clocks_the_counter` | The address `$1000` put on the bus by `$2006` |
 | `mmc3_refuses_other_images` | Another mapper, 8 KB of PRG; CHR RAM accepted |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
+| `the_board_table_names_every_board_and_only_those` | 7 numbers have a name (0, 1, 2, 3, 4, 7, 66), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7 and 66" |
 | `state_io_gives_back_what_it_was_given` | Integers of three widths, bools and an array written and read back; little-endian bytes |
 | `a_reader_fails_when_short_or_when_a_value_is_out_of_range` | Too few bytes, leftovers (`done`), a bound, a bool of 2 and an enumeration out of range |
 | `a_state_file_is_a_header_and_a_payload_that_must_be_whole` | A flipped bit anywhere in the header or the payload, an extra byte, a missing one, a short file: all refused |

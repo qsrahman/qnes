@@ -1,20 +1,18 @@
 /* Mapper 1: https://www.nesdev.org/wiki/MMC1 */
+#include <board.h>
 #include <mmc1.h>
 #include <state.h>
 
-#include <algorithm>
 #include <utility>
 
 namespace qnes {
 
 namespace {
 
-constexpr std::uint16_t prg_ram_start = 0x6000;
-constexpr std::uint16_t prg_start = 0x8000;
-constexpr std::size_t prg_16k = 16384;
+using namespace board;
+
 constexpr std::size_t prg_256k = 262144;
 constexpr std::size_t prg_512k = 524288;
-constexpr std::size_t chr_4k = 4096;
 
 }  // namespace
 
@@ -114,30 +112,19 @@ std::size_t Mmc1::chr_index(std::uint16_t address) const {
 }
 
 std::uint8_t Mmc1::ppu_read(std::uint16_t address) {
-    const std::size_t index = chr_index(address & 0x1FFFU);
-
-    return cart_.chr_ram ? chr_ram_[index] : cart_.chr[index];
+    return chr_byte(cart_, chr_ram_, chr_index(address & 0x1FFFU));
 }
 
 void Mmc1::ppu_write(std::uint16_t address, std::uint8_t value) {
-    if (cart_.chr_ram) {
-        chr_ram_[chr_index(address & 0x1FFFU)] = value;
-    }
+    chr_store(cart_, chr_ram_, chr_index(address & 0x1FFFU), value);
 }
 
 std::vector<std::uint8_t> Mmc1::save_ram() const {
-    if (!cart_.battery) {
-        return {};
-    }
-    return std::vector<std::uint8_t>(prg_ram_.begin(), prg_ram_.end());
+    return battery_ram(cart_, prg_ram_);
 }
 
 bool Mmc1::load_ram(const std::vector<std::uint8_t>& bytes) {
-    if (!cart_.battery || bytes.size() != prg_ram_.size()) {
-        return false;
-    }
-    std::copy(bytes.begin(), bytes.end(), prg_ram_.begin());
-    return true;
+    return load_battery_ram(cart_, prg_ram_, bytes);
 }
 
 Mirroring Mmc1::mirroring() const {

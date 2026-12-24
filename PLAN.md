@@ -139,7 +139,9 @@ the rest; the numbers stay as they are.
 - [x] **8.4 — Battery RAM persistence** through caller-supplied load and save of the bytes. Only
   `Mmc1` has any yet (MMC3 and NROM with a battery would add theirs); the window keeps `game.sav`.
 - [ ] **8.5 — More boards.** `make_mapper` refuses any mapper but 0, 1, 2, 3, 4, 7 and 66, and a
-  window shows "uses mapper N, or a size of one, that qnes does not run yet". Of the 33 ROMs in
+  window shows "uses mapper N, or a size of one, that qnes does not run yet". A new board is a
+  line in the table in `mapper.cpp` (the window and `qnes_dump` take its names and the list of
+  numbers from there) and uses the helpers of `board.h`. Of the 33 ROMs in
   `roms/` two were still refused after mapper 66, needing two boards:
   - **Mapper 66 (GxROM): done.** `Gxrom` in `discrete.h`, from the wiki's GxROM page: the register
     `xxPP xxCC` at `$8000`-`$FFFF`, bits 4-5 a 32 KB PRG bank and bits 0-1 an 8 KB CHR ROM bank,

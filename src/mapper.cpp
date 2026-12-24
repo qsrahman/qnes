@@ -9,25 +9,55 @@
 
 namespace qnes {
 
+namespace {
+
+template <class Board>
+std::unique_ptr<Mapper> make(Cartridge cart) {
+    return Board::create(std::move(cart));
+}
+
+/* Every board there is, in the order of its number: the one place that lists them. */
+struct Entry {
+    unsigned mapper;
+    const char* name;
+    std::unique_ptr<Mapper> (*create)(Cartridge);
+};
+
+constexpr Entry boards[] = {
+    {0, "NROM", make<Nrom>},   {1, "MMC1", make<Mmc1>},   {2, "UxROM", make<Uxrom>},
+    {3, "CNROM", make<Cnrom>}, {4, "MMC3", make<Mmc3>},   {7, "AxROM", make<Axrom>},
+    {66, "GxROM", make<Gxrom>},
+};
+
+}  // namespace
+
 std::unique_ptr<Mapper> make_mapper(Cartridge cart) {
-    switch (cart.mapper) {
-    case 0:
-        return Nrom::create(std::move(cart));
-    case 1:
-        return Mmc1::create(std::move(cart));
-    case 2:
-        return Uxrom::create(std::move(cart));
-    case 3:
-        return Cnrom::create(std::move(cart));
-    case 4:
-        return Mmc3::create(std::move(cart));
-    case 7:
-        return Axrom::create(std::move(cart));
-    case 66:
-        return Gxrom::create(std::move(cart));
-    default:
-        return nullptr;
+    for (const Entry& entry : boards) {
+        if (entry.mapper == cart.mapper) {
+            return entry.create(std::move(cart));
+        }
     }
+    return nullptr;
+}
+
+const char* board_name(unsigned mapper) {
+    for (const Entry& entry : boards) {
+        if (entry.mapper == mapper) {
+            return entry.name;
+        }
+    }
+    return nullptr;
+}
+
+std::string supported_mappers() {
+    constexpr std::size_t count = sizeof boards / sizeof boards[0];
+    std::string text;
+
+    for (std::size_t i = 0; i < count; ++i) {
+        text += i == 0 ? "" : i + 1 == count ? " and " : ", ";
+        text += std::to_string(boards[i].mapper);
+    }
+    return text;
 }
 
 }  // namespace qnes

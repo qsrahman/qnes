@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace qnes {
@@ -55,6 +56,11 @@ public:
 /* The board the image's mapper number names, or null when this has none like it (another mapper,
  * or sizes the board never had). */
 std::unique_ptr<Mapper> make_mapper(Cartridge cart);
+
+/* The boards `make_mapper` has, by iNES mapper number: the name of the board, or null for a number
+ * it has none for, and all the numbers as text for a message ("0, 1, 2 and 7"). */
+const char* board_name(unsigned mapper);
+std::string supported_mappers();
 
 }  // namespace qnes
 

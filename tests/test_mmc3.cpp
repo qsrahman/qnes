@@ -171,6 +171,20 @@ TEST(chr_ram_is_8k_and_keeps_writes) {
     return true;
 }
 
+/* The 8 KB of RAM is eight 1 KB banks: R2 names the one at $1000, and a number past 7 wraps. */
+TEST(chr_ram_is_banked_in_eight_1k_banks) {
+    auto m = board(32, 0);
+
+    CHECK(m != nullptr);
+    set_bank(*m, 2, 5);
+    m->ppu_write(0x1000, 0x5A);
+    set_bank(*m, 2, 1);
+    CHECK(m->ppu_read(0x1000) == 0);
+    set_bank(*m, 2, 13);  // 13 wraps to 5
+    CHECK(m->ppu_read(0x1000) == 0x5A);
+    return true;
+}
+
 TEST(a000_sets_the_mirroring_unless_the_board_is_four_screen) {
     auto m = board();
     Cartridge four = cartridge(32, 64);

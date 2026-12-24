@@ -1,19 +1,15 @@
 /* Mapper 4: https://www.nesdev.org/wiki/MMC3 */
+#include <board.h>
 #include <mmc3.h>
 #include <state.h>
 
-#include <algorithm>
 #include <utility>
 
 namespace qnes {
 
 namespace {
 
-constexpr std::uint16_t prg_ram_start = 0x6000;
-constexpr std::uint16_t prg_start = 0x8000;
-constexpr std::size_t prg_8k = 8192;
-constexpr std::size_t chr_1k = 1024;
-constexpr std::size_t chr_ram_size = 8192;
+using namespace board;
 
 }  // namespace
 
@@ -103,7 +99,7 @@ void Mmc3::cpu_write(std::uint16_t address, std::uint8_t value) {
 }
 
 std::size_t Mmc3::chr_index(std::uint16_t address) const {
-    const std::size_t size = cart_.chr_ram ? chr_ram_size : cart_.chr.size();
+    const std::size_t size = cart_.chr_ram ? chr_8k : cart_.chr.size();
     const std::size_t banks = size / chr_1k;
     const unsigned slot = (address >> 10) & 7U;  // the eight 1 KB windows
     /* With the inversion bit the two halves of the pattern space trade their bank registers. */
@@ -119,15 +115,11 @@ std::size_t Mmc3::chr_index(std::uint16_t address) const {
 }
 
 std::uint8_t Mmc3::ppu_read(std::uint16_t address) {
-    const std::size_t index = chr_index(address & 0x1FFFU);
-
-    return cart_.chr_ram ? chr_ram_[index] : cart_.chr[index];
+    return chr_byte(cart_, chr_ram_, chr_index(address & 0x1FFFU));
 }
 
 void Mmc3::ppu_write(std::uint16_t address, std::uint8_t value) {
-    if (cart_.chr_ram) {
-        chr_ram_[chr_index(address & 0x1FFFU)] = value;
-    }
+    chr_store(cart_, chr_ram_, chr_index(address & 0x1FFFU), value);
 }
 
 void Mmc3::ppu_address(std::uint16_t address, std::uint64_t dot) {
@@ -155,18 +147,11 @@ void Mmc3::clock_counter() {
 }
 
 std::vector<std::uint8_t> Mmc3::save_ram() const {
-    if (!cart_.battery) {
-        return {};
-    }
-    return std::vector<std::uint8_t>(prg_ram_.begin(), prg_ram_.end());
+    return battery_ram(cart_, prg_ram_);
 }
 
 bool Mmc3::load_ram(const std::vector<std::uint8_t>& bytes) {
-    if (!cart_.battery || bytes.size() != prg_ram_.size()) {
-        return false;
-    }
-    std::copy(bytes.begin(), bytes.end(), prg_ram_.begin());
-    return true;
+    return load_battery_ram(cart_, prg_ram_, bytes);
 }
 
 void Mmc3::state(StateIo& io) {
