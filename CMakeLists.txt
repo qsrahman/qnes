@@ -43,6 +43,7 @@ add_library(qnes_core STATIC
     src/cpu_bus.cpp
     src/console.cpp
     src/ppu.cpp
+    src/palette.cpp
 )
 target_compile_features(qnes_core PUBLIC cxx_std_17)
 target_include_directories(qnes_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
@@ -64,6 +65,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_ppu_sprites.cpp
         tests/test_ppu_mirroring.cpp
         tests/test_mapper.cpp
+        tests/test_palette.cpp
     )
     target_compile_options(qnes_tests PRIVATE ${QNES_WARNING_FLAGS})
     target_link_libraries(qnes_tests PRIVATE qnes_core)

@@ -193,7 +193,7 @@ TEST(with_rendering_off_the_frame_is_the_backdrop_and_v_stays) {
         ppu.tick();
     }
     CHECK(ppu.v() == 0x1234);
-    for (const std::uint8_t pixel : ppu.frame()) {
+    for (const std::uint16_t pixel : ppu.frame()) {
         CHECK(pixel == scene.palette[0]);
     }
     return true;
@@ -327,7 +327,7 @@ TEST(the_leftmost_8_pixels_are_hidden_unless_mask_bit_1_shows_them) {
 
 /* A frame of one color: the first pixel and the last are the same, and so is everything between. */
 bool all_pixels_are(const Ppu& ppu, std::uint8_t color) {
-    for (const std::uint8_t pixel : ppu.frame()) {
+    for (const std::uint16_t pixel : ppu.frame()) {
         if (pixel != color) {
             return false;
         }

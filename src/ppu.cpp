@@ -1,5 +1,7 @@
 #include <ppu.h>
 
+#include <palette.h>
+
 namespace qnes {
 
 namespace {
@@ -19,6 +21,7 @@ constexpr unsigned data = 7;
 constexpr std::uint8_t nmi_enable = 0x80;  // $2000 bit 7
 constexpr std::uint8_t increment_by_32 = 0x04;  // $2000 bit 2
 constexpr std::uint8_t background_table = 0x10;  // $2000 bit 4: the background's pattern table
+constexpr std::uint8_t greyscale = 0x01;             // $2001 bit 0
 constexpr std::uint8_t show_left_background = 0x02;  // $2001 bit 1: in the leftmost 8 pixels
 constexpr std::uint8_t show_left_sprites = 0x04;     // $2001 bit 2
 constexpr std::uint8_t show_background = 0x08;       // $2001 bit 3
@@ -388,7 +391,7 @@ void Ppu::draw_pixel() {
         if (address >= 0x3F00) {
             color = palette_[palette_index(address)];
         }
-        frame_[scanline_ * frame_width + x] = color;
+        store_pixel(x, color);
         return;
     }
     unsigned background = 0;
@@ -433,7 +436,23 @@ void Ppu::draw_pixel() {
 
         color = palette_[palette_index(static_cast<std::uint16_t>(entry))];
     }
-    frame_[scanline_ * frame_width + x] = color;
+    store_pixel(x, color);
+}
+
+/* Greyscale (`$2001` bit 0) keeps only the color's column, and the emphasis bits go with the pixel,
+ * as both are read at the dot it is drawn on; the stored palette is never changed. */
+void Ppu::store_pixel(unsigned x, std::uint8_t color) {
+    if ((mask_ & greyscale) != 0) {
+        color &= 0x30;
+    }
+    frame_[scanline_ * frame_width + x] =
+        static_cast<std::uint16_t>(color | ((mask_ >> 5) << 6));
+}
+
+void Ppu::copy_rgb(std::uint32_t* out) const {
+    for (std::size_t i = 0; i < frame_.size(); ++i) {
+        out[i] = rgb(frame_[i]);
+    }
 }
 
 Mapper& Ppu::no_cartridge() {

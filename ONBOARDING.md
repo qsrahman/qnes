@@ -8,6 +8,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
+| `include/palette.h`, `src/palette.cpp` | `rgb(entry)`: the 512-entry RGB table (color number and emphasis), made from the NTSC signal |
 | `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM, address space, background and sprites |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
@@ -22,6 +23,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu_timing.cpp` | The PPU's frame timing and odd-frame skip tests |
 | `tests/test_ppu_status.cpp` | The PPU's `$2000`-`$2002` registers, the vblank flag and race, and the NMI pin tests |
 | `tests/test_ppu_ports.cpp` | The PPU's OAM, scroll, address and data port tests, and the palette |
+| `tests/test_palette.cpp` | The RGB table and how greyscale and emphasis reach the frame |
 | `tests/test_ppu_mirroring.cpp` | The PPU's nametable mirroring tests |
 | `tests/test_ppu_sprites.cpp` | The sprites: a `Rig` loading OAM, patterns and palette through the ports, whole frames against a reference, the evaluation, the overflow bug, sprite 0's hit, `$2004` while drawing |
 | `tests/test_ppu_background.cpp` | The background: whole frames against a reference lookup, and the dots at which `v` steps |
@@ -164,6 +166,18 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   the layouts come from its iNES page's wiring: bit 0 set wires CIRAM A10 to PPU A10, which is
   vertical.) A mapper's change of arrangement moves the wiring and leaves the memory as it is.
 
+### `rgb` (`src/palette.cpp`)
+
+The wiki gives no RGB table for the 2C02, so the table is computed once, on first use, from the
+NTSC video page's numbers. A pixel is 12 samples of the signal: the terminated voltage levels of
+its luma column (low and high), a hue that is high for 6 of 12 samples at the phase of its number
+(hue 0 always high, 13 always low, 14 and 15 the level of `$1D`). The samples are summed into Y, U
+and V (levels normalized between `$0F`'s voltage and `$20`'s, chroma times 2) and converted with the
+page's YUV-to-RGB constants. Emphasis swaps the samples where the wave of `$C` (red bit), `$4`
+(green) or `$8` (blue) is high to the page's attenuated levels. No gamma, and the same table for
+every `$2001` bit order: PAL's swap of red and green is not done. The whole of it is one profile
+(the page's own example code, which other palettes' black levels and saturations differ from).
+
 Sprites (`evaluate_sprites`, `fetch_sprite` and `draw_pixel`; the wiki's sprite evaluation page).
 With rendering on, on each visible line:
 - Dots 1-64 write `$FF` into the 32-byte `secondary_oam`, one byte per 2 dots. From dot 65 an odd
@@ -217,8 +231,10 @@ With rendering on, on each visible line:
   tile right (`increment_coarse_x`) after each pattern high fetch (dot 8, 16, ...), down one row at
   dot 256 (`increment_y`, with its wrap at row 29 and at 31), takes `t`'s horizontal bits at dot 257,
   and on the pre-render line `t`'s vertical bits on every dot from 280 to 304. A line therefore
-  starts with `v` two tiles on, the two prefetched. `frame()` holds the NES color number (0-63) of
-  each pixel, drawn at its own dot. A pixel is palette entry 0, the backdrop, where the background
+  starts with `v` two tiles on, the two prefetched. `frame()` holds, for each pixel drawn at its own
+  dot, the NES color number (0-63) with the `$2001` emphasis bits above it (bits 8-6), and the number
+  is ANDed with `$30` if bit 0 (greyscale) was set at that dot (`store_pixel`); `copy_rgb(out)`
+  turns the frame into `0x00RRGGBB` pixels in a buffer the caller owns. A pixel is palette entry 0, the backdrop, where the background
   is off (`$2001` bit 3 clear) and in the leftmost 8 pixels unless `$2001` bit 1 shows them. With
   both bits 3 and 4 clear, v does not step or copy, and a pixel is the palette entry v points at
   when its low 14 bits are in `$3F00`-`$3FFF` (the sprite backdrops mirrored), else the backdrop.
@@ -404,6 +420,16 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `only_sprite_zero_makes_the_hit` | Sprite 1 on the same pixels |
 | `the_hit_stays_until_the_pre_render_line_and_a_read_does_not_clear_it` | Flag at dot 102, kept at pre-render dot 0, cleared at dot 1 |
 | `oam_data_during_rendering` | `$FF` on dot 30, the byte on dot 100, a write ignored, `oam_addr` 0 at dot 300, normal in vblank |
+| `the_greys_have_equal_channels_and_rise_with_the_column` | `$00`-`$30` have R = G = B, rise, and `$20` = `$30` = white |
+| `black_is_black_in_every_column_e_and_f_and_below_black_clips` | `$xE`, `$xF`, `$0D` and `$1D` are `000000` |
+| `the_hues_are_where_the_nes_has_them` | Blue, red, green, cyan and yellow hues have the dominant channels they should |
+| `the_table_keeps_this_profiles_values` | Ten pinned entries of this generator, to see a constant change |
+| `the_index_wraps_at_512` | `rgb(entry + 512)` is `rgb(entry)` |
+| `emphasis_darkens_the_others_and_leaves_columns_e_and_f_alone` | Single bits only lower the other channels, all three lower every one, `$xE`/`$xF` unchanged |
+| `each_emphasis_bit_raises_its_own_color_over_the_others` | The tinted grey leads in the bit's color |
+| `greyscale_keeps_the_column_of_the_color_and_leaves_the_palette` | Frame pixel `$2A` becomes `$20`, `$16` `$10`, `$0F` `$00` |
+| `emphasis_bits_go_with_the_pixel_above_the_color` | `$2001` bits 5-7 land in frame bits 6-8 |
+| `copy_rgb_fills_the_callers_buffer_from_the_frame` | A whole frame of one emphasized backdrop color |
 | `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
 | `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
 | `the_single_screen_boards_use_different_tables` | Low and high are separate tables; each shows all four addresses |

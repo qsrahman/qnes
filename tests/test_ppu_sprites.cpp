@@ -305,7 +305,7 @@ struct Scene : Rig {
         tile(0, 4, 0x01, 0x01);  // color 3 on its last column only
     }
 
-    std::uint8_t pixel(unsigned x, unsigned y) const {
+    std::uint16_t pixel(unsigned x, unsigned y) const {
         return ppu.frame()[y * Ppu::frame_width + x];
     }
 };

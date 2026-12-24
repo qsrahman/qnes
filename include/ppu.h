@@ -81,12 +81,16 @@ public:
     const std::array<std::uint8_t, 32>& secondary_oam() const { return secondary_oam_; }
 
     /*
-     * The picture so far, row by row: the NES color (0-63, the palette's own number) of each pixel
-     * drawn on its dot, so a line is complete after dot 256 and the frame after line 239. Where the
-     * background is off the pixel is the backdrop, palette entry 0. Turning these numbers into RGB
-     * and a buffer the caller owns is PLAN.md, step 4.4.
+     * The picture so far, row by row: for each pixel drawn on its dot, so a line is complete after
+     * dot 256 and the frame after line 239, the NES color (0-63, the palette's own number, ANDed
+     * with $30 if $2001 bit 0 was set) with the emphasis bits ($2001 bits 7-5) above it as bits
+     * 8-6, which is an entry of `rgb` (palette.h). Where the background is off the pixel is the
+     * backdrop, palette entry 0.
      */
-    const std::array<std::uint8_t, frame_width * frame_height>& frame() const { return frame_; }
+    const std::array<std::uint16_t, frame_width * frame_height>& frame() const { return frame_; }
+
+    /* The picture as 0x00RRGGBB pixels, into the caller's buffer of frame_width * frame_height. */
+    void copy_rgb(std::uint32_t* out) const;
 
     /*
      * The NMI pin the CPU is wired to: true while the vblank flag and $2000 bit 7 are both set, so
@@ -113,6 +117,7 @@ private:
     void shift_background();
     void reload_background();
     void draw_pixel();
+    void store_pixel(unsigned x, std::uint8_t color);
     void evaluate_sprites();
     void fetch_sprite();
     bool in_sprite_range(std::uint8_t y) const;
@@ -151,7 +156,7 @@ private:
     std::uint16_t pattern_high_ = 0;
     std::uint16_t attribute_low_ = 0;
     std::uint16_t attribute_high_ = 0;
-    std::array<std::uint8_t, frame_width * frame_height> frame_{};
+    std::array<std::uint16_t, frame_width * frame_height> frame_{};
 
     /* Sprites. The evaluation of a line fills secondary_oam_ (eval_* is where it has got to), the
      * fetches of the same line turn it into the sprite_* slots, and those are drawn on the next. */
