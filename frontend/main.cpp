@@ -1,8 +1,8 @@
 /*
- * The window frontend: File > Open a ROM and the picture is drawn, scaled by a whole number with
- * nearest-neighbor, with the console run at the NTSC frame rate from a timer, and its sound played
- * through miniaudio (audio.h). The core knows nothing of wxWidgets or miniaudio; this gives it a
- * ROM and takes its frame buffer and samples.
+ * The window frontend: File > Open a ROM (or drop one on the window) and the picture is drawn,
+ * scaled by a whole number or fitted to the window, with the console run at the NTSC frame rate
+ * from a timer, and its sound played through miniaudio (audio.h). The core knows nothing of
+ * wxWidgets or miniaudio; this gives it a ROM and takes its frame buffer and samples.
  */
 #include <console.h>
 #include <controller.h>
@@ -11,12 +11,17 @@
 #include <qnes.h>
 
 #include <wx/aboutdlg.h>
+#include <wx/config.h>
+#include <wx/dnd.h>
 #include <wx/file.h>
+#include <wx/filehistory.h>
 #include <wx/filename.h>
 #include <wx/wx.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string_view>
 #include <vector>
@@ -34,9 +39,17 @@ constexpr int timer_milliseconds = 8;  // finer than a frame, so the pacing foll
 constexpr int max_frames_per_tick = 4;  // when behind, drop frames rather than spiral
 constexpr int initial_scale = 3;
 constexpr int max_scale = 4;
+constexpr int recent_roms = 8;
+constexpr long message_milliseconds = 4000;
+/* The NES's pixels are 8:7 wide on a television, which "correct pixel aspect" stretches by. */
+constexpr double pixel_aspect = 8.0 / 7.0;
 
 constexpr int width = static_cast<int>(qnes::Ppu::frame_width);
 constexpr int height = static_cast<int>(qnes::Ppu::frame_height);
+
+/* The volume steps of the Machine menu, in percent. */
+constexpr int volumes[] = {100, 75, 50, 25};
+constexpr int volume_count = static_cast<int>(sizeof volumes / sizeof volumes[0]);
 
 /* The keyboard's controller bindings: the Keypad is built from this, and so is the help text. */
 struct Control {
@@ -74,20 +87,56 @@ wxString help_text() {
     }
     text +=
         "\nShortcuts (Cmd on a Mac, Ctrl elsewhere)\n\n"
-        "  Cmd+O          Open a ROM\n"
+        "  Cmd+O          Open a ROM (or drop a .nes file on the window)\n"
+        "  Cmd+W          Close the ROM\n"
         "  Cmd+P          Pause or resume\n"
         "  Cmd+R          Reset the console\n"
+        "  F5 / F7        Save / load the game's state\n"
+        "  Cmd+M          Mute or unmute\n"
         "  Cmd+1 .. 4     Window size, 1x to 4x\n"
+#ifdef __WXOSX__
+        "  Ctrl+Cmd+F     Full screen (Esc leaves it)\n"
+#else
+        "  F11            Full screen (Esc leaves it)\n"
+#endif
         "  Cmd+Q          Quit\n"
         "  F1             This help\n"
         "\nNotes\n\n"
         "  A game with battery RAM keeps it in a .sav file beside the ROM,\n"
         "  saved when you open another ROM, quit, and every minute.\n"
-        "  Boards: mappers 0, 1, 2, 3, 4 and 7. There is no sound yet.\n";
+        "  A saved state is a .state file beside the ROM, one per game.\n"
+        "  Boards: mappers 0, 1, 2, 3, 4 and 7.\n";
     return text;
 }
 
-/* Draws the RGB bytes it is given, as large as fits in whole multiples, centered. */
+/* What the board is called, for the status bar. */
+const char* board_name(int mapper) {
+    switch (mapper) {
+    case 0:
+        return "NROM";
+    case 1:
+        return "MMC1";
+    case 2:
+        return "UxROM";
+    case 3:
+        return "CNROM";
+    case 4:
+        return "MMC3";
+    case 7:
+        return "AxROM";
+    default:
+        return "?";
+    }
+}
+
+/* How the picture is laid out in the window. */
+struct ViewOptions {
+    bool fit = false;     // as large as the window allows, not just in whole multiples
+    bool aspect = false;  // the width stretched to the television's 8:7 pixels
+    bool smooth = false;  // filtered when scaled, not nearest-neighbor
+};
+
+/* Draws the RGB bytes it is given, centered, or a few lines of text while there is no game. */
 class Screen : public wxPanel {
 public:
     explicit Screen(wxWindow* parent) : wxPanel(parent), rgb_(width * height * 3, 0) {
@@ -107,23 +156,102 @@ public:
             rgb_[i * 3 + 1] = static_cast<unsigned char>(pixels[i] >> 8);
             rgb_[i * 3 + 2] = static_cast<unsigned char>(pixels[i]);
         }
+        hint_.clear();
         Refresh(false);
+    }
+
+    /* Black with these lines of text, the first as a title; for when there is no game. */
+    void show_hint(std::vector<wxString> lines) {
+        std::fill(rgb_.begin(), rgb_.end(), 0);
+        hint_ = std::move(lines);
+        Refresh(false);
+    }
+
+    void set_options(const ViewOptions& options) {
+        options_ = options;
+        Refresh(false);
+    }
+
+    /* The client size that shows the picture at this whole multiple. */
+    static wxSize size_for(int scale, const ViewOptions& options) {
+        const double stretch = options.aspect ? pixel_aspect : 1.0;
+
+        return wxSize(static_cast<int>(std::lround(width * scale * stretch)), height * scale);
     }
 
 private:
     void on_paint(wxPaintEvent&) {
         wxPaintDC dc(this);
         const wxSize area = GetClientSize();
-        const int scale = std::max(1, std::min(area.x / width, area.y / height));
-        wxImage image(width, height, rgb_.data(), true);  // static: it points into rgb_
 
         dc.SetBackground(*wxBLACK_BRUSH);
         dc.Clear();
-        dc.DrawBitmap(wxBitmap(image.Scale(width * scale, height * scale, wxIMAGE_QUALITY_NEAREST)),
-                      (area.x - width * scale) / 2, (area.y - height * scale) / 2);
+        if (!hint_.empty()) {
+            draw_hint(dc, area);
+            return;
+        }
+        const double stretch = options_.aspect ? pixel_aspect : 1.0;
+        const double natural_width = width * stretch;
+        wxSize size;
+
+        if (options_.fit) {
+            const double scale = std::min(area.x / natural_width, area.y / double(height));
+
+            size = wxSize(std::max(1, static_cast<int>(std::lround(natural_width * scale))),
+                          std::max(1, static_cast<int>(std::lround(height * scale))));
+        } else {
+            const int scale =
+                std::max(1, std::min(static_cast<int>(area.x / natural_width), area.y / height));
+
+            size = size_for(scale, options_);
+        }
+        wxImage image(width, height, rgb_.data(), true);  // static: it points into rgb_
+
+        dc.DrawBitmap(wxBitmap(image.Scale(size.x, size.y,
+                                           options_.smooth ? wxIMAGE_QUALITY_BILINEAR
+                                                           : wxIMAGE_QUALITY_NEAREST)),
+                      (area.x - size.x) / 2, (area.y - size.y) / 2);
+    }
+
+    void draw_hint(wxDC& dc, const wxSize& area) {
+        const wxFont body = GetFont();
+        const wxFont title = body.Scaled(2.2F).Bold();
+        int total = 0;
+        std::vector<int> heights;
+
+        for (std::size_t i = 0; i < hint_.size(); ++i) {
+            dc.SetFont(i == 0 ? title : body);
+            const wxSize extent = dc.GetTextExtent(hint_[i].empty() ? wxString("M") : hint_[i]);
+
+            heights.push_back(extent.y + (i == 0 ? 12 : 4));
+            total += heights.back();
+        }
+        int y = (area.y - total) / 2;
+
+        for (std::size_t i = 0; i < hint_.size(); ++i) {
+            dc.SetFont(i == 0 ? title : body);
+            dc.SetTextForeground(i == 0 ? wxColour(240, 240, 240) : wxColour(170, 170, 170));
+            const wxSize extent = dc.GetTextExtent(hint_[i]);
+
+            dc.DrawText(hint_[i], (area.x - extent.x) / 2, y);
+            y += heights[i];
+        }
     }
 
     std::vector<unsigned char> rgb_;
+    std::vector<wxString> hint_;
+    ViewOptions options_;
+};
+
+/* Hands the files dropped on a window to a function; true if it took one. */
+class FileDrop : public wxFileDropTarget {
+public:
+    explicit FileDrop(std::function<bool(const wxArrayString&)> take) : take_(std::move(take)) {}
+
+    bool OnDropFiles(wxCoord, wxCoord, const wxArrayString& names) override { return take_(names); }
+
+private:
+    std::function<bool(const wxArrayString&)> take_;
 };
 
 }  // namespace
@@ -134,23 +262,71 @@ public:
         : wxFrame(nullptr, wxID_ANY, "qnes"),
           screen_(new Screen(this)),
           timer_(this),
-          keypad_(bindings()) {
+          keypad_(bindings()),
+          history_(recent_roms) {
+        wxConfigBase* config = wxConfigBase::Get();
+
+        options_.fit = config->ReadBool("/View/Fit", false);
+        options_.aspect = config->ReadBool("/View/Aspect", false);
+        options_.smooth = config->ReadBool("/View/Smooth", false);
+        scale_ = std::clamp(static_cast<int>(config->ReadLong("/View/Scale", initial_scale)), 1,
+                            max_scale);
+        volume_ = std::clamp(static_cast<int>(config->ReadLong("/Sound/Volume", 0)), 0,
+                             volume_count - 1);
+        muted_ = config->ReadBool("/Sound/Muted", false);
+
         auto* file = new wxMenu;
+        auto* recent = new wxMenu;
 
         file->Append(wxID_OPEN, "&Open ROM...\tCtrl+O");
+        file->AppendSubMenu(recent, "Open &Recent");
+        file->Append(id_close, "&Close ROM\tCtrl+W");
         file->AppendSeparator();
         file->Append(wxID_EXIT);
+        config->SetPath("/Recent");
+        history_.Load(*config);
+        config->SetPath("/");
+        history_.UseMenu(recent);
+        history_.AddFilesToMenu();
+
         auto* machine = new wxMenu;
 
         pause_item_ = machine->AppendCheckItem(id_pause, "&Pause\tCtrl+P");
         machine->Append(id_reset, "&Reset\tCtrl+R");
+        machine->AppendSeparator();
+        machine->Append(id_save_state, "&Save state\tF5");
+        machine->Append(id_load_state, "&Load state\tF7");
+        machine->AppendSeparator();
+        mute_item_ = machine->AppendCheckItem(id_mute, "&Mute\tCtrl+M");
+        mute_item_->Check(muted_);
+        auto* volume = new wxMenu;
+
+        for (int i = 0; i < volume_count; ++i) {
+            volume->AppendRadioItem(id_volume_1 + i, wxString::Format("%d%%", volumes[i]));
+        }
+        volume->Check(id_volume_1 + volume_, true);
+        machine->AppendSubMenu(volume, "&Volume");
+
         auto* view = new wxMenu;
 
         for (int scale = 1; scale <= max_scale; ++scale) {
             view->AppendRadioItem(id_scale_1 + scale - 1,
                                   wxString::Format("%dx\tCtrl+%d", scale, scale));
         }
-        view->Check(id_scale_1 + initial_scale - 1, true);
+        view->Check(id_scale_1 + scale_ - 1, true);
+        view->AppendSeparator();
+        fit_item_ = view->AppendCheckItem(id_fit, "&Fit to window");
+        aspect_item_ = view->AppendCheckItem(id_aspect, "Correct pixel &aspect (8:7)");
+        smooth_item_ = view->AppendCheckItem(id_smooth, "S&mooth scaling");
+        fit_item_->Check(options_.fit);
+        aspect_item_->Check(options_.aspect);
+        smooth_item_->Check(options_.smooth);
+        view->AppendSeparator();
+#ifdef __WXOSX__
+        fullscreen_item_ = view->AppendCheckItem(id_fullscreen, "&Full screen\tRawCtrl+Ctrl+F");
+#else
+        fullscreen_item_ = view->AppendCheckItem(id_fullscreen, "&Full screen\tF11");
+#endif
         auto* help = new wxMenu;
 
         help->Append(id_controls, "&Controls\tF1");
@@ -159,32 +335,50 @@ public:
 
         bar->Append(file, "&File");
         bar->Append(machine, "&Machine");
-        bar->Append(view, "&Size");
+        bar->Append(view, "&View");
         bar->Append(help, "&Help");
         SetMenuBar(bar);
+
+        CreateStatusBar(3);
+        const int widths[] = {-1, 80, 90};
+
+        SetStatusWidths(3, widths);
+
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { choose_rom(); }, wxID_OPEN);
+        Bind(wxEVT_MENU,
+             [this](wxCommandEvent& event) { open_recent(event.GetId() - wxID_FILE1); }, wxID_FILE1,
+             wxID_FILE9);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { close_rom(); }, id_close);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_help(); }, id_controls);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_about(); }, wxID_ABOUT);
         Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) {
             save_battery();
+            save_settings();
             event.Skip();
         });
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_paused(pause_item_->IsChecked()); },
              id_pause);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { reset(); }, id_reset);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { save_state(); }, id_save_state);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { load_state(); }, id_load_state);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_muted(mute_item_->IsChecked()); }, id_mute);
         Bind(wxEVT_MENU,
-             [this](wxCommandEvent&) {
-                 if (console_) {
-                     console_->reset();
-                 }
-             },
-             id_reset);
-        Bind(wxEVT_MENU, [this](wxCommandEvent& event) {
-            set_scale(event.GetId() - id_scale_1 + 1);
-        }, id_scale_1, id_scale_1 + max_scale - 1);
-        Bind(wxEVT_TIMER, [this](wxTimerEvent&) { run(); });
+             [this](wxCommandEvent& event) { set_volume(event.GetId() - id_volume_1); },
+             id_volume_1, id_volume_1 + volume_count - 1);
+        Bind(wxEVT_MENU,
+             [this](wxCommandEvent& event) { set_scale(event.GetId() - id_scale_1 + 1); },
+             id_scale_1, id_scale_1 + max_scale - 1);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { change_view(); }, id_fit, id_smooth);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { toggle_fullscreen(); }, id_fullscreen);
+        Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+            run();
+            update_status();
+        });
         screen_->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
-            if (!keypad_.key_down(event.GetKeyCode())) {
+            if (event.GetKeyCode() == WXK_ESCAPE && IsFullScreen()) {
+                toggle_fullscreen();
+            } else if (!keypad_.key_down(event.GetKeyCode())) {
                 event.Skip();  // not ours: menu shortcuts and the system get it
             }
         });
@@ -198,8 +392,12 @@ public:
             keypad_.release_all();
             event.Skip();
         });
-        SetClientSize(width * initial_scale, height * initial_scale);
+        SetDropTarget(new FileDrop([this](const wxArrayString& names) { return drop(names); }));
+        screen_->set_options(options_);
+        SetClientSize(Screen::size_for(scale_, options_));
         SetMinClientSize(wxSize(width, height));
+        show_welcome();
+        update_state_field();
         screen_->SetFocus();
         timer_.Start(timer_milliseconds);
     }
@@ -217,13 +415,28 @@ public:
             return fail("Cannot read " + path);
         }
         qnes::Cartridge cart;
+        const wxString name = wxFileName(path).GetFullName();
 
-        if (qnes::parse_ines(image, cart) != qnes::InesError::ok) {
-            return fail(path + " is not an iNES image");
+        switch (qnes::parse_ines(image, cart)) {
+        case qnes::InesError::ok:
+            break;
+        case qnes::InesError::nes2:
+            return fail(name + " has an NES 2.0 header, which qnes does not read yet.");
+        case qnes::InesError::no_prg:
+            return fail(name + " declares no program ROM.");
+        case qnes::InesError::truncated:
+            return fail(name + " is shorter than its header says; the file may be damaged.");
+        default:
+            return fail(name + " is not an iNES ROM (it has no NES header).");
         }
+        const int mapper = cart.mapper;
         auto board = qnes::make_mapper(std::move(cart));
+
         if (!board) {
-            return fail(path + " needs a board this does not have yet");
+            return fail(wxString::Format(
+                "%s uses mapper %d, or a size of one, that qnes does not run yet.\n\n"
+                "It runs mappers 0, 1, 2, 3, 4 and 7.",
+                name, mapper));
         }
         save_battery();  // of the game being left
         console_ = std::make_unique<qnes::Console>(std::move(board));
@@ -234,7 +447,21 @@ public:
         if (paused_) {
             clock_.Pause();
         }
-        SetTitle("qnes - " + wxFileName(path).GetFullName());
+        wxFileName rom(path);
+
+        rom.SetExt("state");
+        state_path_ = rom.GetFullPath();
+        idle_text_ = wxString::Format("%s - %s (mapper %d)", name, board_name(mapper), mapper);
+        SetTitle("qnes - " + name);
+        wxFileName absolute(path);
+
+        absolute.MakeAbsolute();
+        history_.AddFileToHistory(absolute.GetFullPath());
+        fps_frames_ = 0;
+        fps_clock_.Start(0);
+        screen_->show(blank());
+        update_state_field();
+        say("Loaded " + name);
         return true;
     }
 
@@ -245,6 +472,49 @@ private:
 
         if (dialog.ShowModal() == wxID_OK) {
             (void)open(dialog.GetPath());
+        }
+    }
+
+    void open_recent(int index) {
+        const wxString path = history_.GetHistoryFile(static_cast<std::size_t>(index));
+
+        if (!wxFile::Exists(path)) {
+            history_.RemoveFileFromHistory(static_cast<std::size_t>(index));
+            (void)fail(path + " is not there any more.");
+        } else {
+            (void)open(path);
+        }
+    }
+
+    /* The first .nes file of those dropped, or any file if none is named so. */
+    bool drop(const wxArrayString& names) {
+        for (const wxString& name : names) {
+            if (name.Lower().EndsWith(".nes")) {
+                return open(name);
+            }
+        }
+        return !names.empty() && open(names[0]);
+    }
+
+    void close_rom() {
+        if (!console_) {
+            return;
+        }
+        save_battery();
+        console_.reset();
+        save_path_.clear();
+        state_path_.clear();
+        idle_text_.clear();
+        SetTitle("qnes");
+        show_welcome();
+        update_state_field();
+        say("ROM closed");
+    }
+
+    void reset() {
+        if (console_) {
+            console_->reset();
+            say("Reset");
         }
     }
 
@@ -269,19 +539,54 @@ private:
     }
 
     /* Written to a temporary file and renamed, so that a crash leaves the old save whole. */
+    bool write_atomically(const wxString& path, const std::vector<std::uint8_t>& bytes) {
+        const wxString temporary = path + ".tmp";
+        wxFile file(temporary, wxFile::write);
+
+        return file.IsOpened() && file.Write(bytes.data(), bytes.size()) == bytes.size() &&
+               file.Close() && wxRenameFile(temporary, path, true);
+    }
+
     void save_battery() {
         const std::vector<std::uint8_t> bytes = console_ ? console_->save_ram()
                                                          : std::vector<std::uint8_t>();
 
-        if (bytes.empty()) {
+        if (!bytes.empty()) {
+            (void)write_atomically(save_path_, bytes);
+        }
+    }
+
+    void save_state() {
+        if (!console_) {
+            say("No ROM to save a state of");
+        } else if (write_atomically(state_path_, console_->save_state())) {
+            say("State saved");
+        } else {
+            say("Could not write " + wxFileName(state_path_).GetFullName());
+        }
+    }
+
+    void load_state() {
+        if (!console_) {
+            say("No ROM to load a state into");
             return;
         }
-        const wxString temporary = save_path_ + ".tmp";
-        wxFile file(temporary, wxFile::write);
+        if (!wxFile::Exists(state_path_)) {
+            say("No saved state for this game yet (F5 saves one)");
+            return;
+        }
+        wxFile file(state_path_);
+        std::vector<std::uint8_t> bytes(file.IsOpened() ? static_cast<std::size_t>(file.Length())
+                                                        : 0);
 
-        if (file.IsOpened() && file.Write(bytes.data(), bytes.size()) == bytes.size() &&
-            file.Close()) {
-            wxRenameFile(temporary, save_path_, true);
+        if (!file.IsOpened() || file.Read(bytes.data(), bytes.size()) !=
+                                    static_cast<ssize_t>(bytes.size())) {
+            say("Could not read " + wxFileName(state_path_).GetFullName());
+        } else if (console_->load_state(bytes)) {
+            show_frame();
+            say("State loaded");
+        } else {
+            say("The state file is damaged or belongs to another game or version");
         }
     }
 
@@ -299,7 +604,7 @@ private:
     void show_help() {
         wxDialog dialog(this, wxID_ANY, "qnes - Controls");
         auto* text = new wxTextCtrl(&dialog, wxID_ANY, help_text(), wxDefaultPosition,
-                                    wxSize(520, 400), wxTE_MULTILINE | wxTE_READONLY);
+                                    wxSize(560, 480), wxTE_MULTILINE | wxTE_READONLY);
         auto* sizer = new wxBoxSizer(wxVERTICAL);
 
         text->SetFont(wxFont(wxFontInfo(13).Family(wxFONTFAMILY_TELETYPE)));
@@ -316,18 +621,106 @@ private:
         return false;
     }
 
+    void show_welcome() {
+        screen_->show_hint({"qnes", "", "Open a ROM from the File menu,",
+                            "or drop a .nes file on this window.", "",
+                            "F1 lists the controls and shortcuts."});
+    }
+
+    static std::vector<std::uint32_t> blank() {
+        return std::vector<std::uint32_t>(qnes::Ppu::frame_width * qnes::Ppu::frame_height, 0);
+    }
+
     void set_paused(bool paused) {
         paused_ = paused;
         if (paused) {
             clock_.Pause();
         } else {
             clock_.Resume();
+            fps_frames_ = 0;
+            fps_clock_.Start(0);
         }
+        pause_item_->Check(paused);
+        update_state_field();
+        say(paused ? "Paused" : "Resumed");
+    }
+
+    void set_muted(bool muted) {
+        muted_ = muted;
+        mute_item_->Check(muted);
+        say(muted ? "Sound off" : "Sound on");
+    }
+
+    void set_volume(int index) {
+        volume_ = index;
+        say(wxString::Format("Volume %d%%", volumes[index]));
     }
 
     void set_scale(int scale) {
-        SetClientSize(width * scale, height * scale);
+        if (!IsFullScreen()) {
+            scale_ = scale;
+            SetClientSize(Screen::size_for(scale, options_));
+        }
         screen_->SetFocus();
+    }
+
+    /* The Fit, aspect and smooth items say what they are now; the window follows the aspect. */
+    void change_view() {
+        options_.fit = fit_item_->IsChecked();
+        options_.aspect = aspect_item_->IsChecked();
+        options_.smooth = smooth_item_->IsChecked();
+        screen_->set_options(options_);
+        if (!IsFullScreen() && !options_.fit) {
+            SetClientSize(Screen::size_for(scale_, options_));
+        }
+        screen_->SetFocus();
+    }
+
+    void toggle_fullscreen() {
+        ShowFullScreen(!IsFullScreen());
+        fullscreen_item_->Check(IsFullScreen());
+        screen_->SetFocus();
+    }
+
+    /* A line in the status bar's first field, for a few seconds. */
+    void say(const wxString& message) {
+        SetStatusText(message, 0);
+        message_until_ = ui_clock_.Time() + message_milliseconds;
+    }
+
+    void update_state_field() {
+        SetStatusText(!console_ ? "No ROM" : paused_ ? "Paused" : "Running", 1);
+        if (!console_ || paused_) {
+            SetStatusText("", 2);
+        }
+        if (message_until_ == 0) {
+            SetStatusText(console_ ? idle_text_ : wxString("No ROM loaded"), 0);
+        }
+    }
+
+    /* Once a timer tick: lets a message go, and every second shows the frame rate. */
+    void update_status() {
+        const long now = ui_clock_.Time();
+
+        if (message_until_ != 0 && now >= message_until_) {
+            message_until_ = 0;
+            update_state_field();
+        }
+        fullscreen_item_->Check(IsFullScreen());  // the system's own button can change it too
+        if (console_ && !paused_ && fps_clock_.Time() >= 1000) {
+            SetStatusText(wxString::Format("%.1f fps", fps_frames_ * 1000.0 /
+                                                           static_cast<double>(fps_clock_.Time())),
+                          2);
+            fps_frames_ = 0;
+            fps_clock_.Start(0);
+        }
+    }
+
+    void show_frame() {
+        std::vector<std::uint32_t> pixels(qnes::Ppu::frame_width * qnes::Ppu::frame_height);
+
+        console_->ppu().copy_rgb(pixels.data());
+        screen_->show(pixels);
     }
 
     /* Runs the frames the clock says are due, and draws the last. The keys held now are the
@@ -348,32 +741,81 @@ private:
                 break;
             }
         }
-        audio_.push(console_->bus().apu().take_samples());
+        std::vector<float> samples = console_->bus().apu().take_samples();
+        const float gain = muted_ ? 0.0F : static_cast<float>(volumes[volume_]) / 100.0F;
+
+        for (float& sample : samples) {
+            sample *= gain;
+        }
+        audio_.push(samples);
+        fps_frames_ += count;
         frames_since_save_ += static_cast<unsigned>(count);
         if (frames_since_save_ >= save_every_frames) {
             frames_since_save_ = 0;
             save_battery();
         }
         if (count != 0) {
-            std::vector<std::uint32_t> pixels(qnes::Ppu::frame_width * qnes::Ppu::frame_height);
-
-            console_->ppu().copy_rgb(pixels.data());
-            screen_->show(pixels);
+            show_frame();
         }
     }
 
-    enum : int { id_pause = wxID_HIGHEST + 1, id_reset, id_controls, id_scale_1 };
+    void save_settings() {
+        wxConfigBase* config = wxConfigBase::Get();
+
+        config->Write("/View/Fit", options_.fit);
+        config->Write("/View/Aspect", options_.aspect);
+        config->Write("/View/Smooth", options_.smooth);
+        config->Write("/View/Scale", static_cast<long>(scale_));
+        config->Write("/Sound/Volume", static_cast<long>(volume_));
+        config->Write("/Sound/Muted", muted_);
+        config->SetPath("/Recent");
+        history_.Save(*config);
+        config->SetPath("/");
+        config->Flush();
+    }
+
+    enum : int {
+        id_pause = wxID_HIGHEST + 1,
+        id_reset,
+        id_controls,
+        id_close,
+        id_save_state,
+        id_load_state,
+        id_mute,
+        id_fit,
+        id_aspect,
+        id_smooth,
+        id_fullscreen,
+        id_volume_1,
+        id_scale_1 = id_volume_1 + volume_count
+    };
 
     Screen* screen_;
     wxTimer timer_;
     Keypad keypad_;
+    wxFileHistory history_;
     wxMenuItem* pause_item_ = nullptr;
+    wxMenuItem* mute_item_ = nullptr;
+    wxMenuItem* fit_item_ = nullptr;
+    wxMenuItem* aspect_item_ = nullptr;
+    wxMenuItem* smooth_item_ = nullptr;
+    wxMenuItem* fullscreen_item_ = nullptr;
+    ViewOptions options_;
+    int scale_ = initial_scale;
+    int volume_ = 0;  // an index into volumes
+    bool muted_ = false;
     bool paused_ = false;
     wxStopWatch clock_;
+    wxStopWatch ui_clock_;  // for how long a status message stays
+    wxStopWatch fps_clock_;
+    long message_until_ = 0;  // ui_clock_ time at which the message goes, or 0 for none
+    int fps_frames_ = 0;
     AudioOutput audio_;
     std::unique_ptr<qnes::Console> console_;
     std::uint64_t frames_done_ = 0;
     wxString save_path_;
+    wxString state_path_;
+    wxString idle_text_;  // what the status bar says when it has no message
     unsigned frames_since_save_ = 0;
     static constexpr unsigned save_every_frames = 3600;  // a minute
 };

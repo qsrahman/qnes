@@ -529,7 +529,7 @@ the run with both lines printed. At the end the ROM's own verdict, `$02` (offici
 otherwise; `QNES_BUILD_FRONTEND=OFF` skips it too). The classes live in `namespace qnes`. `Screen` is
 a panel that keeps an RGB byte buffer, `show` converts the `copy_rgb` pixels into it, and on paint
 it wraps the bytes in a `wxImage`, scales it with nearest-neighbor by the largest whole number that
-fits and draws it centered on black. `Frame` owns the `Console` (null until a ROM is opened) and a
+fits and draws it centered on black (see View, below). `Frame` owns the `Console` (null until a ROM is opened) and a
 `wxTimer` of 8 ms; on each tick `run` asks a `wxStopWatch` how many frames are due at 60.0988 a
 second, runs them with `Console::run_frame` (at most 4, dropping the rest if behind) and shows the
 last. `open` reads a file with `wxFile`, parses it as iNES, makes an `Nrom` and a new `Console`,
@@ -567,8 +567,31 @@ shows as the system's own About panel); `App::OnInit` sets the app name so that 
 Select. `run` sets controller 0's buttons from `Keypad::sample` once before the frames it runs,
 so input is sampled at 60 Hz or less; `sample` also reports a key pressed and released since the
 last sample, so a tap is never lost. The Machine menu has Pause (the stopwatch is paused, so
-resuming does not run the frames that passed) and Reset (`Console::reset`); Size has 1x to 4x,
-which set the client size to that multiple of 256 x 240.
+resuming does not run the frames that passed) and Reset (`Console::reset`).
+
+With no game, `Screen::show_hint` draws a title and a few lines of text on black (what to do: open
+a ROM or drop one); `show` clears it. A `FileDrop` (`wxFileDropTarget`) on the frame opens the first
+dropped `.nes` file (`drop`), and File has Open Recent (a `wxFileHistory` of 8, saved with the
+settings) and Close ROM (saves the battery RAM, drops the console, shows the hint again). `open`
+reports why a ROM is refused by the `InesError` (NES 2.0, no PRG, truncated, no header) or by the
+mapper number a board is not built for.
+
+State and feedback: Machine > Save state (F5) and Load state (F7) write and read `game.state` beside
+the ROM through `Console::save_state` and `load_state` (the same temporary file and rename as the
+battery RAM, `write_atomically`); a refused state says so and leaves the game as it was. Every such
+action, pause, reset and load puts a line in the status bar's first field with `say`, which a
+timer tick (`update_status`) takes down after 4 seconds, back to the game's name, board and mapper.
+The second field says No ROM, Running or Paused and the third the frames a second measured over the
+last second. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they
+are pushed, so they act at once and the core does not know of them.
+
+View (the old Size menu): 1x to 4x set the client size to that multiple of 256 x 240 (stretched by
+8/7 if the aspect is corrected); "Fit to window" lets the picture take any size that fits, not only
+whole multiples; "Correct pixel aspect" stretches the width by 8/7, as a television showed the
+pixels; "Smooth scaling" filters bilinearly instead of nearest-neighbor; Full screen (F11, Ctrl+Cmd+F
+on a Mac, Esc leaves) uses `ShowFullScreen`. A `ViewOptions` struct carries the three choices to
+`Screen`. All of View and Sound, and the recent files, are stored with `wxConfig` on quit and read
+back in the constructor.
 
 ## The image dump (`tools/dump.cpp`)
 
