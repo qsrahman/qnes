@@ -16,6 +16,7 @@
 #include <wx/file.h>
 #include <wx/filehistory.h>
 #include <wx/filename.h>
+#include <wx/stdpaths.h>
 #include <wx/wx.h>
 
 #include <algorithm>
@@ -93,6 +94,7 @@ wxString help_text() {
         "  Cmd+P          Pause or resume\n"
         "  Cmd+R          Reset the console\n"
         "  F5 / F7        Save / load the game's state in the current slot\n"
+        "  F12            Save a screenshot (PNG, in Pictures/qnes)\n"
         "  F6             Next state slot (Machine > State slot picks one)\n"
         "  Cmd+M          Mute or unmute\n"
         "  Cmd+1 .. 4     Window size, 1x to 4x\n"
@@ -172,6 +174,14 @@ public:
     void set_options(const ViewOptions& options) {
         options_ = options;
         Refresh(false);
+    }
+
+    /* The picture as the console made it, whatever the window's scale. */
+    wxImage snapshot() const {
+        wxImage image(width, height);
+
+        std::copy(rgb_.begin(), rgb_.end(), image.GetData());
+        return image;
     }
 
     /* The client size that shows the picture at this whole multiple. */
@@ -287,6 +297,7 @@ public:
         file->Append(wxID_OPEN, "&Open ROM...\tCtrl+O");
         file->AppendSubMenu(recent, "Open &Recent");
         file->Append(id_close, "&Close ROM\tCtrl+W");
+        file->Append(id_screenshot, "Save &Screenshot\tF12");
         file->AppendSeparator();
         file->Append(wxID_EXIT);
         config->SetPath("/Recent");
@@ -367,6 +378,7 @@ public:
              [this](wxCommandEvent& event) { open_recent(event.GetId() - wxID_FILE1); }, wxID_FILE1,
              wxID_FILE9);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { close_rom(); }, id_close);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { screenshot(); }, id_screenshot);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_help(); }, id_controls);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_about(); }, wxID_ABOUT);
@@ -552,6 +564,25 @@ private:
         show_welcome();
         update_state_field();
         say("ROM closed");
+    }
+
+    /* The picture at its own 256 x 240, as a PNG named for the game and the time, in the
+     * Pictures folder's qnes folder. */
+    void screenshot() {
+        if (!console_) {
+            say("No game to take a screenshot of");
+            return;
+        }
+        wxFileName path(wxStandardPaths::Get().GetUserDir(wxStandardPaths::Dir_Pictures), "");
+
+        path.AppendDir("qnes");
+        path.SetFullName(rom_.GetName() + wxDateTime::Now().Format("-%Y%m%d-%H%M%S") + ".png");
+        if (path.Mkdir(wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL) &&
+            screen_->snapshot().SaveFile(path.GetFullPath(), wxBITMAP_TYPE_PNG)) {
+            say("Screenshot saved: " + path.GetFullName());
+        } else {
+            say("Could not save a screenshot in " + path.GetPath());
+        }
     }
 
     void reset() {
@@ -913,6 +944,7 @@ private:
         id_background,
         id_controls,
         id_close,
+        id_screenshot,
         id_save_state,
         id_load_state,
         id_mute,
@@ -970,6 +1002,7 @@ public:
     bool OnInit() override {
         SetAppName("qnes");  // not the capitalized executable name the menus would show
         SetAppDisplayName("qnes");
+        wxInitAllImageHandlers();  // for the PNG of a screenshot
         auto* frame = new Frame;
 
         frame->Show();
