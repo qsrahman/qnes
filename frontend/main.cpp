@@ -277,6 +277,7 @@ public:
                              volume_count - 1);
         muted_ = config->ReadBool("/Sound/Muted", false);
         pause_in_background_ = config->ReadBool("/Machine/PauseInBackground", false);
+        resume_ = config->ReadBool("/Machine/Resume", true);
         slot_ = std::clamp(static_cast<int>(config->ReadLong("/State/Slot", 0)), 0,
                            state_slots - 1);
 
@@ -298,6 +299,8 @@ public:
 
         pause_item_ = machine->AppendCheckItem(id_pause, "&Pause\tCtrl+P");
         machine->Append(id_reset, "&Reset\tCtrl+R");
+        resume_item_ = machine->AppendCheckItem(id_resume, "Resume where you left &off");
+        resume_item_->Check(resume_);
         background_item_ = machine->AppendCheckItem(id_background, "Pause in the &background");
         background_item_->Check(pause_in_background_);
         machine->AppendSeparator();
@@ -368,6 +371,7 @@ public:
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_help(); }, id_controls);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_about(); }, wxID_ABOUT);
         Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) {
+            save_resume();
             save_battery();
             save_settings();
             event.Skip();
@@ -381,6 +385,8 @@ public:
         Bind(wxEVT_MENU,
              [this](wxCommandEvent&) { pause_in_background_ = background_item_->IsChecked(); },
              id_background);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { resume_ = resume_item_->IsChecked(); },
+             id_resume);
         Bind(wxEVT_ACTIVATE, [this](wxActivateEvent& event) {
             follow_activation(event.GetActive());
             event.Skip();
@@ -472,7 +478,8 @@ public:
                 "It runs mappers 0, 1, 2, 3, 4 and 7.",
                 name, mapper));
         }
-        save_battery();  // of the game being left
+        save_resume();  // of the game being left
+        save_battery();
         console_ = std::make_unique<qnes::Console>(std::move(board));
         console_->bus().apu().set_sample_rate(AudioOutput::sample_rate);
         load_battery(wxFileName(path));
@@ -494,7 +501,8 @@ public:
         fps_clock_.Start(0);
         screen_->show(blank());
         update_state_field();
-        say("Loaded " + name);
+        say(resume() ? "Resumed where you left off (Machine > Reset starts over)"
+                     : "Loaded " + name);
         return true;
     }
 
@@ -533,6 +541,7 @@ private:
         if (!console_) {
             return;
         }
+        save_resume();
         save_battery();
         console_.reset();
         save_path_.clear();
@@ -627,6 +636,44 @@ private:
         screen_->SetFocus();
     }
 
+    static bool read_all(const wxString& path, std::vector<std::uint8_t>& bytes) {
+        wxFile file(path);
+
+        if (!file.IsOpened()) {
+            return false;
+        }
+        bytes.resize(static_cast<std::size_t>(file.Length()));
+        return file.Read(bytes.data(), bytes.size()) == static_cast<ssize_t>(bytes.size());
+    }
+
+    /* Where the game was left, game.resume beside the ROM: written when the game is left (quit,
+     * Close ROM, another ROM) and read when the ROM is opened again. */
+    wxString resume_path() const {
+        wxFileName path = rom_;
+
+        path.SetExt("resume");
+        return path.GetFullPath();
+    }
+
+    void save_resume() {
+        if (console_ && resume_) {
+            (void)write_atomically(resume_path(), console_->save_state());
+        }
+    }
+
+    /* True if the game was put back where it was left; a state that does not fit (the ROM was
+     * replaced, the file damaged) leaves the game at power-on. */
+    bool resume() {
+        std::vector<std::uint8_t> bytes;
+
+        if (!resume_ || !wxFile::Exists(resume_path()) || !read_all(resume_path(), bytes) ||
+            !console_->load_state(bytes)) {
+            return false;
+        }
+        show_frame();
+        return true;
+    }
+
     void save_state() {
         if (!console_) {
             say("No ROM to save a state of");
@@ -648,12 +695,9 @@ private:
             say(wxString::Format("Slot %d is empty (F5 saves to it)", slot_ + 1));
             return;
         }
-        wxFile file(path);
-        std::vector<std::uint8_t> bytes(file.IsOpened() ? static_cast<std::size_t>(file.Length())
-                                                        : 0);
+        std::vector<std::uint8_t> bytes;
 
-        if (!file.IsOpened() || file.Read(bytes.data(), bytes.size()) !=
-                                    static_cast<ssize_t>(bytes.size())) {
+        if (!read_all(path, bytes)) {
             say("Could not read " + wxFileName(path).GetFullName());
         } else if (console_->load_state(bytes)) {
             show_frame();
@@ -854,6 +898,7 @@ private:
         config->Write("/Sound/Volume", static_cast<long>(volume_));
         config->Write("/Sound/Muted", muted_);
         config->Write("/Machine/PauseInBackground", pause_in_background_);
+        config->Write("/Machine/Resume", resume_);
         config->Write("/State/Slot", static_cast<long>(slot_));
         config->SetPath("/Recent");
         history_.Save(*config);
@@ -864,6 +909,7 @@ private:
     enum : int {
         id_pause = wxID_HIGHEST + 1,
         id_reset,
+        id_resume,
         id_background,
         id_controls,
         id_close,
@@ -885,6 +931,7 @@ private:
     Keypad keypad_;
     wxFileHistory history_;
     wxMenuItem* pause_item_ = nullptr;
+    wxMenuItem* resume_item_ = nullptr;
     wxMenuItem* background_item_ = nullptr;
     wxMenuItem* save_item_ = nullptr;
     wxMenuItem* load_item_ = nullptr;
@@ -900,6 +947,7 @@ private:
     int volume_ = 0;  // an index into volumes
     bool muted_ = false;
     bool paused_ = false;
+    bool resume_ = true;  // game.resume is written when a game is left and read when it is opened
     bool pause_in_background_ = false;
     bool auto_paused_ = false;  // paused by leaving the window, so coming back resumes
     wxStopWatch clock_;

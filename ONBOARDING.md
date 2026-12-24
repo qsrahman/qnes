@@ -584,7 +584,12 @@ battery RAM, `write_atomically`); a refused state says so and leaves the game as
 action, pause, reset and load puts a line in the status bar's first field with `say`, which a
 timer tick (`update_status`) takes down after 4 seconds, back to the game's name, board and mapper.
 The second field says No ROM, Running or Paused and the third the frames a second measured over the
-last second. Machine > Pause in the background (off by default, kept in the settings) works through `follow_activation`, called from `wxEVT_ACTIVATE`: it pauses a running game when
+last second. Machine > Resume where you left off (on by default, kept in the settings): when a game is left
+(window closed, Close ROM, another ROM opened) `save_resume` writes `game.resume` beside the ROM, a
+state like the slots', and `open` runs `resume` after the battery RAM is read, which loads it
+and says so in the status bar; a file that does not fit (the ROM was replaced, a damaged file) is
+ignored and the game starts at power-on, and Machine > Reset always starts over. A crash leaves the
+older file. Machine > Pause in the background (off by default, kept in the settings) works through `follow_activation`, called from `wxEVT_ACTIVATE`: it pauses a running game when
 the window is left and resumes it on return; `auto_paused_` marks a pause it made, so a pause the user made with Pause is never undone. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they
 are pushed, so they act at once and the core does not know of them.
 
