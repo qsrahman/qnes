@@ -31,6 +31,11 @@ public:
             return false;
         }
         down_.insert(key);
+        for (const Binding& binding : bindings_) {
+            if (binding.key == key) {
+                tapped_ = static_cast<std::uint8_t>(tapped_ | binding.button);
+            }
+        }
         return true;
     }
 
@@ -54,6 +59,15 @@ public:
         return mask;
     }
 
+    /* The buttons for one frame: those held now, and any pressed and let go since the last call,
+     * which a tap shorter than the frame would otherwise lose. */
+    std::uint8_t sample() {
+        const std::uint8_t mask = static_cast<std::uint8_t>(buttons() | tapped_);
+
+        tapped_ = 0;
+        return mask;
+    }
+
 private:
     bool is_bound(int key) const {
         return std::any_of(bindings_.begin(), bindings_.end(),
@@ -62,6 +76,7 @@ private:
 
     std::vector<Binding> bindings_;
     std::set<int> down_;
+    std::uint8_t tapped_ = 0;
 };
 
 }  // namespace qnes

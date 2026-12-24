@@ -213,7 +213,7 @@ private:
         if (!console_ || paused_) {
             return;
         }
-        console_->controller(0).set_buttons(keypad_.buttons());
+        console_->controller(0).set_buttons(keypad_.sample());
         const double due = static_cast<double>(clock_.Time()) * frames_per_second / 1000.0;
         int count = 0;
 

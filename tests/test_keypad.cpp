@@ -42,6 +42,19 @@ TEST(a_key_is_its_button_while_it_is_down) {
     return true;
 }
 
+TEST(a_tap_shorter_than_a_frame_is_still_seen_once) {
+    Keypad keypad = make();
+
+    keypad.key_down(key_x);
+    keypad.key_up(key_x);
+    CHECK(keypad.buttons() == 0);
+    CHECK(keypad.sample() == button::a);  // pressed and released between two frames
+    CHECK(keypad.sample() == 0);          // and only that frame
+    keypad.key_down(key_z);
+    CHECK(keypad.sample() == button::b && keypad.sample() == button::b);  // held: every frame
+    return true;
+}
+
 TEST(a_key_that_is_not_bound_is_not_taken) {
     Keypad keypad = make();
 
