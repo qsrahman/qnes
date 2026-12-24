@@ -85,6 +85,34 @@ char context[160];
 
 /* ---- the iNES parser ---- */
 
+bool is_nes2(const std::vector<std::uint8_t>& d) {
+    return (d[7] & 0x0C) == 0x08;
+}
+
+/* A ROM area's size in bytes, worked out the long way: NES 2.0's $F form is 2^E * (2M + 1). */
+std::uint64_t rom_bytes(const std::vector<std::uint8_t>& d, unsigned low_index, bool chr) {
+    const std::uint64_t unit = chr ? 8192 : 16384;
+    const unsigned low = d[low_index];
+
+    if (!is_nes2(d)) {
+        return low * unit;
+    }
+    const unsigned msb = chr ? d[9] >> 4 : d[9] & 0x0FU;
+    if (msb != 0x0F) {
+        return (msb * 256ULL + low) * unit;
+    }
+    std::uint64_t size = (low & 3U) * 2 + 1;
+
+    for (unsigned e = low >> 2; e > 0; --e) {
+        size = std::min<std::uint64_t>(size * 2, std::uint64_t{1} << 50);  // past any file
+    }
+    return size;
+}
+
+std::uint64_t file_need(const std::vector<std::uint8_t>& d) {
+    return 16 + ((d[6] & 4) != 0 ? 512 : 0) + rom_bytes(d, 4, false) + rom_bytes(d, 5, true);
+}
+
 InesError expected_error(const std::vector<std::uint8_t>& d) {
     if (d.size() < 16) {
         return InesError::too_short;
@@ -92,15 +120,10 @@ InesError expected_error(const std::vector<std::uint8_t>& d) {
     if (d[0] != 'N' || d[1] != 'E' || d[2] != 'S' || d[3] != 0x1A) {
         return InesError::magic;
     }
-    if ((d[7] & 0x0C) == 0x08) {
-        return InesError::nes2;
-    }
-    if (d[4] == 0) {
+    if (rom_bytes(d, 4, false) == 0) {
         return InesError::no_prg;
     }
-    const std::size_t need = 16 + ((d[6] & 4) != 0 ? 512 : 0) + d[4] * 16384U + d[5] * 8192U;
-
-    return d.size() < need ? InesError::truncated : InesError::ok;
+    return d.size() < file_need(d) ? InesError::truncated : InesError::ok;
 }
 
 /* A header with random flags, and a body of random bytes of a length around what it asks for. */
@@ -125,13 +148,22 @@ std::vector<std::uint8_t> random_image(Rng& rng) {
         }
         return d;
     default:  // a header whose body is exactly, or one byte off from, what it asks for
+        const bool nes2 = rng.below(3) == 0;
         d = {'N', 'E', 'S', 0x1A, static_cast<std::uint8_t>(1 + rng.below(40)),
              static_cast<std::uint8_t>(rng.below(40)), rng.byte(),
-             static_cast<std::uint8_t>(rng.byte() & 0xF3U)};  // not NES 2.0
+             static_cast<std::uint8_t>((rng.byte() & 0xF3U) | (nes2 ? 0x08U : 0U))};
         for (unsigned i = 8; i < 16; ++i) {
             d.push_back(rng.below(4) == 0 ? rng.byte() : std::uint8_t{0});
         }
-        std::size_t need = 16 + ((d[6] & 4) != 0 ? 512 : 0) + d[4] * 16384U + d[5] * 8192U;
+        if (nes2) {  // sizes in units, or in the $F form with an exponent small enough to build
+            const bool exp_prg = rng.below(4) == 0, exp_chr = rng.below(4) == 0;
+
+            d[9] = static_cast<std::uint8_t>((exp_chr ? 0xF0U : rng.below(2) << 4) |
+                                             (exp_prg ? 0x0FU : rng.below(2)));
+            d[4] = exp_prg ? static_cast<std::uint8_t>((rng.below(15) << 2) | rng.below(4)) : d[4];
+            d[5] = exp_chr ? static_cast<std::uint8_t>((rng.below(15) << 2) | rng.below(4)) : d[5];
+        }
+        std::size_t need = static_cast<std::size_t>(file_need(d));
 
         need += rng.below(3) == 0 ? static_cast<std::size_t>(rng.below(3)) - 1 : 0;
         d.resize(need);
@@ -164,11 +196,17 @@ TEST(the_ines_parser_agrees_with_an_oracle_on_random_files) {
         }
         const bool clean = (d[12] | d[13] | d[14] | d[15]) == 0;
 
-        FUZZ_CHECK(cart.prg.size() == d[4] * 16384U && cart.chr.size() == d[5] * 8192U);
-        FUZZ_CHECK(cart.chr_ram == (d[5] == 0));
+        FUZZ_CHECK(cart.prg.size() == rom_bytes(d, 4, false) &&
+                   cart.chr.size() == rom_bytes(d, 5, true));
+        FUZZ_CHECK(cart.chr_ram == cart.chr.empty());
         FUZZ_CHECK(cart.trainer.size() == ((d[6] & 4) != 0 ? 512U : 0U));
-        FUZZ_CHECK(cart.mapper ==
-                   static_cast<std::uint8_t>((d[6] >> 4) | (clean ? d[7] & 0xF0 : 0)));
+        if (is_nes2(d)) {
+            FUZZ_CHECK(cart.mapper == ((d[6] >> 4) | (d[7] & 0xF0) | ((d[8] & 0x0F) << 8)));
+            FUZZ_CHECK(cart.submapper == d[8] >> 4);
+        } else {
+            FUZZ_CHECK(cart.mapper == ((d[6] >> 4) | (clean ? d[7] & 0xF0 : 0)));
+            FUZZ_CHECK(cart.submapper == 0);
+        }
         FUZZ_CHECK(cart.battery == ((d[6] & 2) != 0));
         const auto prg_at = d.begin() + 16 + static_cast<std::ptrdiff_t>(cart.trainer.size());
 

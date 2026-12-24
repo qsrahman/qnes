@@ -346,8 +346,6 @@ public:
         switch (qnes::parse_ines(image, cart)) {
         case qnes::InesError::ok:
             break;
-        case qnes::InesError::nes2:
-            return fail(name + " has an NES 2.0 header, which qnes does not read yet.");
         case qnes::InesError::no_prg:
             return fail(name + " declares no program ROM.");
         case qnes::InesError::truncated:

@@ -102,17 +102,22 @@ SBC (and the unofficial RRA, ISC and ARR) work in binary whatever the D flag say
 
 ### `parse_ines`
 
-Takes the bytes of an iNES file (a `std::vector<std::uint8_t>`) and fills a `Cartridge` with the
-mapper number, the mirroring, the battery flag, and copies of the trainer, PRG ROM and CHR ROM. The
+Takes the bytes of an iNES or NES 2.0 file (a `std::vector<std::uint8_t>`) and fills a `Cartridge`
+with the mapper number (12 bits wide, for NES 2.0), the submapper, the mirroring, the battery flag,
+and copies of the trainer, PRG ROM and CHR ROM. The
 cartridge owns its bytes, so the file's buffer can be dropped. It does no file I/O.
 
-It checks, in this order: that there are 16 bytes, the `NES` + `$1A` magic, that the header is not
-NES 2.0 (flag bits `$0C` of byte 7 equal to `$08`; not supported yet), that PRG size is not zero,
+It checks, in this order: that there are 16 bytes, the `NES` + `$1A` magic, that PRG size is not zero,
 and that the file is long enough for the trainer, PRG and CHR the header declares. Bytes after the CHR
-ROM are ignored. The output is written only on success, by moving a finished `Cartridge` into it.
+ROM are ignored. Bits `$0C` of byte 7 equal to `$08` mark an NES 2.0 header, which changes three
+things: the mapper's top four bits and the submapper come from byte 8; a ROM size is a count of units
+whose top four bits are in byte 9, or, when those are `$F`, `2^E * (2M + 1)` bytes from the size
+byte as `EEEEEEMM` (`nes2_size`, which caps `E` so that the sizes cannot wrap); and the junk-bytes
+rule below does not apply. The RAM sizes, timing and console type of an NES 2.0 header are not read. The output is written only on success, by moving a finished `Cartridge` into it.
 
 Two header details are easy to miss. A CHR size of 0 means the board has CHR RAM: `chr_ram` is set and
-`chr` is empty. The upper mapper nibble comes from byte 7 only when bytes 12 to 15 are zero, because
+`chr` is empty (so for NES 2.0 too: a declared CHR RAM size is not read). In an iNES header the
+upper mapper nibble comes from byte 7 only when bytes 12 to 15 are zero, because
 old tools wrote text such as "DiskDude!" there. The four-screen flag overrides the vertical bit.
 
 ### `CpuBus` (`src/cpu_bus.cpp`)
@@ -637,7 +642,7 @@ With no game, `Screen::show_hint` draws a title and a few lines of text on black
 a ROM or drop one); `show` clears it. A `FileDrop` (`wxFileDropTarget`) on the frame opens the first
 dropped `.nes` file (`drop`), and File has Open Recent (a `wxFileHistory` of 8, saved with the
 settings) and Close ROM (saves the battery RAM, drops the console, shows the hint again). `open`
-reports why a ROM is refused by the `InesError` (NES 2.0, no PRG, truncated, no header) or by the
+reports why a ROM is refused by the `InesError` (no PRG, truncated, no header) or by the
 mapper number a board is not built for.
 
 State and feedback: Machine > Save state (F5) and Load state (F7) write and read the current slot's
@@ -966,7 +971,11 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `battery_trainer_and_four_screen_flags` | The battery and trainer flags, the trainer bytes, and four-screen over vertical |
 | `the_mapper_comes_from_both_flag_bytes` | The two nibbles, and the junk-bytes rule |
 | `extra_bytes_after_the_chr_rom_are_ignored` | Trailing bytes do not matter |
-| `bad_images_are_rejected` | Short files, bad magic, NES 2.0 and no PRG, each leaving the output untouched |
+| `an_nes_2_0_header_gives_a_12_bit_mapper_and_a_submapper` | Byte 8's nibbles, no junk-bytes rule, and the same bytes read as iNES |
+| `an_nes_2_0_header_keeps_the_flags_and_the_data_layout_of_ines` | Mirroring, battery, trainer, PRG and CHR placement, CHR RAM when CHR is 0 |
+| `an_nes_2_0_size_can_be_an_exponent_and_a_multiplier` | The `$F` form for PRG, CHR or both, `M` = 3, and two 2^63 sizes that would wrap to 0 |
+| `an_nes_2_0_size_has_a_high_nibble_of_units` | The high nibbles of byte 9 count, and a zero PRG is `no_prg` |
+| `bad_images_are_rejected` | Short files, bad magic and no PRG, each leaving the output untouched |
 | `truncated_images_are_rejected` | A file one byte short of its CHR, of its PRG, header only, and short once the trainer counts |
 | `prg_32k_is_mapped_straight` | `$8000` and `$FFFF` read the first and last PRG byte, `$C000` the middle one |
 | `prg_16k_repeats_in_the_upper_half` | `$8000 + n` and `$C000 + n` read the same byte, vectors included |

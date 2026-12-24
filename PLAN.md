@@ -302,7 +302,7 @@ the rest; the numbers stay as they are.
   conflicts of a kind the page does not give. Games that work with conflicts write the
   value the ROM holds, so they work without. A bank number past the ROM wraps and the power-on bank
   is 0: not stated. AxROM bit 4 clear is CIRAM A, as the wiki does not say which is which. NES 2.0
-  submappers are not read (the loader refuses NES 2.0).
+  submappers are read into `Cartridge::submapper`, but no board looks at it.
 - APU frame counter and pulse channels (step 7.1), from the wiki's APU, APU Frame Counter, APU Pulse,
   APU Envelope and APU Length Counter pages. Stated: the step numbers (in APU cycles; here doubled
   to CPU cycles, plus one for the quarter and half frame clocks, which the page says come a cycle
@@ -441,7 +441,13 @@ the rest; the numbers stay as they are.
 - The buffer fill of a palette read (step 3.4) uses the address minus `$1000`, the nametable byte
   "underneath", as emulators do; the wiki pages fetched say only "the specified address". Check with
   blargg's `vram_access` test.
-- NES 2.0 header support and PAL: after step 9.
+- NES 2.0 header (2026-12-24, from the wiki's NES 2.0 page): the loader reads the 12-bit mapper, the
+  submapper and both ROM size forms. The page gives no rule for telling a damaged NES 2.0 header from
+  an iNES one by file size, so a header with the marker is read as NES 2.0 and a short file is
+  `truncated`. Not read: PRG RAM/NVRAM and CHR RAM/NVRAM sizes (boards keep their fixed 8 KB; a
+  battery flag still means the PRG RAM is saved), timing (a PAL or Dendy ROM runs as NTSC, as with
+  any ROM here), console type (Vs., PlayChoice), misc ROMs and the default expansion device. PAL
+  itself: after step 9.
 - Pacing and threads: step 6.1 runs the emulation from the UI timer; once audio exists (7.5), decide
   whether the audio ring fill level should pace the emulation instead, and whether it moves to its
   own thread. Decide with measurements at 7.5.

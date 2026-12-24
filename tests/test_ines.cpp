@@ -145,6 +145,107 @@ TEST(extra_bytes_after_the_chr_rom_are_ignored) {
     return true;
 }
 
+/* A file with an NES 2.0 header over a body that build() made for the given sizes in units. */
+std::vector<std::uint8_t> build_nes2(std::uint8_t prg_units, std::uint8_t chr_units) {
+    ImageSpec spec;
+    spec.prg_units = prg_units;
+    spec.chr_units = chr_units;
+    spec.flags7 = 0x08;
+    return build(spec);
+}
+
+TEST(an_nes_2_0_header_gives_a_12_bit_mapper_and_a_submapper) {
+    auto image = build_nes2(1, 1);
+    Cartridge cart;
+
+    image[6] = 0xA0;  // mapper bits 3 to 0
+    image[7] = 0x58;  // bits 7 to 4, and the NES 2.0 marker
+    image[8] = 0x93;  // submapper 9, mapper bits 11 to 8 = 3
+    CHECK(parse_ines(image, cart) == InesError::ok);
+    CHECK(cart.mapper == 0x35A && cart.submapper == 9);
+
+    /* Bytes 12 to 15 are not a clean zero, and the NES 2.0 identifier is what says the nibble can
+     * be believed. */
+    image[15] = 'x';
+    CHECK(parse_ines(image, cart) == InesError::ok);
+    CHECK(cart.mapper == 0x35A);
+
+    image[7] = 0x50;  // iNES again: byte 8 is not read, and the dirty tail drops bits 7 to 4
+    CHECK(parse_ines(image, cart) == InesError::ok);
+    CHECK(cart.mapper == 0x0A && cart.submapper == 0);
+    return true;
+}
+
+TEST(an_nes_2_0_header_keeps_the_flags_and_the_data_layout_of_ines) {
+    ImageSpec spec;
+    spec.prg_units = 2;
+    spec.chr_units = 1;
+    spec.flags6 = 0x07;  // vertical, battery, trainer
+    spec.flags7 = 0x08;
+    Cartridge cart;
+
+    CHECK(parse_ines(build(spec), cart) == InesError::ok);
+    CHECK(cart.mirroring == Mirroring::vertical && cart.battery && cart.trainer.size() == trainer);
+    CHECK(cart.prg.size() == 2 * prg_unit && cart.prg[0] == 0x10 && cart.chr[0] == 0x20);
+    CHECK(!cart.chr_ram);
+
+    spec.chr_units = 0;
+    CHECK(parse_ines(build(spec), cart) == InesError::ok);
+    CHECK(cart.chr_ram && cart.chr.empty());
+    return true;
+}
+
+TEST(an_nes_2_0_size_can_be_an_exponent_and_a_multiplier) {
+    Cartridge cart;
+    auto image = build_nes2(3, 1);
+
+    /* 2^E * (2M + 1) bytes, with E and M in the low byte as EEEEEEMM and a high nibble of $F. */
+    image[4] = (14 << 2) | 1;  // 16 KB * 3
+    image[5] = 13 << 2;        // 8 KB * 1
+    image[9] = 0xFF;
+    CHECK(parse_ines(image, cart) == InesError::ok);
+    CHECK(cart.prg.size() == 3 * prg_unit && cart.chr.size() == chr_unit);
+
+    image[4] = (14 << 2) | 3;  // 16 KB * 7: the image holds only 3
+    CHECK(rejects(image, InesError::truncated));
+
+    image[9] = 0xF0;  // CHR in the exponent form, PRG in units
+    image[4] = 3;
+    image[5] = 13 << 2;
+    CHECK(parse_ines(image, cart) == InesError::ok);
+    CHECK(cart.prg.size() == 3 * prg_unit && cart.chr.size() == chr_unit);
+
+    image[9] = 0x0F;  // PRG in the exponent form, CHR in units
+    image[4] = (14 << 2) | 1;
+    image[5] = 1;
+    CHECK(parse_ines(image, cart) == InesError::ok);
+    CHECK(cart.prg.size() == 3 * prg_unit && cart.chr.size() == chr_unit);
+
+    image[9] = 0xFF;
+    image[4] = 63 << 2;  // 2^63 bytes: no file holds it, and the arithmetic must not wrap
+    image[5] = 1;
+    CHECK(rejects(image, InesError::truncated));
+    image[5] = 63 << 2;  // two of them add up to 2^64, which is 0 if the sizes are not capped
+    CHECK(rejects(image, InesError::truncated));
+    return true;
+}
+
+TEST(an_nes_2_0_size_has_a_high_nibble_of_units) {
+    auto image = build_nes2(1, 1);
+
+    image[9] = 0x01;  // PRG is 256 + 1 units, which the image does not hold
+    CHECK(rejects(image, InesError::truncated));
+    image[9] = 0x10;  // and CHR
+    CHECK(rejects(image, InesError::truncated));
+    image[9] = 0;
+    Cartridge cart;
+    CHECK(parse_ines(image, cart) == InesError::ok);
+
+    image[4] = 0;
+    CHECK(rejects(image, InesError::no_prg));
+    return true;
+}
+
 TEST(bad_images_are_rejected) {
     ImageSpec spec;
     spec.prg_units = 2;
@@ -162,10 +263,6 @@ TEST(bad_images_are_rejected) {
     image[0] = 'M';
     CHECK(rejects(image, InesError::magic));
     image[0] = 'N';
-
-    image[7] = 0x08;
-    CHECK(rejects(image, InesError::nes2));
-    image[7] = 0;
 
     image[4] = 0;
     CHECK(rejects(image, InesError::no_prg));
