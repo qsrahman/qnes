@@ -101,7 +101,7 @@ int main() {
     const bool passed = the_library_reports_the_project_version() &&
                         the_cpu_library_is_linked() && the_cpu_runs_a_program_on_a_flat_bus() &&
                         the_2a03_ignores_decimal_mode() && test_cpu() && test_cpu_bus() &&
-                        test_console() && test_ines_loader() && test_nrom();
+                        test_console() && test_ppu() && test_ines_loader() && test_nrom();
 
     return passed ? 0 : 1;
 }

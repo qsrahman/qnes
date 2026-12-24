@@ -22,7 +22,9 @@ Tick Console::tick() {
      */
     const Tick tick = cpu_.tick();
 
-    ppu_dots_ += dots_per_cpu_cycle;
+    for (unsigned i = 0; i < dots_per_cpu_cycle; ++i) {
+        ppu_.tick();
+    }
     return tick;
 }
 

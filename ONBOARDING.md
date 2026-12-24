@@ -8,6 +8,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
+| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing so far |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
@@ -18,6 +19,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
 | `tests/test_cpu_bus.cpp` | The memory map's tests |
 | `tests/test_console.cpp` | The console clock's tests |
+| `tests/test_ppu.cpp` | The PPU's frame timing tests |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
@@ -93,6 +95,20 @@ bus, not the CPU's, which step 3 will do; the placeholders return the CPU's latc
 starts as zero, though the real RAM's contents are undefined. The access kind is ignored, so dummy
 reads reach the bus as they should. There is no `peek` yet.
 
+### `Ppu` (`src/ppu.cpp`)
+
+So far only the frame's timing: `tick` runs one dot and moves the beam, which is a `scanline` (0 to
+261) and a `dot` (0 to 340), numbered as on the wiki. Lines 0-239 are visible, 240 is idle, 241-260
+are vblank and 261 is the pre-render line. The `vblank` flag is set by the tick that reaches line
+241, dot 1 and cleared by the one that reaches line 261, dot 1, 6820 dots later.
+
+The odd-frame skip: when the frame the beam is about to enter is odd and rendering is on, the tick at
+line 261, dot 339 lands on line 0, dot 0, so dot 340 of the pre-render line is never run and the
+frame is 89,341 dots instead of 89,342. The switch is read at that tick, as the wiki says it must
+be on. `set_rendering_enabled` stands in for the mask register until step 3.2. The initial position
+(line 0, dot 0) and an even first frame are provisional; the wiki does not state them (see the open
+decisions in `PLAN.md`).
+
 ### `Console` (`src/console.cpp`)
 
 The machine so far: it owns the cartridge (a `Mapper` it is given), the `CpuBus` that refers to it, and
@@ -101,8 +117,8 @@ It cannot be copied. `tick` is one CPU cycle: it runs the CPU's tick, then adds 
 (NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU). `step_instruction` ticks
 until the CPU reports the end of an instruction, an interrupt entry or the reset, and returns that
 result. `reset` schedules a CPU reset only; the clock goes on, as the reset button does not stop
-the PPU. The PPU does not exist yet, so `ppu_dots` is just its clock: the dots run since power-on.
-The next step makes a PPU that is run for them.
+the PPU. It also owns the `Ppu` and runs three of its dots after each CPU cycle; `ppu_dots` is the PPU's own
+count.
 
 The order inside `tick` is a provisional choice: the CPU's access first, then the three dots. Where in
 the cycle the CPU really samples the PPU is not documented, so the choice is kept in this one
@@ -136,8 +152,7 @@ given to CMake, and registered with CTest then. It loads the ROM through `parse_
 builds a `Console`, runs the reset sequence (7 cycles, which is where the log starts counting), then
 uses `set_registers` to put the CPU in the log's first state: PC `$C000`, SP `$FD`, P `$24`, A, X and
 Y zero. For each line of the log it parses the PC, A, X, Y, P, SP, `CYC` and the PPU's scanline and
-dot, compares them with the CPU's registers, the cycle count and the `Console`'s dot counter (folded into
-341-dot lines; the whole run is inside the first frame, so there is no odd-frame skip) before the
+dot, compares them with the CPU's registers, the cycle count and the `Ppu`'s line and dot before the
 instruction, and runs one instruction with `Console::step_instruction`. The disassembly is not compared. The first difference ends
 the run with both lines printed. At the end the ROM's own verdict, `$02` (official opcodes) and
 `$03` (unofficial ones), must be zero. Exit status: 0 for a match, 1 for a mismatch, 2 for bad input.
@@ -169,6 +184,12 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `every_cpu_cycle_brings_three_dots` | After each of 500 ticks, the cycle number is `i` and the dots are `3 * i` |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
 | `a_later_reset_does_not_restart_the_clock` | A second reset adds its 7 cycles and 21 dots to the running totals |
+| `starts_at_the_top_left_with_vblank_clear` | Power-on position and the first tick |
+| `a_line_is_341_dots_and_a_frame_262_lines` | The wrap at dot 340 and line 261, and 89,342 dots per frame |
+| `vblank_rises_at_241_1_and_falls_at_261_1` | The dot of each vblank event over two frames, 6820 dots apart, one frame between repeats |
+| `without_rendering_no_frame_is_short` | Five frames, each 89,342 dots, with rendering off |
+| `with_rendering_every_other_frame_is_one_dot_short` | The 89,341 and 89,342 alternation, and (339,261) followed by (0,0) |
+| `the_skip_follows_the_rendering_switch_at_the_last_moment` | Switching on before dot 339 skips; after it, no |
 | `a_plain_image_is_located` | Mapper, mirroring, and that `prg` and `chr` hold the right bytes |
 | `no_chr_rom_means_chr_ram` | CHR size 0 gives `chr_ram` and an empty `chr` |
 | `battery_trainer_and_four_screen_flags` | The battery and trainer flags, the trainer bytes, and four-screen over vertical |

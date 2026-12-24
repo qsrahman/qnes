@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1 and 2.2 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected), NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given, and so does its PPU column against `Console`'s dot counter (3 dots per CPU cycle). The code was then converted from C17 to C++17 (the CPU library stays C). `Console` is the master clock that runs the CPU and counts the PPU's dots; the PPU itself is not started.
+Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2 and 3.1 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected), NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given, and so does its PPU column against `Console`'s dot counter (3 dots per CPU cycle). The code was then converted from C17 to C++17 (the CPU library stays C). `Console` is the master clock that runs the CPU and counts the PPU's dots; `Ppu` counts the beam's dots, lines and frames, sets and clears the vblank flag, and skips the odd-frame dot; nothing is drawn yet.
 
 ## Steps
 
@@ -47,7 +47,7 @@ Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1 and 2.2 are done (2026-12-23): `qnes_core` an
 
 ### 3. PPU timing and registers
 
-- [ ] **3.1 — Frame timing:** 341 dots by 262 scanlines, the odd-frame skipped dot, vblank set at
+- [x] **3.1 — Frame timing:** 341 dots by 262 scanlines, the odd-frame skipped dot, vblank set at
   scanline 241 dot 1 and cleared on the pre-render line. **Gate:** Tests on the exact dot of each
   event over two frames.
 - [ ] **3.2 — `$2000/$2001/$2002`:** Control and mask registers, the status read that clears vblank
@@ -142,6 +142,10 @@ Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1 and 2.2 are done (2026-12-23): `qnes_core` an
   the one place `Console::tick`. The NESdev wiki gives 3 dots per CPU cycle but not where in the
   cycle the CPU samples, and says the alignment is one of three, fixed per power-up; so this is
   to be settled with the PPU timing test ROMs at step 3.3 (`ppu_vbl_nmi`) and recorded here.
+- Which frame is odd at power-on, and the PPU's initial dot and line (step 3.1). The wiki states
+  neither; the PPU starts at line 0, dot 0 (where the nestest log starts) in an even frame, so the
+  first pre-render line to be shortened is the one that ends the first frame. Settle with a test ROM
+  (`ppu_vbl_nmi`, step 3.3) and record it here.
 - NES 2.0 header support and PAL: after step 9.
 - Pacing and threads: step 6.1 runs the emulation from the UI timer; once audio exists (7.5), decide
   whether the audio ring fill level should pace the emulation instead, and whether it moves to its

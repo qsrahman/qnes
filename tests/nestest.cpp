@@ -152,10 +152,8 @@ int main(int argc, char** argv) {
         }
         const m6502_registers_t got = console.cpu().registers();
         const std::uint64_t cycles = console.cpu_cycles();
-        /* The whole run is inside the first frame, so there is no odd-frame skip to account for. */
-        const std::uint64_t dots = console.ppu_dots();
-        const unsigned scanline = static_cast<unsigned>(dots / 341 % 262);
-        const unsigned dot = static_cast<unsigned>(dots % 341);
+        const unsigned scanline = console.ppu().scanline();
+        const unsigned dot = console.ppu().dot();
 
         if (got.pc != want.pc || got.a != want.a || got.x != want.x || got.y != want.y ||
             got.p != want.p || got.sp != want.sp || cycles != want.cycles ||

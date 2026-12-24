@@ -34,6 +34,7 @@ inline std::unique_ptr<qnes::Nrom> board(const std::vector<std::uint8_t>& progra
 bool test_cpu();
 bool test_cpu_bus();
 bool test_console();
+bool test_ppu();
 bool test_ines_loader();
 bool test_nrom();
 

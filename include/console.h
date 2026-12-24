@@ -4,6 +4,7 @@
 #include <cpu.h>
 #include <cpu_bus.h>
 #include <mapper.h>
+#include <ppu.h>
 
 #include <cstdint>
 #include <memory>
@@ -36,18 +37,19 @@ public:
     m6502_tick_result_t step_instruction();
 
     std::uint64_t cpu_cycles() const { return cpu_.cycle_count(); }
-    /* The PPU dots run so far, from power-on. The PPU does not exist yet; this is its clock. */
-    std::uint64_t ppu_dots() const { return ppu_dots_; }
+    /* The PPU dots run so far, from power-on. */
+    std::uint64_t ppu_dots() const { return ppu_.dots(); }
 
     Cpu<CpuBus>& cpu() { return cpu_; }
     CpuBus& bus() { return bus_; }
+    Ppu& ppu() { return ppu_; }
 
 private:
     /* The order of members is the order of construction: each refers to the one before it. */
     std::unique_ptr<Mapper> mapper_;
     CpuBus bus_;
     Cpu<CpuBus> cpu_;
-    std::uint64_t ppu_dots_ = 0;
+    Ppu ppu_;
 };
 
 }  // namespace qnes
