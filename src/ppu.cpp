@@ -2,6 +2,12 @@
 
 namespace qnes {
 
+namespace {
+
+constexpr unsigned status_register = 2;
+
+}  // namespace
+
 void Ppu::tick() {
     ++dots_;
     /*
@@ -10,7 +16,7 @@ void Ppu::tick() {
      * after power-on is odd or even, so it is taken as even here, which makes the next one the
      * first to be short: provisional, to be settled with a test ROM (PLAN.md, Open decisions).
      */
-    if (scanline_ == pre_render_line && dot_ == 339 && !odd_frame_ && rendering_) {
+    if (scanline_ == pre_render_line && dot_ == 339 && !odd_frame_ && rendering_enabled()) {
         dot_ = 0;
         scanline_ = 0;
         odd_frame_ = true;
@@ -25,11 +31,53 @@ void Ppu::tick() {
     }
     if (dot_ == 1) {
         if (scanline_ == vblank_line) {
-            vblank_ = true;
+            vblank_ = !vblank_suppressed_;
+            vblank_suppressed_ = false;
         } else if (scanline_ == pre_render_line) {
             vblank_ = false;
         }
     }
+}
+
+std::uint8_t Ppu::read_register(unsigned reg) {
+    if (reg == status_register) {
+        /* Only the flags go onto the latch (bits 7-5); the low five bits keep what it held. Sprite
+         * 0 and overflow, bits 6 and 5, are clear until sprites exist (PLAN.md, step 4.3). */
+        io_bus_ = static_cast<std::uint8_t>((io_bus_ & 0x1F) | (vblank_ ? 0x80 : 0));
+        vblank_ = false;
+        write_toggle_ = false;
+        /* A read at the dot before the flag would be set returns it clear and keeps it from being
+         * set. The reads on the dots after it return it set and clear it as usual; what they do to
+         * the NMI is PLAN.md, step 3.3. */
+        if (scanline_ == vblank_line && dot_ == 0) {
+            vblank_suppressed_ = true;
+        }
+    }
+    return io_bus_;
+}
+
+void Ppu::write_register(unsigned reg, std::uint8_t value) {
+    io_bus_ = value;
+    switch (reg) {
+    case 0:
+        ctrl_ = value;
+        break;
+    case 1:
+        mask_ = value;
+        break;
+    case 5:
+    case 6:
+        write_toggle_ = !write_toggle_;
+        break;
+    default:
+        break;
+    }
+}
+
+void Ppu::reset() {
+    ctrl_ = 0;
+    mask_ = 0;
+    write_toggle_ = false;
 }
 
 }  // namespace qnes

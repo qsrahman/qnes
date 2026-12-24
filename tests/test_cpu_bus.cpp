@@ -17,6 +17,7 @@ using qnes::Access;
 using qnes::Cpu;
 using qnes::CpuBus;
 using qnes::Nrom;
+using qnes::Ppu;
 
 constexpr Access kind = Access::data;
 
@@ -24,7 +25,8 @@ using Addresses = std::initializer_list<std::uint16_t>;
 
 bool ram_is_repeated_every_800() {
     auto nrom = board({});
-    CpuBus bus(*nrom);
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
 
     CHECK(nrom != nullptr);
     bus.write(0x0000, 0x11, kind);
@@ -54,15 +56,16 @@ bool remembers(CpuBus& bus, std::uint16_t address) {
 
 bool the_map_has_its_boundaries_where_it_should() {
     auto nrom = board({});
-    CpuBus bus(*nrom);
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
 
     CHECK(nrom != nullptr);
     CHECK(remembers(bus, 0x0000) && remembers(bus, 0x07FF) && remembers(bus, 0x0800));
     CHECK(remembers(bus, 0x1FFF));
-    /* Past the RAM, the PPU, APU and unused I/O windows, up to the cartridge: nothing is stored. */
-    for (const std::uint16_t address :
-         Addresses{0x2000, 0x2007, 0x2008, 0x3FFF, 0x4000, 0x4015, 0x4017, 0x4018, 0x401F, 0x4020,
-                   0x5FFF, 0x6000, 0x7FFF}) {
+    /* Past the PPU, the APU and unused I/O windows, up to the cartridge: nothing is stored. (Not
+     * the PPU's window: a write to its registers is remembered by its own latch.) */
+    for (const std::uint16_t address : Addresses{0x4000, 0x4015, 0x4017, 0x4018, 0x401F, 0x4020,
+                                                 0x5FFF, 0x6000, 0x7FFF}) {
         CHECK(!remembers(bus, address));
     }
     return true;
@@ -70,7 +73,8 @@ bool the_map_has_its_boundaries_where_it_should() {
 
 bool unmapped_reads_return_the_last_value_on_the_bus() {
     auto nrom = board({});
-    CpuBus bus(*nrom);
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
 
     CHECK(nrom != nullptr);
     bus.write(0x0010, 0x77, kind);
@@ -89,7 +93,8 @@ bool unmapped_reads_return_the_last_value_on_the_bus() {
 
 bool a_write_puts_its_value_on_the_bus_wherever_it_goes() {
     auto nrom = board({});
-    CpuBus bus(*nrom);
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
 
     CHECK(nrom != nullptr);
     for (const std::uint16_t address : Addresses{0x0300, 0x2000, 0x4014, 0x4018, 0x8000}) {
@@ -98,9 +103,8 @@ bool a_write_puts_its_value_on_the_bus_wherever_it_goes() {
         bus.write(0x0000, 0x00, kind);
         CHECK(bus.data_bus() == 0);
     }
-    /* A write into the placeholders and the ROM changes no memory. */
+    /* A write into the APU placeholder and the ROM changes no memory. */
     bus.write(0x0000, 0x99, kind);
-    bus.write(0x2000, 0x01, kind);
     bus.write(0x4000, 0x02, kind);
     bus.write(0x8000, 0x03, kind);
     CHECK(bus.read(0x0000, kind) == 0x99 && bus.read(0x8000, kind) == 0xEA);
@@ -109,12 +113,63 @@ bool a_write_puts_its_value_on_the_bus_wherever_it_goes() {
 
 bool the_cartridge_answers_from_4020_up() {
     auto nrom = board({0x12, 0x34});
-    CpuBus bus(*nrom);
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
 
     CHECK(nrom != nullptr);
     CHECK(bus.read(0x8000, kind) == 0x12 && bus.read(0x8001, kind) == 0x34);
     CHECK(bus.read(0xC000, kind) == 0x12);  // the 16 KB bank repeats
     CHECK(bus.read(0xFFFC, kind) == 0x00 && bus.read(0xFFFD, kind) == 0x80);
+    return true;
+}
+
+/* The PPU's window: eight registers repeated to $3FFF, reached through the bus. */
+bool the_ppu_window_is_eight_registers_repeated_to_3fff() {
+    auto nrom = board({});
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
+
+    CHECK(nrom != nullptr);
+    bus.write(0x2000, 0x81, kind);
+    bus.write(0x2001, 0x1E, kind);
+    CHECK(ppu.ctrl() == 0x81 && ppu.mask() == 0x1E);
+    /* The same registers at every repeat, to the last one: $2008 is $2000, $3FF9 is $2001. */
+    bus.write(0x2008, 0x10, kind);
+    bus.write(0x3FF9, 0x08, kind);
+    CHECK(ppu.ctrl() == 0x10 && ppu.mask() == 0x08);
+    /* $3456 is $2006: it toggles the write toggle, as $2006 does. */
+    CHECK(!ppu.write_toggle());
+    bus.write(0x3456, 0x00, kind);
+    CHECK(ppu.write_toggle());
+
+    /* The reads repeat too: the status register, with its flag, at every one of its addresses. */
+    for (const std::uint16_t address : Addresses{0x2002, 0x200A, 0x2FFA, 0x3FFA}) {
+        Ppu raised;
+        CpuBus other(*nrom, raised);
+
+        for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 1; ++i) {
+            raised.tick();
+        }
+        CHECK(raised.vblank());
+        CHECK((other.read(address, kind) & 0x80) != 0);
+        CHECK(!raised.vblank());
+    }
+    return true;
+}
+
+/* A read of the PPU puts what the PPU returns on the CPU's bus, not the CPU's old value. */
+bool a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus() {
+    auto nrom = board({});
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
+
+    CHECK(nrom != nullptr);
+    bus.write(0x0000, 0x11, kind);
+    bus.write(0x2000, 0x5A, kind);  // the PPU's latch is 5A, the CPU's bus 5A
+    bus.write(0x0001, 0x22, kind);  // the CPU's bus is 22 now, the PPU's still 5A
+    CHECK(bus.read(0x2005, kind) == 0x5A);  // a write-only port: the PPU's latch
+    CHECK(bus.data_bus() == 0x5A);
+    CHECK(bus.read(0x3FFF, kind) == 0x5A);
     return true;
 }
 
@@ -135,7 +190,8 @@ public:
 /* NROM answers nothing below $8000, so only a board that does shows where the cartridge starts. */
 bool the_cartridge_gets_exactly_the_space_from_4020() {
     ProbeMapper probe;
-    CpuBus bus(probe);
+    Ppu ppu;
+    CpuBus bus(probe, ppu);
 
     bus.write(0x0000, 0x6B, kind);
     CHECK(bus.read(0x401F, kind) == 0x6B);  // not the cartridge's: the latch
@@ -164,7 +220,8 @@ bool the_cpu_sees_the_map_through_its_accesses() {
         0xAE, 0x00, 0x50,  /* 8008  LDX $5000  (nothing there: the high address byte) */
         0xAC, 0x34, 0x12,  /* 800B  LDY $1234  (RAM, the mirror of $0234) */
     });
-    CpuBus bus(*nrom);
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
     Cpu<CpuBus> cpu(bus, qnes::ricoh_2a03_config());
 
     CHECK(nrom != nullptr);
@@ -192,6 +249,8 @@ bool test_cpu_bus() {
     return ram_is_repeated_every_800() && the_map_has_its_boundaries_where_it_should() &&
            unmapped_reads_return_the_last_value_on_the_bus() &&
            a_write_puts_its_value_on_the_bus_wherever_it_goes() &&
+           the_ppu_window_is_eight_registers_repeated_to_3fff() &&
+           a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus() &&
            the_cartridge_answers_from_4020_up() &&
            the_cartridge_gets_exactly_the_space_from_4020() &&
            the_cpu_sees_the_map_through_its_accesses();

@@ -3,6 +3,7 @@
 
 #include <cpu.h>
 #include <mapper.h>
+#include <ppu.h>
 
 #include <array>
 #include <cstdint>
@@ -13,11 +14,12 @@ namespace qnes {
  * The CPU's memory map, as the bus of a Cpu<CpuBus>: https://www.nesdev.org/wiki/CPU_memory_map
  *
  *     $0000-$1FFF  2 KB of RAM, repeated every $800
- *     $2000-$3FFF  the PPU's eight registers, repeated every 8 bytes (a placeholder for now)
+ *     $2000-$3FFF  the PPU's eight registers, repeated every 8 bytes
  *     $4000-$401F  the APU and I/O registers (a placeholder for now)
  *     $4020-$FFFF  the cartridge, through its Mapper
  *
- * Where nothing drives the bus, a read returns what the data bus last held. The CPU puts every
+ * The PPU drives the bus when it is read, with its own I/O bus latch (not the CPU's). Where nothing
+ * drives the bus, a read returns what the data bus last held. The CPU puts every
  * value it reads or writes on the bus, so that is the byte of the last access of any kind; this
  * is why an absolute read of unmapped space returns the high byte of its address, the last
  * operand byte fetched. Whether a write loads the latch is not stated on the wiki's open bus page;
@@ -25,8 +27,8 @@ namespace qnes {
  */
 class CpuBus {
 public:
-    /* The mapper must outlive the bus. */
-    explicit CpuBus(Mapper& mapper);
+    /* The mapper and the PPU must outlive the bus. */
+    CpuBus(Mapper& mapper, Ppu& ppu);
 
     std::uint8_t read(std::uint16_t address, Access kind);
     void write(std::uint16_t address, std::uint8_t value, Access kind);
@@ -36,6 +38,7 @@ public:
 
 private:
     Mapper& mapper_;
+    Ppu& ppu_;
     std::array<std::uint8_t, 2048> ram_{};  // zero at start; the real RAM's contents are undefined
     std::uint8_t data_bus_ = 0;
 };

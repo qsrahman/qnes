@@ -6,10 +6,16 @@
 namespace qnes {
 
 /*
- * The NTSC 2C02's frame timing so far: where the beam is, the odd-frame skipped dot, and the
- * vblank flag. Frames are 262 lines of 341 dots: lines 0-239 are visible, 240 is idle, 241-260 are
- * vblank and 261 is the pre-render line (https://www.nesdev.org/wiki/PPU_frame_timing).
- * Dots count from 0, as on the wiki. One call of tick is one dot.
+ * The NTSC 2C02 so far: where the beam is, the odd-frame skipped dot, the vblank flag, and the
+ * registers $2000, $2001 and $2002. Frames are 262 lines of 341 dots: lines 0-239 are visible, 240
+ * is idle, 241-260 are vblank and 261 is the pre-render line
+ * (https://www.nesdev.org/wiki/PPU_frame_timing). Dots count from 0, as on the wiki. One call of
+ * tick is one dot.
+ *
+ * The CPU reaches the registers through read_register and write_register, with the register number
+ * 0-7 that its address selects (the bus does the repeat of the eight every 8 bytes). The PPU's
+ * I/O bus latch, the byte the CPU sees from write-only ports, is modeled; its decay over some
+ * milliseconds is not (https://www.nesdev.org/wiki/Open_bus_behavior).
  */
 class Ppu {
 public:
@@ -21,24 +27,44 @@ public:
     /* Runs one dot. */
     void tick();
 
+    /* A read of register 0-7. Every one but $2002 returns the I/O bus latch for now; $2004 and
+     * $2007 get their own values with the OAM and VRAM ports (PLAN.md, step 3.4). */
+    std::uint8_t read_register(unsigned reg);
+    /* A write to register 0-7: it loads the latch, whatever the register. */
+    void write_register(unsigned reg, std::uint8_t value);
+
+    /* What the reset button does: clears $2000, $2001 and the write toggle. The vblank flag and the
+     * beam are left as they are. */
+    void reset();
+
     unsigned scanline() const { return scanline_; }
     unsigned dot() const { return dot_; }
     /* The PPU dots run since power-on, counting every dot the skip takes away as not run. */
     std::uint64_t dots() const { return dots_; }
     bool vblank() const { return vblank_; }
 
-    /*
-     * Whether background or sprite rendering is on, which decides the odd-frame skip. This stands
-     * in for the mask register until it exists ($2001, PLAN.md step 3.2).
-     */
-    void set_rendering_enabled(bool enabled) { rendering_ = enabled; }
+    std::uint8_t ctrl() const { return ctrl_; }  // $2000
+    std::uint8_t mask() const { return mask_; }  // $2001
+    /* Whether the background (mask bit 3) or the sprites (bit 4) are on, which decides the
+     * odd-frame skip. */
+    bool rendering_enabled() const { return (mask_ & 0x18) != 0; }
+    /* The write toggle $2005 and $2006 share: set by the first of a pair of writes, cleared by the
+     * second and by a $2002 read. Only the toggle is here; the registers it steers come in step
+     * 3.4. */
+    bool write_toggle() const { return write_toggle_; }
+    std::uint8_t io_bus() const { return io_bus_; }
 
 private:
     unsigned scanline_ = 0;
     unsigned dot_ = 0;
     std::uint64_t dots_ = 0;
     bool vblank_ = false;
-    bool rendering_ = false;
+    /* A $2002 read on the dot before vblank would rise: the flag is then not set at all. */
+    bool vblank_suppressed_ = false;
+    std::uint8_t ctrl_ = 0;
+    std::uint8_t mask_ = 0;
+    std::uint8_t io_bus_ = 0;
+    bool write_toggle_ = false;
     /* The parity of the frame that runs from one (0,0) to the next; the pre-render line at its end
      * belongs to the next frame, as on the wiki. The first frame is even. */
     bool odd_frame_ = false;

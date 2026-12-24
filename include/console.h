@@ -26,8 +26,12 @@ public:
     Console(const Console&) = delete;
     Console& operator=(const Console&) = delete;
 
-    /* Schedules a CPU reset, as the reset button does; its seven cycles run in the next ticks. */
-    void reset() { cpu_.reset(); }
+    /* Does what the reset button does: schedules a CPU reset, whose seven cycles run in the next
+     * ticks, and resets the PPU's registers. */
+    void reset() {
+        cpu_.reset();
+        ppu_.reset();
+    }
 
     /* Runs one CPU cycle and the three PPU dots that go with it. */
     Tick tick();
@@ -47,9 +51,9 @@ public:
 private:
     /* The order of members is the order of construction: each refers to the one before it. */
     std::unique_ptr<Mapper> mapper_;
+    Ppu ppu_;
     CpuBus bus_;
     Cpu<CpuBus> cpu_;
-    Ppu ppu_;
 };
 
 }  // namespace qnes

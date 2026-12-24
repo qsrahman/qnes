@@ -75,10 +75,42 @@ bool a_later_reset_does_not_restart_the_clock() {
     return true;
 }
 
+/* The CPU's stores and loads reach the PPU's registers, and its clock is the console's. */
+bool a_program_drives_the_ppu_registers() {
+    auto console = console_with({0xA9, 0x18,        // 8000 LDA #$18
+                                 0x8D, 0x01, 0x20,  // 8002 STA $2001  (background and sprites on)
+                                 0xAD, 0x02, 0x20,  // 8005 LDA $2002
+                                 0x4C, 0x05, 0x80});  // 8008 JMP $8005, polling the status
+    CHECK(console != nullptr);
+    console->reset();
+    (void)console->step_instruction();  // the reset
+    (void)console->step_instruction();  // LDA #$18
+    CHECK(!console->ppu().rendering_enabled());
+    (void)console->step_instruction();  // STA $2001
+    CHECK(console->ppu().mask() == 0x18 && console->ppu().rendering_enabled());
+
+    /* Poll $2002 until bit 7 shows. The loop is 7 cycles, 21 dots, and the read is the last cycle
+     * of the LDA, so when the LDA ends the beam is within one loop and the last cycle's 3 dots of
+     * the flag's rising dot, line 241 dot 1. The read cleared the flag. */
+    unsigned iterations = 0;
+    while ((console->cpu().registers().a & 0x80) == 0 && iterations++ < 20000) {
+        (void)console->step_instruction();
+    }
+    CHECK((console->cpu().registers().a & 0x80) != 0);
+    CHECK(console->ppu().scanline() == 241 && console->ppu().dot() >= 1 &&
+          console->ppu().dot() <= 1 + 21 + 3);
+    CHECK(!console->ppu().vblank());
+
+    /* A reset through the console clears the mask again. */
+    console->reset();
+    CHECK(console->ppu().mask() == 0);
+    return true;
+}
+
 }  // namespace
 
 bool test_console() {
     return every_cpu_cycle_brings_three_dots() &&
            a_known_program_is_counted_instruction_by_instruction() &&
-           a_later_reset_does_not_restart_the_clock();
+           a_later_reset_does_not_restart_the_clock() && a_program_drives_the_ppu_registers();
 }

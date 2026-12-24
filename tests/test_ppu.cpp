@@ -105,7 +105,7 @@ bool without_rendering_no_frame_is_short() {
 bool with_rendering_every_other_frame_is_one_dot_short() {
     Ppu ppu;
 
-    ppu.set_rendering_enabled(true);
+    ppu.write_register(1, 0x08);
     const Trace trace = run(ppu, 4 * full_frame);
 
     CHECK(trace.wraps.size() == 4);
@@ -116,7 +116,7 @@ bool with_rendering_every_other_frame_is_one_dot_short() {
 
     /* The dot itself: the tick at (339,261) lands on (0,0), and (340,261) is never visited. */
     Ppu next;
-    next.set_rendering_enabled(true);
+    next.write_register(1, 0x18);
     for (std::uint64_t i = 0; i < full_frame - 2; ++i) {
         next.tick();
     }
@@ -134,7 +134,7 @@ bool the_skip_follows_the_rendering_switch_at_the_last_moment() {
         ppu.tick();
     }
     CHECK(ppu.scanline() == 261 && ppu.dot() == 338);
-    ppu.set_rendering_enabled(true);
+    ppu.write_register(1, 0x10);
     ppu.tick();
     ppu.tick();
     CHECK(ppu.scanline() == 0 && ppu.dot() == 0 && ppu.dots() == full_frame - 1);  // skipped
@@ -144,9 +144,172 @@ bool the_skip_follows_the_rendering_switch_at_the_last_moment() {
         late.tick();
     }
     CHECK(late.scanline() == 261 && late.dot() == 340);
-    late.set_rendering_enabled(true);
+    late.write_register(1, 0x08);
     late.tick();
     CHECK(late.scanline() == 0 && late.dot() == 0 && late.dots() == full_frame);
+    return true;
+}
+
+/* $2001 bits 3 and 4 are what turn rendering on; the left-edge and other bits do not. */
+bool rendering_is_on_with_background_or_sprites() {
+    Ppu ppu;
+
+    CHECK(!ppu.rendering_enabled());
+    ppu.write_register(1, 0x08);
+    CHECK(ppu.rendering_enabled());
+    ppu.write_register(1, 0x10);
+    CHECK(ppu.rendering_enabled());
+    ppu.write_register(1, 0x18);
+    CHECK(ppu.rendering_enabled());
+    ppu.write_register(1, 0xE7);  // everything else: greyscale, left columns, emphasis
+    CHECK(!ppu.rendering_enabled());
+    ppu.write_register(1, 0x00);
+    CHECK(!ppu.rendering_enabled());
+    return true;
+}
+
+bool control_and_mask_keep_what_was_written() {
+    Ppu ppu;
+
+    ppu.write_register(0, 0xA5);
+    ppu.write_register(1, 0x5A);
+    CHECK(ppu.ctrl() == 0xA5 && ppu.mask() == 0x5A);
+    ppu.write_register(0, 0x00);
+    CHECK(ppu.ctrl() == 0x00 && ppu.mask() == 0x5A);
+    return true;
+}
+
+/* Write-only ports return the latch, and any write, $2002's included, loads it. */
+bool the_io_latch_is_what_write_only_ports_return() {
+    Ppu ppu;
+
+    for (const unsigned reg : {0u, 1u, 3u, 5u, 6u}) {
+        CHECK(ppu.read_register(reg) == ppu.io_bus());
+    }
+    for (unsigned reg = 0; reg < 8; ++reg) {
+        const auto value = static_cast<std::uint8_t>(0x10 + reg);
+
+        ppu.write_register(reg, value);
+        CHECK(ppu.io_bus() == value);
+        CHECK(ppu.read_register(0) == value && ppu.read_register(5) == value);
+    }
+    ppu.write_register(2, 0xC3);  // the status register ignores the value but the latch takes it
+    CHECK(ppu.io_bus() == 0xC3);
+    CHECK(ppu.ctrl() == 0x10 && ppu.mask() == 0x11);
+    return true;
+}
+
+/* Moves a fresh PPU to the given position with rendering off. */
+Ppu at(unsigned scanline, unsigned dot) {
+    Ppu ppu;
+
+    for (unsigned i = 0; i < scanline * Ppu::dots_per_line + dot; ++i) {
+        ppu.tick();
+    }
+    return ppu;
+}
+
+/* The flag in bit 7, the latch in bits 4-0, and the flags only in the latch's bits 7-5. */
+bool a_status_read_returns_the_flag_over_the_latch_and_clears_it() {
+    Ppu ppu = at(241, 1);
+
+    CHECK(ppu.vblank());
+    ppu.write_register(0, 0x1F);
+    CHECK(ppu.read_register(2) == 0x9F);
+    CHECK(!ppu.vblank());
+    CHECK(ppu.io_bus() == 0x9F);  // the flag went onto the latch
+    CHECK(ppu.read_register(0) == 0x9F);
+    CHECK(ppu.read_register(2) == 0x1F);  // clear now: bit 7 off, the low five bits stay
+    CHECK(ppu.io_bus() == 0x1F);
+    CHECK(ppu.read_register(2) == 0x1F);
+
+    /* Bits 6 and 5, the sprite flags, are not set by anything yet. */
+    Ppu fresh;
+    fresh.write_register(0, 0xFF);
+    CHECK(fresh.read_register(2) == 0x1F);
+    return true;
+}
+
+bool the_status_read_clears_the_write_toggle_and_the_others_do_not() {
+    Ppu ppu;
+
+    CHECK(!ppu.write_toggle());
+    ppu.write_register(5, 0x00);
+    CHECK(ppu.write_toggle());
+    ppu.write_register(6, 0x00);
+    CHECK(!ppu.write_toggle());
+    ppu.write_register(6, 0x00);
+    CHECK(ppu.write_toggle());
+    /* The other registers and other reads leave it alone. */
+    ppu.write_register(0, 0xFF);
+    ppu.write_register(1, 0xFF);
+    ppu.write_register(3, 0xFF);
+    (void)ppu.read_register(0);
+    CHECK(ppu.write_toggle());
+    (void)ppu.read_register(2);
+    CHECK(!ppu.write_toggle());
+    return true;
+}
+
+/*
+ * A status read on the dot before the flag is set returns it clear and stops it being set; on the
+ * dots after, it returns it set and clears it. (What the NMI does in these cases is step 3.3.)
+ */
+bool the_vblank_race() {
+    Ppu before = at(241, 0);
+
+    CHECK(!before.vblank());
+    CHECK((before.read_register(2) & 0x80) == 0);
+    before.tick();
+    CHECK(before.scanline() == 241 && before.dot() == 1);
+    CHECK(!before.vblank());  // never set this frame
+    for (unsigned i = 0; i < 20; ++i) {
+        before.tick();
+    }
+    CHECK(!before.vblank());
+    /* The next frame is not affected. */
+    const Trace next = run(before, Ppu::dots_per_line * Ppu::lines_per_frame);
+    CHECK(next.rises.size() == 1 && next.rises[0].scanline == 241 && next.rises[0].dot == 1);
+
+    for (unsigned dot = 1; dot <= 3; ++dot) {
+        Ppu after = at(241, dot);
+
+        CHECK(after.vblank());
+        CHECK((after.read_register(2) & 0x80) != 0);
+        CHECK(!after.vblank());
+        after.tick();
+        CHECK(!after.vblank());  // it stays cleared until the next frame
+    }
+    /* A read a dot earlier still, on line 240, has nothing to do with it. */
+    Ppu early = at(240, 340);
+
+    CHECK((early.read_register(2) & 0x80) == 0);
+    early.tick();
+    early.tick();
+    CHECK(early.vblank());
+    return true;
+}
+
+/* The flag falls by itself on the pre-render line, and a read of a clear flag changes nothing. */
+bool a_status_read_after_the_flag_has_fallen_changes_nothing_else() {
+    Ppu ppu = at(261, 2);
+
+    CHECK(!ppu.vblank());
+    CHECK((ppu.read_register(2) & 0x80) == 0);
+    ppu.tick();
+    CHECK(ppu.scanline() == 261 && ppu.dot() == 3 && !ppu.vblank());
+    return true;
+}
+
+bool reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam() {
+    Ppu ppu = at(241, 1);
+
+    ppu.write_register(0, 0x80);
+    ppu.write_register(1, 0x1E);
+    ppu.write_register(5, 0x00);
+    ppu.reset();
+    CHECK(ppu.ctrl() == 0 && ppu.mask() == 0 && !ppu.write_toggle());
+    CHECK(ppu.vblank() && ppu.scanline() == 241 && ppu.dot() == 1);
     return true;
 }
 
@@ -157,5 +320,12 @@ bool test_ppu() {
            a_line_is_341_dots_and_a_frame_262_lines() &&
            vblank_rises_at_241_1_and_falls_at_261_1() && without_rendering_no_frame_is_short() &&
            with_rendering_every_other_frame_is_one_dot_short() &&
-           the_skip_follows_the_rendering_switch_at_the_last_moment();
+           the_skip_follows_the_rendering_switch_at_the_last_moment() &&
+           rendering_is_on_with_background_or_sprites() &&
+           control_and_mask_keep_what_was_written() &&
+           the_io_latch_is_what_write_only_ports_return() &&
+           a_status_read_returns_the_flag_over_the_latch_and_clears_it() &&
+           the_status_read_clears_the_write_toggle_and_the_others_do_not() && the_vblank_race() &&
+           a_status_read_after_the_flag_has_fallen_changes_nothing_else() &&
+           reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam();
 }

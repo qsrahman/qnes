@@ -8,7 +8,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
-| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing so far |
+| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing and `$2000`-`$2002` so far |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
@@ -82,7 +82,7 @@ the data bus, and refers to the cartridge's `Mapper`. `read` and `write` choose 
 | Address | Read | Write |
 |---|---|---|
 | `$0000`-`$1FFF` | RAM at `address & $7FF` | RAM at `address & $7FF` |
-| `$2000`-`$3FFF` | PPU registers: a placeholder, so open bus | ignored |
+| `$2000`-`$3FFF` | `Ppu::read_register(address & 7)` | `Ppu::write_register(address & 7, value)` |
 | `$4000`-`$401F` | APU and I/O: a placeholder, so open bus | ignored |
 | `$4020`-`$FFFF` | `Mapper::cpu_read`, or open bus if it answers nothing | `Mapper::cpu_write` |
 
@@ -90,14 +90,14 @@ Open bus is one byte, `data_bus_`: a read that something drives loads it with th
 of nothing returns it unchanged. A write loads it with the written value too, wherever it goes. (The
 wiki's open bus page does not say that for writes; the CPU does drive the bus then, so it is
 modeled, and the blargg tests will tell.) This is also why `LDA $5000` reads `$50`: the operand
-fetch of the address's high byte was the last access. The PPU's own registers return the PPU's I/O
-bus, not the CPU's, which step 3 will do; the placeholders return the CPU's latch until then. RAM
-starts as zero, though the real RAM's contents are undefined. The access kind is ignored, so dummy
+fetch of the address's high byte was the last access. A read of the PPU returns the PPU's own I/O
+bus latch, not the CPU's, and that value then goes onto the CPU's bus; the APU placeholder returns the
+CPU's latch. RAM starts as zero, though the real RAM's contents are undefined. The access kind is ignored, so dummy
 reads reach the bus as they should. There is no `peek` yet.
 
 ### `Ppu` (`src/ppu.cpp`)
 
-So far only the frame's timing: `tick` runs one dot and moves the beam, which is a `scanline` (0 to
+So far the frame's timing and three registers. `tick` runs one dot and moves the beam, which is a `scanline` (0 to
 261) and a `dot` (0 to 340), numbered as on the wiki. Lines 0-239 are visible, 240 is idle, 241-260
 are vblank and 261 is the pre-render line. The `vblank` flag is set by the tick that reaches line
 241, dot 1 and cleared by the one that reaches line 261, dot 1, 6820 dots later.
@@ -105,20 +105,40 @@ are vblank and 261 is the pre-render line. The `vblank` flag is set by the tick 
 The odd-frame skip: when the frame the beam is about to enter is odd and rendering is on, the tick at
 line 261, dot 339 lands on line 0, dot 0, so dot 340 of the pre-render line is never run and the
 frame is 89,341 dots instead of 89,342. The switch is read at that tick, as the wiki says it must
-be on. `set_rendering_enabled` stands in for the mask register until step 3.2. The initial position
-(line 0, dot 0) and an even first frame are provisional; the wiki does not state them (see the open
-decisions in `PLAN.md`).
+be on, and `rendering_enabled` is `$2001` bit 3 or bit 4. The initial position (line 0, dot 0) and an
+even first frame are provisional; the wiki does not state them (see the open decisions in
+`PLAN.md`).
+
+The registers are reached through `read_register` and `write_register` with the number 0-7; `CpuBus`
+passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FFF`.
+- `$2000` and `$2001` keep the byte written (`ctrl`, `mask`). Their other bits do nothing yet; `$2000`'s
+  NMI-enable bit is step 3.3 and its nametable bits go to `t` at step 3.4.
+- `$2002` is the status. A read returns the vblank flag in bit 7 and the I/O bus latch's low five bits
+  in bits 4-0, puts the flag (bits 7-5) onto the latch, clears the flag and clears the write toggle.
+  Bits 6 and 5 (sprite 0 and overflow) are always clear until step 4.3.
+- The I/O bus latch (`io_bus`) is loaded by every register write, `$2002`'s included, and is what a read of
+  a write-only port returns. Its decay over milliseconds is not modeled. `$2004` and `$2007`, which
+  are readable, return the latch too until step 3.4.
+- The write toggle (`write_toggle`) is flipped by writes to `$2005` and `$2006`; nothing else of those
+  registers exists yet.
+- The vblank race: a `$2002` read when the PPU is on line 241, dot 0 (the dot before the flag
+  rises) returns it clear and the flag is then never set that frame (`vblank_suppressed_`). Reads
+  on the next dots find it set, return it and clear it as usual. What the NMI does is step 3.3. Which
+  dot a CPU read sees depends on the order inside `Console::tick`, which is provisional.
+- `reset` (the button) clears `$2000`, `$2001` and the toggle. The flag and the beam stay.
+- Not done: the first ~29,658 CPU cycles after power-on or reset, in which the PPU ignores writes to
+  `$2000`, `$2001`, `$2005` and `$2006` (the wiki gives only the cycle count, not a dot), and the
+  power-on values the wiki calls random (the flag starts clear here).
 
 ### `Console` (`src/console.cpp`)
 
-The machine so far: it owns the cartridge (a `Mapper` it is given), the `CpuBus` that refers to it, and
-the `Cpu<CpuBus>` that refers to the bus, declared in that order so that they are built in that order.
-It cannot be copied. `tick` is one CPU cycle: it runs the CPU's tick, then adds three to `ppu_dots`
-(NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU). `step_instruction` ticks
-until the CPU reports the end of an instruction, an interrupt entry or the reset, and returns that
-result. `reset` schedules a CPU reset only; the clock goes on, as the reset button does not stop
-the PPU. It also owns the `Ppu` and runs three of its dots after each CPU cycle; `ppu_dots` is the PPU's own
-count.
+The machine so far: it owns the cartridge (a `Mapper` it is given), the `Ppu`, the `CpuBus` that refers
+to both, and the `Cpu<CpuBus>` that refers to the bus, declared in that order so that they are built
+in that order. It cannot be copied. `tick` is one CPU cycle: it runs the CPU's tick, then three PPU
+dots (NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU); `ppu_dots` is the PPU's
+own count. `step_instruction` ticks until the CPU reports the end of an instruction, an interrupt
+entry or the reset, and returns that result. `reset` schedules the CPU's reset and resets the PPU's
+registers; the clock goes on, as the reset button does not stop the PPU.
 
 The order inside `tick` is a provisional choice: the CPU's access first, then the three dots. Where in
 the cycle the CPU really samples the PPU is not documented, so the choice is kept in this one
@@ -177,11 +197,14 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `ram_is_repeated_every_800` | RAM at `$0000`, `$0800`, `$1000` and `$1800` is one RAM, and neighbours stay apart |
 | `the_map_has_its_boundaries_where_it_should` | Which of 17 addresses around each boundary hold a value, by writing, reading elsewhere and reading back |
 | `unmapped_reads_return_the_last_value_on_the_bus` | Open-bus reads return and keep the latch; driven reads replace it |
-| `a_write_puts_its_value_on_the_bus_wherever_it_goes` | A write loads the latch, and writes to the placeholders and ROM change no memory |
+| `a_write_puts_its_value_on_the_bus_wherever_it_goes` | A write loads the latch, and writes to the APU placeholder and ROM change no memory |
+| `the_ppu_window_is_eight_registers_repeated_to_3fff` | Writes reach `$2000`/`$2001`/`$2006` at their repeats up to `$3FFF`, and the status read at four of its addresses |
+| `a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus` | A read of a write-only port gives the PPU's latch, not the CPU's, and puts it on the CPU's bus |
 | `the_cartridge_answers_from_4020_up` | PRG reads, the 16 KB repeat and the vectors, through the bus |
 | `the_cartridge_gets_exactly_the_space_from_4020` | With a test mapper that answers everywhere: `$401F` is not the cartridge's and `$4020` is; writes reach it only from `$4020` |
 | `the_cpu_sees_the_map_through_its_accesses` | A program on the CPU: a store through a RAM mirror, a load back, and `LDX $5000` reading the high address byte |
 | `every_cpu_cycle_brings_three_dots` | After each of 500 ticks, the cycle number is `i` and the dots are `3 * i` |
+| `a_program_drives_the_ppu_registers` | `STA $2001` sets the mask; a `LDA $2002` loop sees the flag within a loop of line 241, dot 1, and the read clears it; reset clears the mask |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
 | `a_later_reset_does_not_restart_the_clock` | A second reset adds its 7 cycles and 21 dots to the running totals |
 | `starts_at_the_top_left_with_vblank_clear` | Power-on position and the first tick |
@@ -190,6 +213,14 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `without_rendering_no_frame_is_short` | Five frames, each 89,342 dots, with rendering off |
 | `with_rendering_every_other_frame_is_one_dot_short` | The 89,341 and 89,342 alternation, and (339,261) followed by (0,0) |
 | `the_skip_follows_the_rendering_switch_at_the_last_moment` | Switching on before dot 339 skips; after it, no |
+| `rendering_is_on_with_background_or_sprites` | Mask bits 3 and 4 turn rendering on; the other six bits do not |
+| `control_and_mask_keep_what_was_written` | `$2000` and `$2001` hold their bytes independently |
+| `the_io_latch_is_what_write_only_ports_return` | Every register write, `$2002`'s included, loads the latch, and write-only reads return it |
+| `a_status_read_returns_the_flag_over_the_latch_and_clears_it` | `$9F`, then the flag on the latch, then `$1F` once cleared; bits 6 and 5 stay clear |
+| `the_status_read_clears_the_write_toggle_and_the_others_do_not` | `$2005`/`$2006` flip the toggle; `$2000`, `$2001`, `$2003` and other reads do not; `$2002` clears it |
+| `the_vblank_race` | A read at (241,0) returns it clear and the flag never rises; at (241,1)-(241,3) it returns it set and clears it; from (240,340) nothing special |
+| `a_status_read_after_the_flag_has_fallen_changes_nothing_else` | A read on the pre-render line, with the flag clear, returns bit 7 clear |
+| `reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam` | What `reset` touches |
 | `a_plain_image_is_located` | Mapper, mirroring, and that `prg` and `chr` hold the right bytes |
 | `no_chr_rom_means_chr_ram` | CHR size 0 gives `chr_ram` and an empty `chr` |
 | `battery_trainer_and_four_screen_flags` | The battery and trainer flags, the trainer bytes, and four-screen over vertical |

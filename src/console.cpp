@@ -8,7 +8,7 @@
 namespace qnes {
 
 Console::Console(std::unique_ptr<Mapper> mapper)
-    : mapper_(std::move(mapper)), bus_(*mapper_), cpu_(bus_, ricoh_2a03_config()) {
+    : mapper_(std::move(mapper)), bus_(*mapper_, ppu_), cpu_(bus_, ricoh_2a03_config()) {
     assert(mapper_ != nullptr);
 }
 
