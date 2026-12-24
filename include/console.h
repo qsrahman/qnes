@@ -34,8 +34,13 @@ public:
         ppu_.reset();
     }
 
-    /* Runs one CPU cycle, in which the CPU's bus access is followed by the three PPU dots. */
-    Tick tick() { return cpu_.tick(); }
+    /*
+     * Runs one CPU cycle, in which the CPU's bus access is followed by the three PPU dots. A write
+     * to $4014 starts an OAM DMA (https://www.nesdev.org/wiki/DMA): the cycles after it are held
+     * reads, in which the DMA runs in the CPU's place and the dots still run, and the Tick says
+     * `held`.
+     */
+    Tick tick();
 
     /* Ticks until the beam next leaves the visible lines, which completes a picture in
      * `ppu().frame()`: from line 239 to 240, wherever it starts. */
@@ -67,6 +72,12 @@ private:
         explicit CycleBus(Console& console) : console_(console) {}
 
         std::uint8_t read(std::uint16_t address, Access kind) {
+            if (console_.dma_ == Dma::running) {
+                /* RDY holds this cycle: the DMA has the bus, and what the CPU read is lost. */
+                console_.dma_cycle();
+                console_.run_dots();
+                return console_.bus_.data_bus();
+            }
             const std::uint8_t value = console_.bus_.read(address, kind);
 
             console_.run_dots();
@@ -74,6 +85,10 @@ private:
         }
         void write(std::uint16_t address, std::uint8_t value, Access kind) {
             console_.bus_.write(address, value, kind);
+            if (address == oam_dma_address) {
+                console_.dma_ = Dma::requested;
+                console_.dma_page_ = value;
+            }
             console_.run_dots();
         }
         std::uint8_t peek(std::uint16_t address) { return console_.bus_.peek(address); }
@@ -83,6 +98,12 @@ private:
     };
 
     void run_dots();
+    void dma_cycle();
+
+    /* Where an OAM DMA is: asked for by the write, running with the CPU held, or done and waiting
+     * for the CPU to be let go. */
+    enum class Dma { idle, requested, running, finished };
+    static constexpr std::uint16_t oam_dma_address = 0x4014;
 
     /* The order of members is the order of construction: each refers to the one before it. */
     std::unique_ptr<Mapper> mapper_;
@@ -90,6 +111,12 @@ private:
     CpuBus bus_;
     CycleBus cycle_bus_;
     Cpu<CycleBus> cpu_;
+
+    Dma dma_ = Dma::idle;
+    std::uint8_t dma_page_ = 0;
+    unsigned dma_step_ = 0;     // the held cycles run
+    unsigned dma_cycles_ = 0;   // all the held cycles of this DMA: 513, or 514 with the alignment
+    std::uint8_t dma_byte_ = 0;  // what the last read of the DMA got
 };
 
 }  // namespace qnes

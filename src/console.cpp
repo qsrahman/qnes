@@ -26,6 +26,50 @@ Console::Console(std::unique_ptr<Mapper> mapper)
     cpu_.reset();  // power-on is a reset
 }
 
+Tick Console::tick() {
+    if (dma_ == Dma::finished) {
+        cpu_.set_rdy(true);
+        dma_ = Dma::idle;
+    }
+    const Tick tick = cpu_.tick();
+
+    if (dma_ == Dma::requested) {
+        /*
+         * The write cycle is over, and the CPU is held from its next read. The wiki: the halt
+         * cycle, an alignment cycle if the halt falls on the wrong half of the APU clock, then 256
+         * reads and writes of $2004. Which half the clock is on at power-on is random on the
+         * hardware and not given; here the write on an odd CPU cycle is the one that gets the
+         * alignment cycle, the usual "513, or 514 on an odd cycle".
+         */
+        cpu_.set_rdy(false);
+        dma_ = Dma::running;
+        dma_step_ = 0;
+        dma_cycles_ = 513 + static_cast<unsigned>(tick.cycle.cycle % 2);
+    }
+    return tick;
+}
+
+/* One held cycle of the DMA: the halt and alignment ones do nothing, then a read of the source
+ * page and a write to $2004 take turns. */
+void Console::dma_cycle() {
+    const unsigned first_copy = dma_cycles_ - 512;
+
+    if (dma_step_ >= first_copy) {
+        const unsigned n = dma_step_ - first_copy;
+
+        if (n % 2 == 0) {
+            const std::uint16_t source = static_cast<std::uint16_t>((dma_page_ * 256U) | (n / 2));
+
+            dma_byte_ = bus_.read(source, Access::data);
+        } else {
+            bus_.write(0x2004, dma_byte_, Access::data);
+        }
+    }
+    if (++dma_step_ == dma_cycles_) {
+        dma_ = Dma::finished;
+    }
+}
+
 void Console::run_frame() {
     while (true) {
         const bool drawing = ppu_.scanline() < Ppu::frame_height;

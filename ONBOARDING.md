@@ -33,6 +33,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
+| `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes_wx`, the optional wxWidgets window |
 | `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
@@ -99,7 +100,7 @@ the data bus, and refers to the cartridge's `Mapper`. `read` and `write` choose 
 | `$0000`-`$1FFF` | RAM at `address & $7FF` | RAM at `address & $7FF` |
 | `$2000`-`$3FFF` | `Ppu::read_register(address & 7)` | `Ppu::write_register(address & 7, value)` |
 | `$4016`, `$4017` | The controller in port 1 or 2 (`Controller::read`) in bit 0, the bus in bits 7-5 | `$4016` bit 0 is the strobe of both controllers |
-| the rest of `$4000`-`$401F` | APU and I/O: a placeholder, so open bus | ignored |
+| the rest of `$4000`-`$401F` | APU and I/O: a placeholder, so open bus | ignored here; `Console` sees `$4014` |
 | `$4020`-`$FFFF` | `Mapper::cpu_read`, or open bus if it answers nothing | `Mapper::cpu_write` |
 
 Open bus is one byte, `data_bus_`: a read that something drives loads it with the value, and a read
@@ -274,12 +275,20 @@ built in that order. It cannot be copied. The constructor schedules the CPU's re
 one, so a new console starts at the reset vector. `CycleBus` is the bus the CPU sees: it forwards each
 access to the `CpuBus` and then runs `run_dots`, the cycle's three PPU dots (NTSC: the master clock
 divided by 12 for the CPU and by 4 for the PPU), handing the CPU the PPU's NMI pin after each dot.
-`tick` is therefore just the CPU's tick; `ppu_dots` is the PPU's own count. `run_frame` ticks until the
+`tick` is the CPU's tick plus the DMA bookkeeping below; `ppu_dots` is the PPU's own count. `run_frame` ticks until the
 beam goes from line 239 to 240, which leaves a complete picture in the PPU's `frame()`. `step_instruction` ticks until
 the CPU reports the end of an instruction, an interrupt entry or the reset, and returns that result.
 `reset` schedules the CPU's reset and resets the PPU's registers; the clock goes on, as the reset
 button does not stop the PPU.
 
+OAM DMA: `CycleBus::write` notes a write to `$4014` (`CpuBus` itself ignores it) with the page.
+`tick`, once the write's cycle is over, drops the CPU's RDY line, so its next cycles are held reads;
+`CycleBus::read` then does not read but runs `dma_cycle` and the dots, and returns the bus's value
+(the CPU's repeated read is lost). The held cycles are 513, plus 1 if the write cycle's number is
+odd: the halt, the alignment cycle if any, then 256 pairs of a read of `page * 256 + i` through
+`CpuBus` and a write of it to `$2004`, so OAMADDR starts where it was and wraps. When the last write
+is done the next `tick` raises RDY, and the CPU makes the read it was held on. Which parity pays for
+the alignment is a choice (PLAN open decisions).
 The order inside a cycle is the choice the blargg `ppu_vbl_nmi` tests allow, kept in `run_dots`: a
 read or write sees the PPU as of the dots before it, and the CPU's interrupt poll, which comes at the
 end of the cycle, sees the pin as the cycle's own dots left it. With the poll before the dots, tests 05
@@ -340,8 +349,9 @@ held while either is). `Screen` takes the keyboard (it is focused at start, by a
 size change) and passes its `wxEVT_KEY_DOWN` and `KEY_UP` to the `Keypad` of `Frame`, and lets
 unbound keys go on so menu shortcuts work; losing focus releases every key, as no key-up will come.
 The bindings are the arrows, `X` for A, `Z` for B, Return and keypad Enter for Start, Backspace for
-Select. `run` sets controller 0's buttons from the `Keypad` once before the frames it runs, so
-input is sampled at 60 Hz or less. The Machine menu has Pause (the stopwatch is paused, so
+Select. `run` sets controller 0's buttons from `Keypad::sample` once before the frames it runs,
+so input is sampled at 60 Hz or less; `sample` also reports a key pressed and released since the
+last sample, so a tap is never lost. The Machine menu has Pause (the stopwatch is paused, so
 resuming does not run the frames that passed) and Reset (`Console::reset`); Size has 1x to 4x,
 which set the client size to that multiple of 256 x 240.
 
@@ -397,6 +407,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_strobe_is_bit_0_only_and_a_write_to_4017_does_not_reach_the_controllers` | Bit 0 clear is no strobe; `$4017` writes change nothing |
 | `peek_does_not_shift_the_controller` | `peek` of `$4016` twice leaves A and B to read |
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
+| `a_tap_shorter_than_a_frame_is_still_seen_once` | `sample` reports a press and release between frames once, a held key each time |
 | `a_key_that_is_not_bound_is_not_taken` | Unbound key: not taken, no buttons |
 | `auto_repeat_does_not_stack_and_one_release_lets_go` | Three downs, one up |
 | `a_button_with_two_keys_is_held_while_either_is` | Two keys for Start |
@@ -419,6 +430,11 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_status_read_at_241_4_is_too_late` | A read at (241,4): the NMI is taken as usual |
 | `enabling_nmi_in_vblank_gives_an_immediate_nmi` | An enable in mid-vblank is taken within a few cycles (entry ends on 27,510), and an off-and-on with a cycle between is a second one |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
+| `a_dma_stalls_the_cpu_for_513_or_514_cycles_by_parity` | Two programs whose `STA $4014` fall on cycles of each parity: 513 held cycles on even, 514 on odd |
+| `the_program_resumes_after_the_dma_and_the_dots_kept_running` | 3 dots per held cycle; the instruction after the write then runs (LDX sets X) |
+| `the_page_is_copied_to_oam_from_oamaddr_and_wraps` | A RAM page with OAMADDR `$10`: 256 bytes in order with wrap, OAMADDR back at `$10` |
+| `the_source_page_is_the_value_written` | Page `$80`, the cartridge's, copied |
+| `other_writes_hold_nothing` | `$4015` and `$4013` writes hold no cycle |
 | `a_frame_ends_as_the_beam_leaves_the_visible_lines` | `run_frame` stops at line 240 within the cycle's dots, twice, a frame about 89,342 dots apart |
 | `a_new_console_starts_by_itself` | Power-on is a reset: no `reset()` call, and the first instruction is the one at the vector |
 | `a_pin_raised_in_a_cycle_is_seen_by_that_cycles_poll` | With the NOPs on odd cycles, the NMI entry is 27,397-27,403: the poll sees the pin raised by its own cycle's dots |

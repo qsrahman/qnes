@@ -70,6 +70,8 @@ public:
     std::uint16_t t() const { return t_; }
     std::uint8_t fine_x() const { return fine_x_; }
     std::uint8_t oam_addr() const { return oam_addr_; }
+    /* The 256 bytes of sprite memory, as stored (bits 2-4 of attribute bytes included). */
+    const std::array<std::uint8_t, 256>& oam() const { return oam_; }
     std::uint8_t io_bus() const { return io_bus_; }
     /* $2002 bit 6, set when an opaque pixel of sprite 0 is drawn over an opaque background one, and
      * bit 5, set when the evaluation finds a ninth sprite on a line (with the hardware's bug in

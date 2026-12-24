@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.5, 5.1, 6.1 and 6.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5, 5.1, 5.2, 6.1 and 6.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
@@ -91,7 +91,7 @@ the rest; the numbers stay as they are.
 
 - [x] **5.1 — Controllers:** The `$4016/$4017` shift registers, strobe, open-bus upper bits.
   **Gate:** Strobe and read-out tests.
-- [ ] **5.2 — OAM DMA:** `$4014` halts the CPU for 513 or 514 cycles through RDY and copies a page
+- [x] **5.2 — OAM DMA:** `$4014` halts the CPU for 513 or 514 cycles through RDY and copies a page
   to OAM, starting on the right cycle parity. **Gate:** A cycle-count test for both parities.
 - [ ] **5.3 — IRQ line:** The CPU's IRQ line is the OR of all sources, recomputed every cycle.
   **Gate:** A test with a fake source that raises and clears it.
@@ -181,6 +181,13 @@ the rest; the numbers stay as they are.
   does not double-step (it does here); turning rendering off mid-frame can corrupt OAM and, with v in
   `$3C00`-`$3FFF`, the palette. The wiki gives no dot for the shift registers and latches decaying
   after about 2 frames.
+- OAM DMA (step 5.2): the wiki says the DMA is 513 or 514 cycles, 514 when the halt lands on the
+  other half of the APU clock, and that this half is random at power-on and is not "odd or even CPU
+  cycle". Here a write on an odd CPU cycle number (as `m6502_cycle_info_t::cycle` counts) takes 514.
+  Not modeled: the halted CPU's repeated read (it is lost, so no side effects), DMC DMA stealing
+  cycles from it (step 7.3), the `$2004` glitch for writes while rendering (the PPU ignores them
+  without the address bump), what OAMADDR does beyond returning to where it began, and the 2A07's
+  open bus oddity.
 - The palette (step 4.4): the wiki's PPU_palettes gives RGB numbers only for the 2C03 and its
   relatives (3-bit DACs) and the 2C02's as picture files, so `rgb` is generated from NTSC_video's
   signal levels, phases, emphasis attenuation (its levels, not the 0.746 many emulators use) and
