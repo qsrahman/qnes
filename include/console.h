@@ -13,6 +13,8 @@
 
 namespace qnes {
 
+class StateIo;
+
 /*
  * The NTSC console: the cartridge, the PPU, the CPU's bus and the CPU, advanced by one master
  * clock. A CPU cycle is the unit of time, and the PPU runs three dots for each: the master clock
@@ -76,6 +78,17 @@ public:
     /* The controller in port 0 or 1, whose buttons the caller sets. */
     Controller& controller(unsigned port) { return bus_.controller(port); }
 
+    /*
+     * The whole machine as bytes (state.h): CPU, PPU, APU, RAM, controllers, DMA and the board's
+     * registers and RAM, at any cycle, but not the ROM, the host's buttons or the audio waiting to
+     * be taken (the resampler and filters start over on a load). Meant for the same build and
+     * the same cartridge: `load_state` fails, leaving the console as it was, for a file that is
+     * not such a state, is cut or altered (it has a CRC-32), or belongs to another cartridge.
+     * Not const: it goes through the same code as the load.
+     */
+    std::vector<std::uint8_t> save_state();
+    [[nodiscard]] bool load_state(const std::vector<std::uint8_t>& file);
+
 private:
     /*
      * The CPU's bus: the memory map, with the cycle's three PPU dots run after each access and the
@@ -113,6 +126,8 @@ private:
     };
 
     void run_dots();
+    void state(StateIo& io);
+    std::vector<std::uint8_t> payload();
     void held_cycle(std::uint16_t address, Access kind);
     void dma_cycle();
     void dmc_cycle(std::uint16_t address, Access kind);

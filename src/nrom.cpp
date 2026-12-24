@@ -1,5 +1,6 @@
 /* Mapper 0: https://www.nesdev.org/wiki/NROM */
 #include <nrom.h>
+#include <state.h>
 
 #include <utility>
 
@@ -58,6 +59,12 @@ void Nrom::ppu_write(std::uint16_t address, std::uint8_t value) {
 
 Mirroring Nrom::mirroring() const {
     return cart_.mirroring;
+}
+
+void Nrom::state(StateIo& io) {
+    state_cartridge(io, cart_);
+    io.value(chr_ram_);
+    io.value(prg_ram_);
 }
 
 }  // namespace qnes

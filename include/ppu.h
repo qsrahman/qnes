@@ -9,6 +9,8 @@
 
 namespace qnes {
 
+class StateIo;
+
 /*
  * The NTSC 2C02 so far: where the beam is, the odd-frame skipped dot, the vblank flag, the NMI pin,
  * the registers $2000-$2007, the OAM and address space behind them, and the background: the tile
@@ -108,6 +110,9 @@ public:
      * ppu_vbl_nmi tests (PLAN.md, Open decisions).
      */
     bool nmi_line() const { return nmi_line_; }
+
+    /* Saves or loads the state (state.h). */
+    void state(StateIo& io);
 
 private:
     /* The PPU's own 14-bit address space, as $2007 sees it. */

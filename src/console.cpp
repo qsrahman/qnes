@@ -1,4 +1,5 @@
 #include <console.h>
+#include <state.h>
 
 #include <qnes.h>
 
@@ -197,6 +198,89 @@ m6502_tick_result_t Console::step_instruction() {
         last = tick();
     }
     return last.result;
+}
+
+namespace {
+
+/* The CPU's snapshot a field at a time, so the bytes do not depend on the struct's padding. */
+void state_cpu(StateIo& io, m6502_snapshot_t& s) {
+    io.value(s.regs.a);
+    io.value(s.regs.x);
+    io.value(s.regs.y);
+    io.value(s.regs.sp);
+    io.value(s.regs.pc);
+    io.value(s.regs.p);
+    io.value(s.cycles);
+    io.value(s.addr);
+    io.value(s.base);
+    io.value(s.opcode);
+    io.value(s.step);
+    io.value(s.data);
+    for (bool* flag : {&s.jammed, &s.high_fixed, &s.mask_lost, &s.held, &s.so_edge, &s.so_blocked,
+                       &s.interrupting, &s.irq_seen, &s.irq_due, &s.nmi_seen, &s.nmi_due,
+                       &s.reset_pending, &s.irq, &s.nmi, &s.nmi_pending, &s.rdy, &s.so}) {
+        io.value(*flag);
+    }
+}
+
+}  // namespace
+
+void Console::state(StateIo& io) {
+    m6502_snapshot_t snapshot{};
+
+    if (io.saving()) {
+        snapshot = cpu_.snapshot();
+    }
+    state_cpu(io, snapshot);
+    if (io.loading() && io.ok() && !cpu_.restore(snapshot)) {
+        io.fail();
+    }
+    ppu_.state(io);
+    bus_.state(io);
+    io.value(irq_before_);
+    io.choice(dma_, Dma::finished);
+    io.value(dma_page_);
+    io.value(dma_step_);
+    io.value(dma_cycles_);
+    io.value(dma_byte_);
+    io.choice(dmc_, DmcDma::finished);
+    io.value(dmc_step_);
+    io.value(cycle_);
+    mapper_->state(io);
+}
+
+std::vector<std::uint8_t> Console::payload() {
+    std::vector<std::uint8_t> bytes;
+    StateIo io(bytes);
+
+    state(io);
+    return bytes;
+}
+
+std::vector<std::uint8_t> Console::save_state() {
+    return frame_state(payload());
+}
+
+/* The state is read straight into the console; if that fails part-way, what the console held
+ * before, saved first, is read back (it passes every check, as it came from here). */
+bool Console::load_state(const std::vector<std::uint8_t>& file) {
+    const std::uint8_t* data = nullptr;
+    std::size_t size = 0;
+
+    if (!unframe_state(file, data, size)) {
+        return false;
+    }
+    const std::vector<std::uint8_t> before = payload();
+    StateIo io(data, size);
+
+    state(io);
+    if (io.done()) {
+        return true;
+    }
+    StateIo back(before.data(), before.size());
+
+    state(back);
+    return false;
 }
 
 }  // namespace qnes

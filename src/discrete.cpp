@@ -1,5 +1,6 @@
 /* Mappers 2, 3 and 7. */
 #include <discrete.h>
+#include <state.h>
 
 #include <utility>
 
@@ -124,6 +125,24 @@ std::uint8_t Axrom::ppu_read(std::uint16_t address) {
 
 void Axrom::ppu_write(std::uint16_t address, std::uint8_t value) {
     chr_write(cart_, chr_ram_, address, value);
+}
+
+void Uxrom::state(StateIo& io) {
+    state_cartridge(io, cart_);
+    io.value(chr_ram_);
+    io.bounded(bank_, cart_.prg.size() / prg_16k);
+}
+
+void Cnrom::state(StateIo& io) {
+    state_cartridge(io, cart_);
+    io.bounded(bank_, cart_.chr.size() / chr_size);
+}
+
+void Axrom::state(StateIo& io) {
+    state_cartridge(io, cart_);
+    io.value(chr_ram_);
+    io.bounded(bank_, cart_.prg.size() / prg_32k);
+    io.choice(mirroring_, Mirroring::single_high);
 }
 
 }  // namespace qnes

@@ -1,5 +1,6 @@
 /* Mapper 1: https://www.nesdev.org/wiki/MMC1 */
 #include <mmc1.h>
+#include <state.h>
 
 #include <algorithm>
 #include <utility>
@@ -150,6 +151,19 @@ Mirroring Mmc1::mirroring() const {
     default:
         return Mirroring::horizontal;
     }
+}
+
+void Mmc1::state(StateIo& io) {
+    state_cartridge(io, cart_);
+    io.value(chr_ram_);
+    io.value(prg_ram_);
+    io.value(shift_);
+    io.value(control_);
+    io.value(chr0_);
+    io.value(chr1_);
+    io.value(prg_);
+    io.value(cycle_);
+    io.value(last_write_);
 }
 
 }  // namespace qnes

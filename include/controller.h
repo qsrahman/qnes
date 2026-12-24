@@ -1,6 +1,8 @@
 #ifndef QNES_CONTROLLER_H
 #define QNES_CONTROLLER_H
 
+#include <state.h>
+
 #include <cstdint>
 
 namespace qnes {
@@ -47,6 +49,12 @@ public:
 
         shift_ = static_cast<std::uint8_t>((shift_ >> 1) | 0x80);  // 1s come in behind
         return bit;
+    }
+
+    /* Saves or loads the shift register and the strobe; the buttons held are the host's. */
+    void state(StateIo& io) {
+        io.value(shift_);
+        io.value(strobe_);
     }
 
 private:

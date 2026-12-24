@@ -1,4 +1,5 @@
 #include <cpu_bus.h>
+#include <state.h>
 
 namespace qnes {
 
@@ -69,6 +70,14 @@ void CpuBus::write(std::uint16_t address, std::uint8_t value, Access) {
     } else if (address >= cartridge_start) {
         mapper_.cpu_write(address, value);
     }
+}
+
+void CpuBus::state(StateIo& io) {
+    io.value(ram_);
+    controllers_[0].state(io);
+    controllers_[1].state(io);
+    apu_.state(io);
+    io.value(data_bus_);
 }
 
 }  // namespace qnes

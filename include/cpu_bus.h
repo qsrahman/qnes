@@ -12,6 +12,8 @@
 
 namespace qnes {
 
+class StateIo;
+
 /*
  * The CPU's memory map, as the bus of a Cpu<CpuBus>: https://www.nesdev.org/wiki/CPU_memory_map
  *
@@ -49,6 +51,9 @@ public:
 
     /* The value now on the data bus. */
     std::uint8_t data_bus() const { return data_bus_; }
+
+    /* Saves or loads the state (state.h): the RAM, the controllers, the APU and the data bus. */
+    void state(StateIo& io);
 
 private:
     Mapper& mapper_;

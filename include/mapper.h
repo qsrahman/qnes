@@ -11,6 +11,8 @@
 
 namespace qnes {
 
+class StateIo;
+
 /*
  * What a cartridge board does, as the console sees it. The CPU side is the cartridge's part of the
  * CPU bus ($4020 to $FFFF); the PPU side is the pattern tables ($0000 to $1FFF).
@@ -45,6 +47,9 @@ public:
     virtual bool load_ram(const std::vector<std::uint8_t>&) { return false; }
     /* The nametable arrangement now: fixed on some boards, set by registers on others. */
     virtual Mirroring mirroring() const = 0;
+    /* Saves or loads the board's registers and RAM (state.h), starting with state_cartridge. The
+     * ROM is not saved. */
+    virtual void state(StateIo& io) = 0;
 };
 
 /* The board the image's mapper number names, or null when this has none like it (another mapper,

@@ -158,7 +158,16 @@ the rest; the numbers stay as they are.
   `oam_stress` passed as they were. `ppu_open_bus` failed its test 3 until the PPU's I/O latch
   decayed (the one finding, in `Ppu`); the decay is 600 ms, the readme's figure, and the real
   value varies by console and temperature.
-- [ ] **9.3 — Save states** using the CPU's snapshot API plus the rest of the console.
+- [x] **9.3 — Save states** using the CPU's snapshot API plus the rest of the console.
+  Done in the core: `Console::save_state` and `load_state` (see ONBOARDING, Save states). Not in
+  this step: a frontend hook (Machine > Save/Load state, a file beside the ROM), which is the
+  frontend's to add. Gate evidence: a program using everything saved at a point down a frame and
+  loaded into a console run elsewhere runs identically to the console that saved it; the same
+  when saved inside an OAM DMA or a DMC fetch; every board; refusal of a damaged file and of
+  another cartridge's, with the console left as it was; and, outside the tests, 504 saves taken
+  at random points of 300 frames of each of 28 of the games in `roms/` (the other five use boards
+  not built) each loaded back, saved again to the same bytes and, at a quarter of the points, ran 3
+  frames to the same pictures as the console that saved it.
 - [ ] **9.4 — Debugger hooks:** per-cycle bus trace callback and breakpoints/watchpoints for a
   frontend; consider reusing the `mos65xx-monitor` app.
 - [ ] **9.5 — CI** (GCC, Clang, Apple clang, MSVC), strict warnings and sanitizers.
@@ -253,6 +262,13 @@ the rest; the numbers stay as they are.
   in 7.1. Not stated: the triangle's and noise's power-on state beyond the shift register's 1 (all
   else is zero here), and what the shift register does on reset ("not affected": there is no
   APU reset in the console, which only resets the CPU and PPU).
+- Save states (step 9.3): the format is this build's own: a header with version 1 and a CRC-32, the
+  CPU's snapshot a field at a time and each component's fields in a fixed order; nothing converts
+  older states, and a change to any `state` function needs the version bumped. The sound is not
+  saved (the resampler and filters restart at the same rate), so a load makes one seam in the
+  audio. The mutation check found every field's omission caught but one: `sprite_zero_hit_pending_`
+  (a flag that lives one dot) has no test, as nothing can set it from outside. Not modeled:
+  states between versions, compression (a state is about 146 KB), and the host's buttons.
 - The IRQ line's one-cycle delay (step 9.1): `cpu_interrupts_v2` 3-nmi_and_irq, 4-irq_and_dma and
   5-branch_delays_irq all took the IRQ one clock early when `run_dots` gave the CPU the line as the
   sources set it in the same cycle; given the line as of the previous cycle's end they all pass, as

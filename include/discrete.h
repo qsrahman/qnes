@@ -30,6 +30,8 @@ public:
     void ppu_write(std::uint16_t address, std::uint8_t value) override;
     Mirroring mirroring() const override { return cart_.mirroring; }
 
+    void state(StateIo& io) override;
+
 private:
     explicit Uxrom(Cartridge cart);
 
@@ -51,6 +53,8 @@ public:
     void ppu_write(std::uint16_t, std::uint8_t) override {}
     Mirroring mirroring() const override { return cart_.mirroring; }
 
+    void state(StateIo& io) override;
+
 private:
     explicit Cnrom(Cartridge cart);
 
@@ -70,6 +74,8 @@ public:
     std::uint8_t ppu_read(std::uint16_t address) override;
     void ppu_write(std::uint16_t address, std::uint8_t value) override;
     Mirroring mirroring() const override { return mirroring_; }
+
+    void state(StateIo& io) override;
 
 private:
     explicit Axrom(Cartridge cart);

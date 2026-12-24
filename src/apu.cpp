@@ -1,5 +1,6 @@
 /* The APU: https://www.nesdev.org/wiki/APU */
 #include <apu.h>
+#include <state.h>
 
 namespace qnes {
 
@@ -387,6 +388,7 @@ void Resampler::add(float value) {
 }
 
 void Apu::set_sample_rate(unsigned sample_hz) {
+    sample_hz_ = sample_hz;
     resampler_.set_rate(cpu_hz, sample_hz);
     filter_.set_rate(sample_hz);
 }
@@ -537,6 +539,98 @@ void Apu::tick() {
         return;
     }
     step_frame_counter();
+}
+
+void LengthCounter::state(StateIo& io) {
+    io.value(enabled_);
+    io.value(value_);
+}
+
+void Envelope::state(StateIo& io) {
+    io.value(start_);
+    io.value(divider_);
+    io.value(decay_);
+}
+
+void Pulse::state(StateIo& io) {
+    io.bounded(duty_, 4);
+    io.value(halt_);
+    io.value(constant_volume_);
+    io.value(volume_);
+    io.value(sweep_enabled_);
+    io.value(sweep_period_);
+    io.value(sweep_negate_);
+    io.value(sweep_shift_);
+    io.value(sweep_divider_);
+    io.value(sweep_reload_);
+    io.value(period_);
+    io.value(timer_);
+    io.bounded(step_, 8);
+    length_.state(io);
+    envelope_.state(io);
+}
+
+void Triangle::state(StateIo& io) {
+    io.value(control_);
+    io.value(reload_value_);
+    io.value(linear_);
+    io.value(reload_flag_);
+    io.value(period_);
+    io.value(timer_);
+    io.bounded(step_, 32);
+    length_.state(io);
+}
+
+void Noise::state(StateIo& io) {
+    io.value(halt_);
+    io.value(constant_volume_);
+    io.value(volume_);
+    io.value(short_mode_);
+    io.value(period_);
+    io.value(timer_);
+    io.value(shift_);
+    length_.state(io);
+    envelope_.state(io);
+}
+
+void Dmc::state(StateIo& io) {
+    io.value(irq_enabled_);
+    io.value(irq_);
+    io.value(loop_);
+    io.value(period_);
+    io.value(timer_);
+    io.value(address_register_);
+    io.value(length_register_);
+    io.value(address_);
+    io.value(bytes_remaining_);
+    io.value(buffer_full_);
+    io.value(buffer_);
+    io.choice(request_, Dma::reload);
+    io.value(load_delay_);
+    io.value(level_);
+    io.value(shift_);
+    io.bounded(bits_remaining_, 9);
+    io.value(silent_);
+}
+
+/* The sample pipeline (resampler, filters, the samples waiting) is the host's and starts over on a
+ * load, at the rate it had. */
+void Apu::state(StateIo& io) {
+    pulse_[0].state(io);
+    pulse_[1].state(io);
+    triangle_.state(io);
+    noise_.state(io);
+    dmc_.state(io);
+    io.value(five_step_);
+    io.value(irq_inhibit_);
+    io.value(frame_irq_);
+    io.value(frame_cycle_);
+    io.value(cycles_);
+    io.value(reset_delay_);
+    io.value(pending_five_step_);
+    if (io.loading()) {
+        set_sample_rate(sample_hz_);
+    }
 }
 
 }  // namespace qnes

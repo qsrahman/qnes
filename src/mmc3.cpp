@@ -1,5 +1,6 @@
 /* Mapper 4: https://www.nesdev.org/wiki/MMC3 */
 #include <mmc3.h>
+#include <state.h>
 
 #include <algorithm>
 #include <utility>
@@ -166,6 +167,23 @@ bool Mmc3::load_ram(const std::vector<std::uint8_t>& bytes) {
     }
     std::copy(bytes.begin(), bytes.end(), prg_ram_.begin());
     return true;
+}
+
+void Mmc3::state(StateIo& io) {
+    state_cartridge(io, cart_);
+    io.value(chr_ram_);
+    io.value(prg_ram_);
+    io.value(bank_);
+    io.value(select_);
+    io.choice(mirroring_, Mirroring::single_high);
+    io.value(ram_enabled_);
+    io.value(ram_write_protected_);
+    io.value(latch_);
+    io.value(counter_);
+    io.value(irq_enabled_);
+    io.value(irq_);
+    io.value(a12_);
+    io.value(a12_fell_);
 }
 
 }  // namespace qnes

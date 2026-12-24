@@ -17,6 +17,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
+| `include/state.h`, `src/state.cpp` | `StateIo`, which saves or loads a component's fields, the state file's frame (header, length, CRC-32), and the cartridge check |
 | `include/mapper.h`, `src/mapper.cpp` | `Mapper`, the interface of a cartridge board, and `make_mapper`, which picks the board by mapper number |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
@@ -45,6 +46,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, the pulse channels' length, envelope, sweep and waveform, and the triangle and noise |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
 | `tests/test_dmc.cpp` | The DMC's registers, reader and output unit, and its DMA on the console's clock |
+| `tests/test_state.cpp` | `StateIo`, the state file, and the console and every board saved and loaded back (with helpers that compare two consoles' bus traffic cycle by cycle and make a console run to another point to load into) |
 | `tests/test_mixer.cpp` | The mixer's levels, the resampler's means, the output filters, and samples from the `Apu` and the console |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
@@ -395,6 +397,38 @@ read or write sees the PPU as of the dots before it, and the CPU's interrupt pol
 end of the cycle, sees the pin as the cycle's own dots left it. With the poll before the dots, tests 05
 and 07 are off by 3 dots. Where in the cycle the CPU really samples the PPU is not documented (see
 `PLAN.md`).
+
+### Save states (`state.h`, `Console::save_state` and `load_state`)
+
+`StateIo` is one reader or writer over a byte vector. Every component has one `state(StateIo&)` that
+names its fields in order, so the same code saves and loads and the two cannot disagree: `value`
+(integers little-endian at their own width, `bool` as a byte, `std::array` element by element),
+`bounded(v, limit)` for an index or count that must be below `limit` when loaded, `choice(e, last)`
+for an enumeration, and `require(condition)` for a rule that ties fields together. A reader that
+runs out of bytes or reads a value those refuse fails and stays failed; `done()` also wants every
+byte used. The fields that index arrays are bounded (the PPU's line, dot, `v`, sprite evaluation
+counters; the pulse duty and step, the triangle step; the discrete boards' bank), so a state edited
+by hand with its CRC repaired cannot make the emulator read outside an array.
+
+`Console::state` goes: the CPU's `m6502_snapshot_t` a field at a time (restored with
+`Cpu::restore`, which fails for a state the CPU cannot be in), `Ppu::state`, `CpuBus::state` (RAM,
+the two `Controller`s' shift register and strobe, `Apu::state`, the data bus), the console's own DMA
+and IRQ-pipeline fields, and `Mapper::state`, which every board starts with `state_cartridge` (the
+mapper number, the sizes and CRC-32s of PRG and CHR, so a state of another game or board is
+refused) and then its registers, PRG RAM and CHR RAM. The ROMs are never in a state. Not in it
+either: the buttons the host holds (the host sets them again), the IRQ sources a test adds, and the
+sound being made: after a load `Apu::state` starts the resampler and filters over at the rate they
+had, so the samples waiting are gone and the sound has a seam there.
+
+`save_state` frames the payload with the magic `QNST`, the format version (1), the payload's length
+and its CRC-32 (`frame_state`, a hand-written bit loop, as the standard library has none and the
+project has no zlib). `load_state` checks the frame first (`unframe_state`: a cut, lengthened,
+altered or other-version file is refused before anything is touched), then saves the console's own
+state, reads the new one straight into the console, and if that fails part-way (a state of another
+cartridge fails at the board, the last thing read) reads the saved one back, so a refused load leaves
+the console as it was. About 146 KB, a few milliseconds each way (the picture, `frame_`, is most
+of it). Only for the same build: the CPU's snapshot is the CPU library's own and "in the same
+library version" by its header, and nothing here converts old states.
 
 ## Mappers
 
@@ -896,3 +930,20 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_2006_write_that_raises_a12_clocks_the_counter` | The address `$1000` put on the bus by `$2006` |
 | `mmc3_refuses_other_images` | Another mapper, 8 KB of PRG; CHR RAM accepted |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
+| `state_io_gives_back_what_it_was_given` | Integers of three widths, bools and an array written and read back; little-endian bytes |
+| `a_reader_fails_when_short_or_when_a_value_is_out_of_range` | Too few bytes, leftovers (`done`), a bound, a bool of 2 and an enumeration out of range |
+| `a_state_file_is_a_header_and_a_payload_that_must_be_whole` | A flipped bit anywhere in the header or the payload, an extra byte, a missing one, a short file: all refused |
+| `a_loaded_state_runs_exactly_as_the_saved_console_did` | A program using the PPU, all five channels and OAM DMA, saved 14,000 cycles into a frame with the top drawn and loaded into a console run elsewhere, runs 3 frames with the same pictures, registers, RAM, channel outputs and bus; and the saving console loaded back does too |
+| `a_state_saved_during_dma_resumes_exactly` | Saved 100 cycles into an OAM DMA: the next 600 cycles' bus traffic match, then 3 frames |
+| `a_state_saved_during_a_dmc_fetch_resumes_exactly` | Saved at each of the first five cycles of a DMC fetch: 3000 cycles of traffic match, in a console run elsewhere and in one at power-on |
+| `the_apu_keeps_its_parity_through_a_load` | A `$4017` write after a load takes effect on the cycle it would have |
+| `sound_after_a_load_is_the_same_each_time_and_the_rate_is_kept` | Two loads of one state give the same samples, and a frame still gives about 800 at 48 kHz |
+| `a_state_saved_twice_in_a_row_is_the_same_bytes` | Saving changes nothing |
+| `a_refused_state_leaves_the_console_as_it_was` | Empty, a wrong magic or version, a byte missing or added, a flipped payload bit: refused, and the console saves as before |
+| `a_state_of_another_cartridge_is_refused_and_undone` | A state of a console whose PRG differs by one byte is read into everything but the board, refused there, and the console put back |
+| `every_board_gives_back_its_registers_and_ram` | For NROM, MMC1, UxROM, CNROM, MMC3 and AxROM: registers, PRG RAM and CHR RAM set one way, saved, set another way, loaded: the same bytes and the same view of the board (including MMC1's half-made register and one-cycle write rule, and MMC3's A12 filter and counter) |
+| `the_prg_ram_comes_back` | A byte of NROM's PRG RAM |
+| `the_ppu_latch_decays_on_schedule_after_a_load` | The latch's bits keep the dot they were set at: half a life after a refresh they still read `$FF` after a load |
+| `the_data_bus_and_the_controllers_come_back` | The data bus, a half-read shift register, and a strobe held high |
+| `an_irq_in_flight_when_saved_arrives_on_time` | Saved on the cycle the frame IRQ is raised: the next 40 cycles' traffic match |
+| `a_state_of_another_board_is_refused` | A UxROM state into an AxROM console |

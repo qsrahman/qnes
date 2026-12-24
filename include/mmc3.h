@@ -52,6 +52,8 @@ public:
     bool load_ram(const std::vector<std::uint8_t>& bytes) override;
     Mirroring mirroring() const override { return mirroring_; }
 
+    void state(StateIo& io) override;
+
 private:
     explicit Mmc3(Cartridge cart);
 

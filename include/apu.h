@@ -10,6 +10,8 @@
 
 namespace qnes {
 
+class StateIo;
+
 /* The length counter of all channels but the DMC (nesdev wiki: APU Length Counter). */
 class LengthCounter {
 public:
@@ -20,6 +22,9 @@ public:
     /* A half-frame clock; halt is the channel's halt flag. */
     void clock(bool halt);
     std::uint8_t value() const { return value_; }
+
+    /* Saves or loads the state (state.h). */
+    void state(StateIo& io);
 
 private:
     bool enabled_ = false;
@@ -34,6 +39,9 @@ public:
     /* A quarter-frame clock; volume reloads the divider and loop is the channel's loop flag. */
     void clock(std::uint8_t volume, bool loop);
     std::uint8_t decay() const { return decay_; }
+
+    /* Saves or loads the state (state.h). */
+    void state(StateIo& io);
 
 private:
     bool start_ = false;
@@ -68,6 +76,9 @@ public:
     std::uint8_t length_counter() const { return length_.value(); }
     std::uint8_t envelope_decay() const { return envelope_.decay(); }
     unsigned period() const { return period_; }
+
+    /* Saves or loads the state (state.h). */
+    void state(StateIo& io);
 
 private:
     unsigned target_period() const;
@@ -117,6 +128,9 @@ public:
     std::uint8_t linear_counter() const { return linear_; }
     unsigned period() const { return period_; }
 
+    /* Saves or loads the state (state.h). */
+    void state(StateIo& io);
+
 private:
     bool control_ = false;  // also the length counter's halt flag
     std::uint8_t reload_value_ = 0;
@@ -148,6 +162,9 @@ public:
     std::uint8_t length_counter() const { return length_.value(); }
     std::uint8_t envelope_decay() const { return envelope_.decay(); }
     std::uint16_t shift_register() const { return shift_; }
+
+    /* Saves or loads the state (state.h). */
+    void state(StateIo& io);
 
 private:
     bool halt_ = false;  // also the envelope's loop flag
@@ -195,6 +212,9 @@ public:
     std::uint8_t output() const { return level_; }
     unsigned bytes_remaining() const { return bytes_remaining_; }
     std::uint8_t sample_buffer() const { return buffer_; }
+
+    /* Saves or loads the state (state.h). */
+    void state(StateIo& io);
 
 private:
     void restart();
@@ -319,6 +339,9 @@ public:
     /* The frame counter's CPU cycles since its last reset, for tests and a debugger. */
     std::uint32_t frame_cycle() const { return frame_cycle_; }
 
+    /* Saves or loads the state (state.h). */
+    void state(StateIo& io);
+
 private:
     void clock_quarter_frame();
     void clock_half_frame();
@@ -338,6 +361,7 @@ private:
     std::uint64_t cycles_ = 0;       // CPU cycles run: its parity says which half of an APU cycle
     /* A write of $4017 resets the counter some cycles later; 0 when none is waiting. */
     unsigned reset_delay_ = 0;
+    unsigned sample_hz_ = 0;  // as set_sample_rate was last given
     bool pending_five_step_ = false;
 };
 

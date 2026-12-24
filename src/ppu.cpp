@@ -1,4 +1,5 @@
 #include <ppu.h>
+#include <state.h>
 
 #include <palette.h>
 
@@ -42,6 +43,7 @@ public:
     std::uint8_t ppu_read(std::uint16_t) override { return 0; }
     void ppu_write(std::uint16_t, std::uint8_t) override {}
     Mirroring mirroring() const override { return Mirroring::horizontal; }
+    void state(StateIo&) override {}
 };
 
 /* v's two increments, as the rendering steps them (https://www.nesdev.org/wiki/PPU_scrolling). */
@@ -663,6 +665,60 @@ void Ppu::reset() {
     nmi_line_ = false;
     nmi_delay_ = 0;
     vblank_suppressed_ = false;
+}
+
+void Ppu::state(StateIo& io) {
+    io.bounded(scanline_, lines_per_frame);
+    io.bounded(dot_, dots_per_line);
+    io.value(dots_);
+    io.value(vblank_);
+    io.value(vblank_suppressed_);
+    io.value(ctrl_);
+    io.value(mask_);
+    io.value(io_bus_);
+    io.value(io_refreshed_);
+    io.value(write_toggle_);
+    io.value(nmi_line_);
+    io.value(nmi_delay_);
+    io.bounded(v_, 0x8000);
+    io.bounded(t_, 0x8000);
+    io.bounded(fine_x_, 8);
+    io.value(oam_addr_);
+    io.value(read_buffer_);
+    io.value(oam_);
+    io.value(vram_);
+    io.value(palette_);
+    io.value(next_tile_);
+    io.value(next_attribute_);
+    io.value(next_pattern_low_);
+    io.value(next_pattern_high_);
+    io.value(pattern_low_);
+    io.value(pattern_high_);
+    io.value(attribute_low_);
+    io.value(attribute_high_);
+    io.value(frame_);
+    io.value(secondary_oam_);
+    io.choice(eval_phase_, Evaluation::done);
+    io.bounded(eval_addr_, 260);
+    io.bounded(eval_found_, 9);
+    io.bounded(eval_copied_, 5);  // it stops at 4 until the next sprite starts
+    io.value(eval_latch_);
+    io.value(eval_sprite_zero_);
+    io.value(sprite_low_);
+    io.value(sprite_high_);
+    io.value(sprite_attribute_);
+    io.value(sprite_x_);
+    io.value(sprite_present_);
+    io.bounded(sprite_address_, 0x2000);
+    io.value(sprite_zero_in_slot_);
+    io.value(sprite_zero_hit_);
+    io.value(sprite_zero_hit_pending_);
+    io.value(sprite_overflow_);
+    io.value(odd_frame_);
+    /* What the evaluation indexes the OAM and the secondary OAM with while it runs. */
+    io.require(eval_phase_ == Evaluation::done || eval_addr_ < oam_.size());
+    io.require((eval_phase_ != Evaluation::scan && eval_phase_ != Evaluation::copy) ||
+               eval_found_ < 8);
 }
 
 }  // namespace qnes

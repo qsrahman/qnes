@@ -209,6 +209,7 @@ public:
     std::uint8_t ppu_read(std::uint16_t) override { return 0; }
     void ppu_write(std::uint16_t, std::uint8_t) override {}
     qnes::Mirroring mirroring() const override { return qnes::Mirroring::horizontal; }
+    void state(qnes::StateIo&) override {}
 };
 
 /* NROM answers nothing below $8000, so only a board that does shows where the cartridge starts. */

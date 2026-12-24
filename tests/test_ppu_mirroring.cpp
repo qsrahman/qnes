@@ -23,6 +23,7 @@ public:
     std::uint8_t ppu_read(std::uint16_t) override { return 0; }
     void ppu_write(std::uint16_t, std::uint8_t) override {}
     qnes::Mirroring mirroring() const override { return mode; }
+    void state(qnes::StateIo&) override {}
 };
 
 using Offsets = std::initializer_list<std::uint16_t>;

@@ -44,6 +44,8 @@ public:
     void ppu_write(std::uint16_t address, std::uint8_t value) override;
     Mirroring mirroring() const override;
 
+    void state(StateIo& io) override;
+
 private:
     explicit Mmc1(Cartridge cart);
 

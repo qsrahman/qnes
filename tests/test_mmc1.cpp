@@ -316,6 +316,7 @@ public:
     std::uint8_t ppu_read(std::uint16_t) override { return 0; }
     void ppu_write(std::uint16_t, std::uint8_t) override {}
     Mirroring mirroring() const override { return Mirroring::horizontal; }
+    void state(qnes::StateIo&) override {}
 
     unsigned cycles = 0;
 };
