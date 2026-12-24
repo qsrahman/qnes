@@ -576,8 +576,10 @@ settings) and Close ROM (saves the battery RAM, drops the console, shows the hin
 reports why a ROM is refused by the `InesError` (NES 2.0, no PRG, truncated, no header) or by the
 mapper number a board is not built for.
 
-State and feedback: Machine > Save state (F5) and Load state (F7) write and read `game.state` beside
-the ROM through `Console::save_state` and `load_state` (the same temporary file and rename as the
+State and feedback: Machine > Save state (F5) and Load state (F7) write and read the current slot's
+file, `game.state1` to `game.state10` beside the ROM (`state_path`; the slot is picked in Machine >
+State slot or by F6 for the next, shown in the menu as "Slot 3 - 24 Dec 14:02" or "empty" from the
+file's time by `update_slot_labels` each time a menu opens, and kept in the settings), through `Console::save_state` and `load_state` (the same temporary file and rename as the
 battery RAM, `write_atomically`); a refused state says so and leaves the game as it was. Every such
 action, pause, reset and load puts a line in the status bar's first field with `say`, which a
 timer tick (`update_status`) takes down after 4 seconds, back to the game's name, board and mapper.

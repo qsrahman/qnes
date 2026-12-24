@@ -40,6 +40,7 @@ constexpr int max_frames_per_tick = 4;  // when behind, drop frames rather than 
 constexpr int initial_scale = 3;
 constexpr int max_scale = 4;
 constexpr int recent_roms = 8;
+constexpr int state_slots = 10;
 constexpr long message_milliseconds = 4000;
 /* The NES's pixels are 8:7 wide on a television, which "correct pixel aspect" stretches by. */
 constexpr double pixel_aspect = 8.0 / 7.0;
@@ -91,7 +92,8 @@ wxString help_text() {
         "  Cmd+W          Close the ROM\n"
         "  Cmd+P          Pause or resume\n"
         "  Cmd+R          Reset the console\n"
-        "  F5 / F7        Save / load the game's state\n"
+        "  F5 / F7        Save / load the game's state in the current slot\n"
+        "  F6             Next state slot (Machine > State slot picks one)\n"
         "  Cmd+M          Mute or unmute\n"
         "  Cmd+1 .. 4     Window size, 1x to 4x\n"
 #ifdef __WXOSX__
@@ -104,7 +106,7 @@ wxString help_text() {
         "\nNotes\n\n"
         "  A game with battery RAM keeps it in a .sav file beside the ROM,\n"
         "  saved when you open another ROM, quit, and every minute.\n"
-        "  A saved state is a .state file beside the ROM, one per game.\n"
+        "  A saved state is a .stateN file beside the ROM, N the slot, 1 to 10.\n"
         "  Boards: mappers 0, 1, 2, 3, 4 and 7.\n";
     return text;
 }
@@ -274,6 +276,8 @@ public:
         volume_ = std::clamp(static_cast<int>(config->ReadLong("/Sound/Volume", 0)), 0,
                              volume_count - 1);
         muted_ = config->ReadBool("/Sound/Muted", false);
+        slot_ = std::clamp(static_cast<int>(config->ReadLong("/State/Slot", 0)), 0,
+                           state_slots - 1);
 
         auto* file = new wxMenu;
         auto* recent = new wxMenu;
@@ -294,8 +298,16 @@ public:
         pause_item_ = machine->AppendCheckItem(id_pause, "&Pause\tCtrl+P");
         machine->Append(id_reset, "&Reset\tCtrl+R");
         machine->AppendSeparator();
-        machine->Append(id_save_state, "&Save state\tF5");
-        machine->Append(id_load_state, "&Load state\tF7");
+        save_item_ = machine->Append(id_save_state, "&Save state\tF5");
+        load_item_ = machine->Append(id_load_state, "&Load state\tF7");
+        slot_menu_ = new wxMenu;
+        for (int i = 0; i < state_slots; ++i) {
+            slot_menu_->AppendRadioItem(id_slot_1 + i, slot_label(i));
+        }
+        slot_menu_->Check(id_slot_1 + slot_, true);
+        slot_menu_->AppendSeparator();
+        slot_menu_->Append(id_next_slot, "&Next slot\tF6");
+        machine->AppendSubMenu(slot_menu_, "State s&lot");
         machine->AppendSeparator();
         mute_item_ = machine->AppendCheckItem(id_mute, "&Mute\tCtrl+M");
         mute_item_->Check(muted_);
@@ -362,6 +374,14 @@ public:
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { reset(); }, id_reset);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { save_state(); }, id_save_state);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { load_state(); }, id_load_state);
+        Bind(wxEVT_MENU, [this](wxCommandEvent& event) { set_slot(event.GetId() - id_slot_1); },
+             id_slot_1, id_slot_1 + state_slots - 1);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_slot((slot_ + 1) % state_slots); },
+             id_next_slot);
+        Bind(wxEVT_MENU_OPEN, [this](wxMenuEvent& event) {
+            update_slot_labels();
+            event.Skip();
+        });
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_muted(mute_item_->IsChecked()); }, id_mute);
         Bind(wxEVT_MENU,
              [this](wxCommandEvent& event) { set_volume(event.GetId() - id_volume_1); },
@@ -447,10 +467,9 @@ public:
         if (paused_) {
             clock_.Pause();
         }
-        wxFileName rom(path);
-
-        rom.SetExt("state");
-        state_path_ = rom.GetFullPath();
+        rom_ = wxFileName(path);
+        rom_.MakeAbsolute();
+        update_slot_labels();
         idle_text_ = wxString::Format("%s - %s (mapper %d)", name, board_name(mapper), mapper);
         SetTitle("qnes - " + name);
         wxFileName absolute(path);
@@ -503,7 +522,8 @@ private:
         save_battery();
         console_.reset();
         save_path_.clear();
-        state_path_.clear();
+        rom_.Clear();
+        update_slot_labels();
         idle_text_.clear();
         SetTitle("qnes");
         show_welcome();
@@ -556,13 +576,50 @@ private:
         }
     }
 
+    /* The file of a slot beside the ROM: game.state1 to game.state10. */
+    wxString state_path(int slot) const {
+        wxFileName path = rom_;
+
+        path.SetExt(wxString::Format("state%d", slot + 1));
+        return path.GetFullPath();
+    }
+
+    /* "Slot 3 - 24 Dec 14:02", or "Slot 3 - empty", for the menu. */
+    wxString slot_label(int slot) const {
+        wxString label = wxString::Format("Slot %d", slot + 1);
+
+        if (!rom_.IsOk() || !wxFile::Exists(state_path(slot))) {
+            return label + " - empty";
+        }
+        const wxDateTime saved = wxFileName(state_path(slot)).GetModificationTime();
+
+        return label + " - " + saved.Format("%d %b %H:%M");
+    }
+
+    void update_slot_labels() {
+        for (int i = 0; i < state_slots; ++i) {
+            slot_menu_->SetLabel(id_slot_1 + i, slot_label(i));
+        }
+        save_item_->SetItemLabel(wxString::Format("&Save state (slot %d)\tF5", slot_ + 1));
+        load_item_->SetItemLabel(wxString::Format("&Load state (slot %d)\tF7", slot_ + 1));
+    }
+
+    void set_slot(int slot) {
+        slot_ = slot;
+        slot_menu_->Check(id_slot_1 + slot, true);
+        update_slot_labels();
+        say(wxString::Format("State slot %d: ", slot + 1) +
+            (console_ && wxFile::Exists(state_path(slot)) ? "in use" : "empty"));
+        screen_->SetFocus();
+    }
+
     void save_state() {
         if (!console_) {
             say("No ROM to save a state of");
-        } else if (write_atomically(state_path_, console_->save_state())) {
-            say("State saved");
+        } else if (write_atomically(state_path(slot_), console_->save_state())) {
+            say(wxString::Format("State saved to slot %d", slot_ + 1));
         } else {
-            say("Could not write " + wxFileName(state_path_).GetFullName());
+            say("Could not write " + wxFileName(state_path(slot_)).GetFullName());
         }
     }
 
@@ -571,20 +628,22 @@ private:
             say("No ROM to load a state into");
             return;
         }
-        if (!wxFile::Exists(state_path_)) {
-            say("No saved state for this game yet (F5 saves one)");
+        const wxString path = state_path(slot_);
+
+        if (!wxFile::Exists(path)) {
+            say(wxString::Format("Slot %d is empty (F5 saves to it)", slot_ + 1));
             return;
         }
-        wxFile file(state_path_);
+        wxFile file(path);
         std::vector<std::uint8_t> bytes(file.IsOpened() ? static_cast<std::size_t>(file.Length())
                                                         : 0);
 
         if (!file.IsOpened() || file.Read(bytes.data(), bytes.size()) !=
                                     static_cast<ssize_t>(bytes.size())) {
-            say("Could not read " + wxFileName(state_path_).GetFullName());
+            say("Could not read " + wxFileName(path).GetFullName());
         } else if (console_->load_state(bytes)) {
             show_frame();
-            say("State loaded");
+            say(wxString::Format("State loaded from slot %d", slot_ + 1));
         } else {
             say("The state file is damaged or belongs to another game or version");
         }
@@ -768,6 +827,7 @@ private:
         config->Write("/View/Scale", static_cast<long>(scale_));
         config->Write("/Sound/Volume", static_cast<long>(volume_));
         config->Write("/Sound/Muted", muted_);
+        config->Write("/State/Slot", static_cast<long>(slot_));
         config->SetPath("/Recent");
         history_.Save(*config);
         config->SetPath("/");
@@ -787,7 +847,9 @@ private:
         id_smooth,
         id_fullscreen,
         id_volume_1,
-        id_scale_1 = id_volume_1 + volume_count
+        id_scale_1 = id_volume_1 + volume_count,
+        id_slot_1 = id_scale_1 + max_scale,
+        id_next_slot = id_slot_1 + state_slots
     };
 
     Screen* screen_;
@@ -795,6 +857,10 @@ private:
     Keypad keypad_;
     wxFileHistory history_;
     wxMenuItem* pause_item_ = nullptr;
+    wxMenuItem* save_item_ = nullptr;
+    wxMenuItem* load_item_ = nullptr;
+    wxMenu* slot_menu_ = nullptr;
+    int slot_ = 0;  // 0 to state_slots - 1; shown as 1 to 10
     wxMenuItem* mute_item_ = nullptr;
     wxMenuItem* fit_item_ = nullptr;
     wxMenuItem* aspect_item_ = nullptr;
@@ -814,7 +880,7 @@ private:
     std::unique_ptr<qnes::Console> console_;
     std::uint64_t frames_done_ = 0;
     wxString save_path_;
-    wxString state_path_;
+    wxFileName rom_;  // the open ROM, absolute; not ok when there is none
     wxString idle_text_;  // what the status bar says when it has no message
     unsigned frames_since_save_ = 0;
     static constexpr unsigned save_every_frames = 3600;  // a minute
