@@ -414,7 +414,8 @@ fits and draws it centered on black. `Frame` owns the `Console` (null until a RO
 second, runs them with `Console::run_frame` (at most 4, dropping the rest if behind) and shows the
 last. `open` reads a file with `wxFile`, parses it as iNES, makes an `Nrom` and a new `Console`,
 and shows an error box if any of that fails. File > Open and a ROM path on the command line both
-end there. The battery RAM goes in `game.sav` beside `game.nes`: `open` reads it into the new console
+end there. The battery RAM goes in `game.sav` beside `game.nes` (`load_battery` checks that the file exists first,
+as opening a missing one makes wxWidgets pop up an error): `open` reads it into the new console
 (a file of the wrong size is ignored), and `save_battery` writes it (to `game.sav.tmp`, then a
 rename, so a crash leaves the old save) when another ROM is opened, when the window closes and
 every 3600 frames, and writes nothing for a board without battery RAM. There is no sound yet.
@@ -425,7 +426,9 @@ held while either is). `Screen` takes the keyboard (it is focused at start, by a
 size change) and passes its `wxEVT_KEY_DOWN` and `KEY_UP` to the `Keypad` of `Frame`, and lets
 unbound keys go on so menu shortcuts work; losing focus releases every key, as no key-up will come.
 The bindings are a table, `controls`, which builds the `Keypad` and the text of Help > Controls (F1,
-`show_help`: a modal `wxDialog` with a read-only monospaced `wxTextCtrl`) alike. They are the arrows, `X` for A, `Z` for B, Return and keypad Enter for Start, Backspace for
+`show_help`: a modal `wxDialog` with a read-only monospaced `wxTextCtrl`) alike. Help also has About
+(`wxID_ABOUT`, `show_about`: `wxAboutBox`, which on a Mac wxWidgets moves to the application menu and
+shows as the system's own About panel); `App::OnInit` sets the app name so that the menus read "qnes". They are the arrows, `X` for A, `Z` for B, Return and keypad Enter for Start, Backspace for
 Select. `run` sets controller 0's buttons from `Keypad::sample` once before the frames it runs,
 so input is sampled at 60 Hz or less; `sample` also reports a key pressed and released since the
 last sample, so a tap is never lost. The Machine menu has Pause (the stopwatch is paused, so

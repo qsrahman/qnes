@@ -7,7 +7,9 @@
 #include <controller.h>
 #include <ines.h>
 #include <mapper.h>
+#include <qnes.h>
 
+#include <wx/aboutdlg.h>
 #include <wx/file.h>
 #include <wx/filename.h>
 #include <wx/wx.h>
@@ -15,6 +17,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <string_view>
 #include <vector>
 
 #include "keypad.h"
@@ -149,6 +152,7 @@ public:
         auto* help = new wxMenu;
 
         help->Append(id_controls, "&Controls\tF1");
+        help->Append(wxID_ABOUT, "&About qnes");  // a Mac moves it to the application menu
         auto* bar = new wxMenuBar;
 
         bar->Append(file, "&File");
@@ -159,6 +163,7 @@ public:
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { choose_rom(); }, wxID_OPEN);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_help(); }, id_controls);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_about(); }, wxID_ABOUT);
         Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) {
             save_battery();
             event.Skip();
@@ -245,6 +250,9 @@ private:
     void load_battery(wxFileName rom) {
         rom.SetExt("sav");
         save_path_ = rom.GetFullPath();
+        if (!wxFile::Exists(save_path_)) {  // opening a missing file would pop up an error
+            return;
+        }
         wxFile file(save_path_);
 
         if (!file.IsOpened()) {
@@ -272,6 +280,17 @@ private:
             file.Close()) {
             wxRenameFile(temporary, save_path_, true);
         }
+    }
+
+    /* wxAboutBox is the system's own About panel on a Mac. */
+    void show_about() {
+        wxAboutDialogInfo info;
+        const std::string_view version = qnes::version();
+
+        info.SetName("qnes");
+        info.SetVersion(wxString::FromUTF8(version.data(), version.size()));
+        info.SetDescription("A NES emulator, with an NMOS 6502 core written in C.");
+        wxAboutBox(info, this);
     }
 
     void show_help() {
@@ -357,6 +376,8 @@ private:
 class App : public wxApp {
 public:
     bool OnInit() override {
+        SetAppName("qnes");  // not the capitalized executable name the menus would show
+        SetAppDisplayName("qnes");
         auto* frame = new Frame;
 
         frame->Show();
