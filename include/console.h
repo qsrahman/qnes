@@ -173,6 +173,7 @@ private:
 
     std::vector<const IrqSource*> irq_sources_;
     bool irq_before_ = false;  // the sources' OR as of the end of the previous cycle
+    bool nmi_pin_ = false;     // the level the CPU's NMI line was last given, as it holds it
 
     /* The DMC's DMA: waiting to be started, holding the CPU, queued behind a running OAM DMA, or
      * done and waiting for the CPU to be let go. */

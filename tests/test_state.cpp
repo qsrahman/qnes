@@ -437,6 +437,26 @@ TEST(the_apu_keeps_its_parity_through_a_load) {
     return true;
 }
 
+/* The console gives the CPU's NMI line only when the PPU's pin changes, so a load must not trust
+ * the level it has remembered: a file whose CPU level and pin disagree is put right at the next dot. */
+TEST(the_next_dot_after_a_load_puts_the_cpus_nmi_line_where_the_pin_is) {
+    const std::vector<std::uint8_t> idle = {0x4C, 0x00, 0x80};
+    Console first(board(idle));
+    Console second(board(idle));
+
+    for (unsigned i = 0; i < 100; ++i) {
+        (void)first.tick();
+    }
+    CHECK(!first.ppu().nmi_line());
+    first.cpu().set_nmi(true);  // the CPU's line up with the PPU's pin down
+    CHECK(first.cpu().snapshot().nmi);
+    CHECK(second.load_state(first.save_state()));
+    CHECK(second.cpu().snapshot().nmi);
+    (void)second.tick();
+    CHECK(!second.cpu().snapshot().nmi);
+    return true;
+}
+
 TEST(sound_after_a_load_is_the_same_each_time_and_the_rate_is_kept) {
     Console first(busy_board());
 

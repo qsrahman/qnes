@@ -415,6 +415,9 @@ read or write sees the PPU as of the dots before it, and the CPU's interrupt pol
 end of the cycle, sees the pin as the cycle's own dots left it. With the poll before the dots, tests 05
 and 07 are off by 3 dots. Where in the cycle the CPU really samples the PPU is not documented (see
 `PLAN.md`).
+After each dot the pin goes to the CPU's NMI line only if it differs from `nmi_pin_`, the level last
+given, since the CPU keeps the level and a repeat does nothing; a load sets `nmi_pin_` to the opposite
+of the pin so that the first dot after it gives the line again.
 
 ### Save states (`state.h`, `Console::save_state` and `load_state`)
 
@@ -1065,6 +1068,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_state_saved_during_dma_resumes_exactly` | Saved 100 cycles into an OAM DMA: the next 600 cycles' bus traffic match, then 3 frames |
 | `a_state_saved_during_a_dmc_fetch_resumes_exactly` | Saved at each of the first five cycles of a DMC fetch: 3000 cycles of traffic match, in a console run elsewhere and in one at power-on |
 | `the_apu_keeps_its_parity_through_a_load` | A `$4017` write after a load takes effect on the cycle it would have |
+| `the_next_dot_after_a_load_puts_the_cpus_nmi_line_where_the_pin_is` | A state whose CPU NMI level and PPU pin disagree is put right by the next dot, as `Console` passes the pin on only when it changes |
 | `sound_after_a_load_is_the_same_each_time_and_the_rate_is_kept` | Two loads of one state give the same samples, and a frame still gives about 800 at 48 kHz |
 | `a_state_saved_twice_in_a_row_is_the_same_bytes` | Saving changes nothing |
 | `a_refused_state_leaves_the_console_as_it_was` | Empty, a wrong magic or version, a byte missing or added, a flipped payload bit: refused, and the console saves as before |

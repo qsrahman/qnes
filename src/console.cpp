@@ -168,7 +168,11 @@ void Console::run_dots() {
      */
     for (unsigned i = 0; i < dots_per_cpu_cycle; ++i) {
         ppu_.tick();
-        cpu_.set_nmi(ppu_.nmi_line());
+        // The pin changes a few times a frame; the CPU keeps the level, so a repeat is a no-op.
+        if (ppu_.nmi_line() != nmi_pin_) {
+            nmi_pin_ = ppu_.nmi_line();
+            cpu_.set_nmi(nmi_pin_);
+        }
     }
     bus_.apu().tick();
     bool irq = false;
@@ -233,6 +237,9 @@ void Console::state(StateIo& io) {
         io.fail();
     }
     ppu_.state(io);
+    if (io.loading()) {
+        nmi_pin_ = !ppu_.nmi_line();  // not known to match the CPU's: the next dot tells it
+    }
     bus_.state(io);
     io.value(irq_before_);
     io.choice(dma_, Dma::finished);
