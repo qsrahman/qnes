@@ -10,7 +10,11 @@ namespace qnes {
 
 /*
  * Mapper 0. PRG ROM is 16 KB, repeated through $8000 to $FFFF, or 32 KB. CHR is 8 KB of ROM or,
- * when the image has none, of RAM; the nametable arrangement is the header's. There is no PRG RAM.
+ * when the image has none, of RAM; the nametable arrangement is the header's.
+ *
+ * It also has 8 KB of PRG RAM at $6000 to $7FFF, whatever the header says. A real NROM board has
+ * none (Family BASIC's has a little); it is here because the blargg test ROMs report their result
+ * there and are NROM images (PLAN.md, Open decisions).
  */
 class Nrom final : public Mapper {
 public:
@@ -28,6 +32,7 @@ private:
 
     Cartridge cart_;
     std::array<std::uint8_t, 8192> chr_ram_{};
+    std::array<std::uint8_t, 8192> prg_ram_{};
 };
 
 }  // namespace qnes

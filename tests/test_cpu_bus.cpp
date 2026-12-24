@@ -65,9 +65,12 @@ TEST(the_map_has_its_boundaries_where_it_should) {
     /* Past the PPU, the APU and unused I/O windows, up to the cartridge: nothing is stored. (Not
      * the PPU's window: a write to its registers is remembered by its own latch.) */
     for (const std::uint16_t address : Addresses{0x4000, 0x4015, 0x4017, 0x4018, 0x401F, 0x4020,
-                                                 0x5FFF, 0x6000, 0x7FFF}) {
+                                                 0x5000, 0x5FFF}) {
         CHECK(!remembers(bus, address));
     }
+    /* The board's PRG RAM, then its ROM, which does not store. */
+    CHECK(remembers(bus, 0x6000) && remembers(bus, 0x7FFF));
+    CHECK(!remembers(bus, 0x8000));
     return true;
 }
 
@@ -80,14 +83,14 @@ TEST(unmapped_reads_return_the_last_value_on_the_bus) {
     bus.write(0x0010, 0x77, kind);
     CHECK(bus.read(0x0010, kind) == 0x77 && bus.data_bus() == 0x77);
     /* Reads of unmapped space leave the latch as it was, however often they happen. */
-    for (const std::uint16_t address : Addresses{0x5000, 0x6000, 0x4018, 0x4020, 0x7FFF}) {
+    for (const std::uint16_t address : Addresses{0x5000, 0x5800, 0x4018, 0x4020, 0x5FFF}) {
         CHECK(bus.read(address, kind) == 0x77);
         CHECK(bus.data_bus() == 0x77);
     }
     /* Each driven read replaces it: RAM, then the cartridge. */
     bus.write(0x0011, 0x88, kind);
-    CHECK(bus.read(0x0011, kind) == 0x88 && bus.read(0x6000, kind) == 0x88);
-    CHECK(bus.read(0xBFF0, kind) == 0xEA && bus.read(0x6000, kind) == 0xEA);
+    CHECK(bus.read(0x0011, kind) == 0x88 && bus.read(0x5000, kind) == 0x88);
+    CHECK(bus.read(0xBFF0, kind) == 0xEA && bus.read(0x5000, kind) == 0xEA);
     return true;
 }
 
@@ -120,6 +123,27 @@ TEST(the_cartridge_answers_from_4020_up) {
     CHECK(bus.read(0x8000, kind) == 0x12 && bus.read(0x8001, kind) == 0x34);
     CHECK(bus.read(0xC000, kind) == 0x12);  // the 16 KB bank repeats
     CHECK(bus.read(0xFFFC, kind) == 0x00 && bus.read(0xFFFD, kind) == 0x80);
+    return true;
+}
+
+/* A peek returns what a read would, and changes nothing: not the bus latch, not the PPU. */
+TEST(peek_reads_without_effects) {
+    auto nrom = board({0x12});
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
+
+    CHECK(nrom != nullptr);
+    bus.write(0x0010, 0x77, kind);
+    bus.write(0x6000, 0x5A, kind);
+    bus.write(0x2005, 0x10, kind);  // the first of the pair: the write toggle is set
+    CHECK(ppu.write_toggle());
+    CHECK(bus.read(0x0010, kind) == 0x77);  // the latch is now $77
+
+    CHECK(bus.peek(0x0810) == 0x77);  // RAM, through its repeat
+    CHECK(bus.peek(0x8000) == 0x12 && bus.peek(0x6000) == 0x5A);
+    CHECK(bus.peek(0x2002) == 0x77 && ppu.write_toggle());  // a read would have cleared it
+    CHECK(bus.peek(0x5000) == 0x77);  // nothing drives the bus there
+    CHECK(bus.data_bus() == 0x77);
     return true;
 }
 

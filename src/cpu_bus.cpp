@@ -27,6 +27,16 @@ std::uint8_t CpuBus::read(std::uint16_t address, Access) {
     return data_bus_;
 }
 
+std::uint8_t CpuBus::peek(std::uint16_t address) {
+    if (address <= ram_end) {
+        return ram_[address & ram_mask];
+    }
+    if (address >= cartridge_start) {
+        return mapper_.cpu_read(address).value_or(data_bus_);
+    }
+    return data_bus_;
+}
+
 void CpuBus::write(std::uint16_t address, std::uint8_t value, Access) {
     data_bus_ = value;
     if (address <= ram_end) {

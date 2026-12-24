@@ -27,6 +27,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
+| `tests/blargg.cpp` | The optional runner for blargg's test ROMs, its own executable |
 | `tests/test_common.h` | The `CHECK` macro, the `board()` helper that builds an NROM board around a program, and the `TEST` macro and the registry |
 
 `CMakeLists.txt` builds `qnes_core` (a static library, linked to the sibling `m6502` CPU library) and
@@ -97,7 +98,9 @@ modeled, and the blargg tests will tell.) This is also why `LDA $5000` reads `$5
 fetch of the address's high byte was the last access. A read of the PPU returns the PPU's own I/O
 bus latch, not the CPU's, and that value then goes onto the CPU's bus; the APU placeholder returns the
 CPU's latch. RAM starts as zero, though the real RAM's contents are undefined. The access kind is ignored, so dummy
-reads reach the bus as they should. There is no `peek` yet.
+reads reach the bus as they should. `peek(address)` is a read with no effects, for a debugger or a
+test that watches memory (the blargg runner reads `$6000` with it): RAM and the cartridge answer, and
+everything else, the PPU's registers included, returns the data bus without touching anything.
 
 ### `Ppu` (`src/ppu.cpp`)
 
@@ -179,18 +182,21 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
 ### `Console` (`src/console.cpp`)
 
 The machine so far: it owns the cartridge (a `Mapper` it is given), the `Ppu`, the `CpuBus` that
-refers to both, and the `Cpu<CpuBus>` that refers to the bus, declared in that order so that they are
+refers to both, a private `CycleBus`, and the `Cpu<CycleBus>`, declared in that order so that they are
 built in that order. It cannot be copied. The constructor schedules the CPU's reset, as power-on is
-one, so a new console starts at the reset vector. `tick` is one CPU cycle: it runs the CPU's tick,
-then three PPU dots (NTSC: the master clock divided by 12 for the CPU and by 4 for the PPU), then sets
-the CPU's NMI line to the PPU's pin; `ppu_dots` is the PPU's own count. `step_instruction` ticks until
+one, so a new console starts at the reset vector. `CycleBus` is the bus the CPU sees: it forwards each
+access to the `CpuBus` and then runs `run_dots`, the cycle's three PPU dots (NTSC: the master clock
+divided by 12 for the CPU and by 4 for the PPU), handing the CPU the PPU's NMI pin after each dot.
+`tick` is therefore just the CPU's tick; `ppu_dots` is the PPU's own count. `step_instruction` ticks until
 the CPU reports the end of an instruction, an interrupt entry or the reset, and returns that result.
 `reset` schedules the CPU's reset and resets the PPU's registers; the clock goes on, as the reset
 button does not stop the PPU.
 
-The order inside `tick` is a provisional choice: the CPU's access first, then the three dots. Where in
-the cycle the CPU really samples the PPU is not documented, so the choice is kept in this one
-function, to be settled with the PPU timing test ROMs (see `PLAN.md`).
+The order inside a cycle is the choice the blargg `ppu_vbl_nmi` tests allow, kept in `run_dots`: a
+read or write sees the PPU as of the dots before it, and the CPU's interrupt poll, which comes at the
+end of the cycle, sees the pin as the cycle's own dots left it. With the poll before the dots, tests 05
+and 07 are off by 3 dots. Where in the cycle the CPU really samples the PPU is not documented (see
+`PLAN.md`).
 
 ## Mappers
 
@@ -209,7 +215,9 @@ not mapper 0, its PRG is not 16 or 32 KB, or its CHR ROM is not 8 KB. (The const
 that no half-checked board exists; `create` therefore uses `new`, which `make_unique` cannot.) PRG at
 `$8000` and up is read with `(address - $8000) & (size - 1)`: for 32 KB that is the identity, and for
 16 KB it repeats the bank in the upper half, so the vectors at `$FFFA` are the end of the one bank.
-Below `$8000` the board drives nothing (the standard NROM has no PRG RAM). CHR ROM is read from the
+From `$6000` to `$7FFF` there are 8 KB of PRG RAM, zero at start, whatever the header says: a real
+NROM board has none, but the blargg test ROMs report their result there. Below `$6000` the board
+drives nothing. CHR ROM is read from the
 cartridge and ignores writes; with no CHR ROM the board has 8 KB of RAM in a `std::array`, zero at
 start. Mirroring is whatever the header said.
 
@@ -224,6 +232,16 @@ dot, compares them with the CPU's registers, the cycle count and the `Ppu`'s lin
 instruction, and runs one instruction with `Console::step_instruction`. The disassembly is not compared. The first difference ends
 the run with both lines printed. At the end the ROM's own verdict, `$02` (official opcodes) and
 `$03` (unofficial ones), must be zero. Exit status: 0 for a match, 1 for a mismatch, 2 for bad input.
+
+## The blargg runner (`tests/blargg.cpp`)
+
+An executable, `qnes_blargg ROM`, built only when `QNES_BLARGG_DIR` names a directory, and registered
+with CTest once per `*.nes` file in it (`blargg_<name>`). It builds a `Console` from the ROM and runs
+instruction by instruction, peeking at `$6000`: once `$DE $B0 $61` stand at `$6001` the ROM is
+using the protocol, where `$80` means running, `$81` that it wants the reset button after 100 ms (the
+runner resets the console after 200 ms), and anything below `$80` is the result. It prints the text
+at `$6004` and the result. Exit status: 0 for result 0, 1 for another result, 2 for bad input, 3 if
+nothing is reported within a minute of console time.
 
 ## Tests
 
@@ -251,6 +269,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_write_puts_its_value_on_the_bus_wherever_it_goes` | A write loads the latch, and writes to the APU placeholder and ROM change no memory |
 | `the_ppu_window_is_eight_registers_repeated_to_3fff` | Writes reach `$2000`/`$2001`/`$2006` at their repeats up to `$3FFF`, and the status read at four of its addresses |
 | `a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus` | A read of a write-only port gives the PPU's latch, not the CPU's, and puts it on the CPU's bus |
+| `peek_reads_without_effects` | `peek` returns RAM, PRG and PRG RAM, and leaves the bus latch and the PPU's write toggle alone |
 | `the_cartridge_answers_from_4020_up` | PRG reads, the 16 KB repeat and the vectors, through the bus |
 | `the_cartridge_gets_exactly_the_space_from_4020` | With a test mapper that answers everywhere: `$401F` is not the cartridge's and `$4020` is; writes reach it only from `$4020` |
 | `the_cpu_sees_the_map_through_its_accesses` | A program on the CPU: a store through a RAM mirror, a load back, and `LDX $5000` reading the high address byte |
@@ -264,6 +283,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `enabling_nmi_in_vblank_gives_an_immediate_nmi` | An enable in mid-vblank is taken within a few cycles (entry ends on 27,510), and an off-and-on with a cycle between is a second one |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
 | `a_new_console_starts_by_itself` | Power-on is a reset: no `reset()` call, and the first instruction is the one at the vector |
+| `a_pin_raised_in_a_cycle_is_seen_by_that_cycles_poll` | With the NOPs on odd cycles, the NMI entry is 27,397-27,403: the poll sees the pin raised by its own cycle's dots |
 | `a_later_reset_does_not_restart_the_clock` | A second reset adds its 7 cycles and 21 dots to the running totals |
 | `starts_at_the_top_left_with_vblank_clear` | Power-on position and the first tick |
 | `a_line_is_341_dots_and_a_frame_262_lines` | The wrap at dot 340 and line 261, and 89,342 dots per frame |
@@ -315,7 +335,8 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `truncated_images_are_rejected` | A file one byte short of its CHR, of its PRG, header only, and short once the trainer counts |
 | `prg_32k_is_mapped_straight` | `$8000` and `$FFFF` read the first and last PRG byte, `$C000` the middle one |
 | `prg_16k_repeats_in_the_upper_half` | `$8000 + n` and `$C000 + n` read the same byte, vectors included |
-| `below_the_prg_the_board_drives_nothing` | `$4020` to `$7FFF` read as empty |
+| `below_the_prg_the_board_drives_nothing` | `$4020` to `$5FFF` read as empty |
+| `prg_ram_is_eight_kilobytes_at_6000` | `$6000`-`$7FFF` store and return every byte, start at zero, and leave `$5FFF` and the ROM alone |
 | `writes_to_the_prg_rom_change_nothing` | Writes to PRG leave reads unchanged, and a write below it does not make the board answer |
 | `chr_rom_reads_and_ignores_writes` | CHR ROM bytes, and that a PPU write does not change them |
 | `chr_ram_is_written_and_read_back` | CHR RAM starts at zero, keeps what is written, and is per board |

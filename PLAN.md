@@ -15,9 +15,9 @@ Steps up to 3.5 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM and mirroring, and NROM cartridges are in; nothing is drawn yet.
-The blargg `ppu_vbl_nmi` gate has not been run: the ROMs are not on this machine, and its harness
-needs the `$6000` result protocol, which means PRG RAM on the board. `ONBOARDING.md` walks through
-what exists.
+The blargg `ppu_vbl_nmi` gate runs with `QNES_BLARGG_DIR` (the ten ROMs are kept outside the
+repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open decisions).
+`ONBOARDING.md` walks through what exists.
 
 ## Steps
 
@@ -144,14 +144,20 @@ what exists.
 ## Open decisions
 
 - Whether the PPU/APU step before or after the CPU's access within a cycle (affects a few register-
-  race tests). Provisional (step 2.2): the CPU's access first, then the cycle's three dots, decided in
-  the one place `Console::tick`. The NESdev wiki gives 3 dots per CPU cycle but not where in the
-  cycle the CPU samples, and says the alignment is one of three, fixed per power-up; so this is
-  to be settled with the PPU timing test ROMs at step 3.3 (`ppu_vbl_nmi`) and recorded here.
+  race tests). Settled as far as the tests go (blargg `ppu_vbl_nmi`, in `Console::run_dots`): the
+  CPU's access comes first, then the cycle's three dots, then the CPU's interrupt poll, which sees
+  the pin as those dots left it. Which of the three PPU/CPU alignments a real console has is not
+  settled and the ROMs do not tell: they synchronize to the flag, so moving the access by 1-3 dots
+  changes none of their results. The poll after the dots is what tests 05 and 07 need; with the
+  poll before them both fail by 3 dots. The NESdev wiki does not say where the CPU samples.
 - Which frame is odd at power-on, and the PPU's initial dot and line (step 3.1). The wiki states
   neither; the PPU starts at line 0, dot 0 (where the nestest log starts) in an even frame, so the
-  first pre-render line to be shortened is the one that ends the first frame. Settle with a test ROM
-  (`ppu_vbl_nmi`, step 3.3) and record it here.
+  first pre-render line to be shortened is the one that ends the first frame. Test 09 passes with
+  it; `10-even_odd_timing` fails its test 3 ("skipped too late, relative to enabling BG": the run
+  prints `08 07`, the ROM wants `08 08`). Tried without success: deciding the skip one dot later,
+  and acting on the `$2001` write 1-6 dots late (test 3 still fails with a lag of 1 or 2 and test 2
+  fails from 3, so no whole-dot lag passes both). Still open; do not guess further, look at what the
+  PPU does with the rendering flags (the write's lag and the skip's exact dot).
 - The PPU ignores writes to `$2000`, `$2001`, `$2005` and `$2006` for about 29,658 CPU cycles after
   power-on or reset. Not done in step 3.2: the wiki gives the cycle count, not a dot, and says the
   window ends at the pre-render line. Do it with a test ROM (blargg `ppu_vbl_nmi` or the power-up
@@ -160,8 +166,9 @@ what exists.
   flag rises, or on the same dot or the one after, keeps the NMI from firing, and one two or more
   dots after does not, without dot numbers or the CPU's alignment. It is modeled as a pin that rises
   2 dots after the flag (`Ppu::nmi_rise_delay`), so reads at (241,0), (241,1) and (241,2) cancel it.
-  Settle with `ppu_vbl_nmi`, which needs a harness for blargg's `$6000` output (PRG RAM on the board,
-  and downloading the ROMs, which needs permission).
+  `ppu_vbl_nmi` 02, 03, 04, 06, 07 and 08 agree with it (06 is the one that pins the 2 dots).
+- PRG RAM on `Nrom`: 8 KB at `$6000`-`$7FFF` always, though a real NROM has none, because the blargg
+  ROMs (NROM images) report through it. A board that has none would read open bus there.
 - What the reset signal does to `t`, `x` and `v` (step 3.4): the wiki's power-up page reads
   differently in its table and its text (`$2006`'s value "unchanged" against the internal reset
   clearing `t` and `x`). They are left as they were; settle with the PPU power-up tests. The same for

@@ -76,7 +76,7 @@ TEST(below_the_prg_the_board_drives_nothing) {
     auto nrom = Nrom::create(cartridge(32768, false));
 
     CHECK(nrom != nullptr);
-    const std::array<std::uint16_t, 4> addresses = {0x4020, 0x5FFF, 0x6000, 0x7FFF};
+    const std::array<std::uint16_t, 3> addresses = {0x4020, 0x5000, 0x5FFF};
 
     for (const std::uint16_t address : addresses) {
         CHECK(!nrom->cpu_read(address).has_value());
@@ -95,9 +95,30 @@ TEST(writes_to_the_prg_rom_change_nothing) {
         nrom->cpu_write(address, static_cast<std::uint8_t>(*before ^ 0xFF));
         CHECK(nrom->cpu_read(address) == before);
     }
-    /* A write below the PRG does not make the board start answering there either. */
-    nrom->cpu_write(0x6000, 0x42);
-    CHECK(!nrom->cpu_read(0x6000).has_value());
+    /* A write below the PRG RAM does not make the board start answering there either. */
+    nrom->cpu_write(0x5FFF, 0x42);
+    CHECK(!nrom->cpu_read(0x5FFF).has_value());
+    return true;
+}
+
+/* The PRG RAM is 8 KB at $6000, zero at start, and touches neither its neighbours nor the ROM. */
+TEST(prg_ram_is_eight_kilobytes_at_6000) {
+    auto nrom = Nrom::create(cartridge(32768, false));
+
+    CHECK(nrom != nullptr);
+    const auto rom_first = nrom->cpu_read(0x8000);
+
+    CHECK(nrom->cpu_read(0x6000) == 0 && nrom->cpu_read(0x7FFF) == 0);
+    for (unsigned address = 0x6000; address < 0x8000; ++address) {
+        nrom->cpu_write(static_cast<std::uint16_t>(address),
+                        static_cast<std::uint8_t>(address ^ 0x5A));
+    }
+    for (unsigned address = 0x6000; address < 0x8000; ++address) {
+        CHECK(nrom->cpu_read(static_cast<std::uint16_t>(address)) ==
+              static_cast<std::uint8_t>(address ^ 0x5A));
+    }
+    CHECK(!nrom->cpu_read(0x5FFF).has_value());
+    CHECK(nrom->cpu_read(0x8000) == rom_first);
     return true;
 }
 

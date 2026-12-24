@@ -147,11 +147,11 @@ constexpr std::uint64_t cycles_per_frame = 29781;  // 89342 dots / 3, near enoug
 
 /*
  * Enabled from the start, the first frame: the flag rises at line 241, dot 1, the pin 2 dots
- * later, at the 82,184th dot, which the CPU's cycle 27,395 runs (dots 82,183-82,185). The CPU sees
- * it from cycle 27,396, which is the first cycle of a NOP (they start on even cycles after the
- * reset's seven). The interrupt poll of the NOP before it, in its first cycle, 27,394, found
- * nothing; this NOP's, in its first cycle, 27,396, finds the NMI, so the entry's seven cycles are
- * 27,398-27,404.
+ * later, at the 82,184th dot, which the CPU's cycle 27,395 runs (dots 82,183-82,185). The CPU polls
+ * for the NMI in the first cycle of a two-cycle NOP, after the dots of that cycle, so a pin that
+ * rises in the cycle is seen by that cycle's poll. The NOPs start on even cycles after the reset's
+ * seven, so 27,395 is the last cycle of one, which does not poll; the next, from 27,396, does and
+ * finds the NMI, and the entry's seven cycles are 27,398-27,404.
  */
 TEST(the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give) {
     auto console = console_with({}, {rti});
@@ -168,6 +168,26 @@ TEST(the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give) {
     CHECK(console->cpu().registers().pc == 0x9000);  // about to fetch the handler's RTI
     run_to(*console, 27420, nmis);
     CHECK(nmis.completed.size() == 1);  // the RTI returned, and the pin does not trigger it again
+    return true;
+}
+
+/*
+ * The same, with a three-cycle LDA first, which moves the NOPs to odd cycles: now 27,395 is a NOP's
+ * first cycle, whose poll comes after its dots and sees the pin they raised. The NMI is taken after
+ * that NOP and the entry is 27,397-27,403, one cycle earlier than if the poll ran before the dots
+ * (what the blargg ppu_vbl_nmi tests 05 and 07 rule out).
+ */
+TEST(a_pin_raised_in_a_cycle_is_seen_by_that_cycles_poll) {
+    auto console = console_with({0xA5, 0x00}, {rti});  // LDA $00
+    Nmis nmis;
+
+    CHECK(console != nullptr);
+    console->reset();
+    console->bus().write(0x2000, 0x80, qnes::Access::data);
+    run_to(*console, 27395, nmis);
+    CHECK(nmis.completed.empty() && console->ppu().nmi_line());  // the pin rose in cycle 27,395
+    run_to(*console, 27403, nmis);
+    CHECK(nmis.completed.size() == 1 && nmis.completed[0] == 27403);
     return true;
 }
 

@@ -34,8 +34,8 @@ public:
         ppu_.reset();
     }
 
-    /* Runs one CPU cycle and the three PPU dots that go with it. */
-    Tick tick();
+    /* Runs one CPU cycle, in which the CPU's bus access is followed by the three PPU dots. */
+    Tick tick() { return cpu_.tick(); }
 
     /* Ticks to the next instruction boundary and returns how that tick ended; waits forever if RDY
      * holds a read. */
@@ -45,16 +45,45 @@ public:
     /* The PPU dots run so far, from power-on. */
     std::uint64_t ppu_dots() const { return ppu_.dots(); }
 
-    Cpu<CpuBus>& cpu() { return cpu_; }
+    /* The CPU; its bus is the console's, which runs the PPU with each access. */
+    auto& cpu() { return cpu_; }
     CpuBus& bus() { return bus_; }
     Ppu& ppu() { return ppu_; }
 
 private:
+    /*
+     * The CPU's bus: the memory map, with the cycle's three PPU dots run after each access and the
+     * NMI pin handed to the CPU after each dot. The CPU polls its interrupt lines at the end of the
+     * cycle, so it sees the pin as the cycle's own dots left it.
+     */
+    class CycleBus {
+    public:
+        explicit CycleBus(Console& console) : console_(console) {}
+
+        std::uint8_t read(std::uint16_t address, Access kind) {
+            const std::uint8_t value = console_.bus_.read(address, kind);
+
+            console_.run_dots();
+            return value;
+        }
+        void write(std::uint16_t address, std::uint8_t value, Access kind) {
+            console_.bus_.write(address, value, kind);
+            console_.run_dots();
+        }
+        std::uint8_t peek(std::uint16_t address) { return console_.bus_.peek(address); }
+
+    private:
+        Console& console_;
+    };
+
+    void run_dots();
+
     /* The order of members is the order of construction: each refers to the one before it. */
     std::unique_ptr<Mapper> mapper_;
     Ppu ppu_;
     CpuBus bus_;
-    Cpu<CpuBus> cpu_;
+    CycleBus cycle_bus_;
+    Cpu<CycleBus> cpu_;
 };
 
 }  // namespace qnes

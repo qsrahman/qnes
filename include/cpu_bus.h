@@ -33,6 +33,11 @@ public:
     std::uint8_t read(std::uint16_t address, Access kind);
     void write(std::uint16_t address, std::uint8_t value, Access kind);
 
+    /* What a read of address would return, without its effects: nothing is loaded on the bus and
+     * the PPU's registers are not touched (they answer with the data bus). For a debugger or a
+     * test that watches memory; it reads the cartridge through Mapper::cpu_read. */
+    std::uint8_t peek(std::uint16_t address);
+
     /* The value now on the data bus. */
     std::uint8_t data_bus() const { return data_bus_; }
 

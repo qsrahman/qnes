@@ -7,7 +7,8 @@ namespace qnes {
 
 namespace {
 
-constexpr std::uint16_t prg_start = 0x8000;
+constexpr std::uint16_t prg_ram_start = 0x6000;
+constexpr std::uint16_t prg_start = 0x8000;  // the RAM ends where the ROM starts
 constexpr std::size_t prg_16k = 16384;
 constexpr std::size_t prg_32k = 32768;
 constexpr std::size_t chr_size = 8192;
@@ -26,15 +27,21 @@ std::unique_ptr<Nrom> Nrom::create(Cartridge cart) {
 Nrom::Nrom(Cartridge cart) : cart_(std::move(cart)) {}
 
 std::optional<std::uint8_t> Nrom::cpu_read(std::uint16_t address) {
-    if (address < prg_start) {
+    if (address < prg_ram_start) {
         return std::nullopt;
+    }
+    if (address < prg_start) {
+        return prg_ram_[address - prg_ram_start];
     }
     /* The ROM size is a power of two, so a 16 KB ROM repeats by masking. */
     return cart_.prg[(address - prg_start) & (cart_.prg.size() - 1)];
 }
 
-void Nrom::cpu_write(std::uint16_t, std::uint8_t) {
+void Nrom::cpu_write(std::uint16_t address, std::uint8_t value) {
     /* There are no registers and the PRG is ROM. */
+    if (address >= prg_ram_start && address < prg_start) {
+        prg_ram_[address - prg_ram_start] = value;
+    }
 }
 
 std::uint8_t Nrom::ppu_read(std::uint16_t address) {
