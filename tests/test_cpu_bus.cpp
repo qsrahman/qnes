@@ -169,7 +169,7 @@ bool a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus() {
     bus.write(0x0001, 0x22, kind);  // the CPU's bus is 22 now, the PPU's still 5A
     CHECK(bus.read(0x2005, kind) == 0x5A);  // a write-only port: the PPU's latch
     CHECK(bus.data_bus() == 0x5A);
-    CHECK(bus.read(0x3FFF, kind) == 0x5A);
+    CHECK(bus.read(0x3FFD, kind) == 0x5A);  // $3FFD is register 5
     return true;
 }
 

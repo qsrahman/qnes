@@ -8,7 +8,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
-| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, `$2000`-`$2002` and the NMI pin so far |
+| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM and address space so far |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
@@ -119,8 +119,31 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
 - The I/O bus latch (`io_bus`) is loaded by every register write, `$2002`'s included, and is what a read of
   a write-only port returns. Its decay over milliseconds is not modeled. `$2004` and `$2007`, which
   are readable, return the latch too until step 3.4.
-- The write toggle (`write_toggle`) is flipped by writes to `$2005` and `$2006`; nothing else of those
-  registers exists yet.
+- The write toggle (`write_toggle`, "w") is flipped by each write to `$2005` and `$2006`, and cleared
+  by a `$2002` read.
+- `$2003`/`$2004` (OAM): `$2003` sets `oam_addr`; a `$2004` write stores at it and adds 1 (wrapping at
+  256); a `$2004` read returns the byte there and leaves the address alone. The 256-byte OAM stores the
+  third byte of each sprite whole, but a read returns it with bits 2-4 clear, as the hardware does.
+  During rendering the real port behaves differently (reads show the sprite evaluation, writes
+  glitch the address); that is step 4.3 and not modeled.
+- `$2000` also copies its bits 1-0 into `t` bits 11-10. `$2005` and `$2006` fill `t` (15 bits), `x`
+  (`fine_x`, 3 bits) and `v` as the wiki's scrolling page lists: `$2005` first write: `x` = bits
+  2-0, `t` 4-0 = bits 7-3; second: `t` 14-12 = bits 2-0, `t` 9-5 = bits 7-3. `$2006` first write:
+  `t` 13-8 = bits 5-0 and `t` bit 14 cleared (bits 7-6 unused); second: `t` 7-0 = the byte, then `v` = `t`
+  at once (the hardware does it a dot or so later).
+- `$2007` reaches the PPU's address space with `v & $3FFF`, and adds 1 or 32 (`$2000` bit 2) to `v`,
+  15 bits, after each access. A read below `$3F00` returns the read buffer, then refills it from
+  the address; a read at `$3F00` and up returns the palette entry at once, with the latch in bits
+  7-6 and (with `$2001` bit 0, greyscale) the entry ANDed with `$30`, and the buffer takes the byte
+  at the address minus `$1000` (the nametable "underneath"; the wiki pages I read do not give this
+  address, it is the commonly implemented one). Writes do not touch the buffer.
+- The address space (`memory_read`/`memory_write`): `$0000`-`$1FFF` is the cartridge's `ppu_read` and
+  `ppu_write`; `$2000`-`$3EFF` is 2 KB of nametable RAM, `$3000`-`$3EFF` repeating `$2000`-`$2EFF`,
+  and until step 3.5 the four nametables are folded `& $7FF`, which is vertical mirroring whatever
+  the cartridge says; `$3F00`-`$3FFF` is 32 bytes of palette (6 bits each) repeated, with entries
+  `$10`, `$14`, `$18` and `$1C` being `$00`, `$04`, `$08` and `$0C`.
+- A `Ppu` made without a cartridge (`Ppu ppu;`) has an empty socket: pattern table reads are 0 and
+  writes are lost. `Console` gives it the real one.
 - The vblank race: a `$2002` read when the PPU is on line 241, dot 0 (the dot before the flag
   rises) returns it clear and the flag is then never set that frame (`vblank_suppressed_`). Reads
   on the next dots find it set, return it and clear it as usual. What the NMI does is step 3.3. Which
@@ -134,7 +157,9 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   relative wording turned into a delay: the blargg `ppu_vbl_nmi` tests are to confirm it (see
   `PLAN.md`). `Console::tick` copies the pin to the CPU's NMI line after each cycle's dots, so a
   change is seen from the next cycle; the CPU library does the edge detection.
-- `reset` (the button) clears `$2000`, `$2001`, the toggle and the pin. The flag and the beam stay.
+- `reset` (the button) clears `$2000`, `$2001`, the toggle and the pin. The flag, the beam, `t`, `v`,
+  `x` and the memories stay (the wiki's power-up page is unclear about whether the reset signal
+  clears `t` and `x`; PLAN.md, Open decisions).
 - Not done: the first ~29,658 CPU cycles after power-on or reset, in which the PPU ignores writes to
   `$2000`, `$2001`, `$2005` and `$2006` (the wiki gives only the cycle count, not a dot), and the
   power-on values the wiki calls random (the flag starts clear here).
@@ -243,6 +268,21 @@ Each test is a function returning `bool`; `CHECK` prints the failing line and re
 | `disabling_before_the_pin_rises_cancels_it` | Clearing bit 7 in the two dots before the pin |
 | `a_write_that_keeps_nmi_enabled_does_not_raise_the_pin_early` | A modeled corner: a write with bit 7 still set in the delay window does not hurry the pin |
 | `reset_drops_the_pin` | `reset` takes the pin down with the flag still up |
+| `oam_data_stores_and_increments_the_address_on_a_write_only` | `$2003`, a `$2004` write moves on, a read does not, the 8-bit wrap, and the read loads the latch |
+| `oam_attribute_bits_2_to_4_read_as_zero` | Eight bytes of `$FF`: every third byte of four reads `$E3` |
+| `a_control_write_sets_the_nametable_bits_of_t` | `$2000` bits 1-0 become `t` bits 11-10 and nothing else changes |
+| `the_two_scroll_writes_fill_t_and_fine_x` | The bit layout of both `$2005` writes with distinct patterns, `v` untouched |
+| `the_two_address_writes_fill_t_and_then_v` | The first `$2006` write clears `t` bit 14 and ignores bits 7-6; `v` loads on the second |
+| `a_status_read_makes_the_next_address_write_a_first_one` | `$2002` resets the toggle between the two writes |
+| `data_reads_are_one_behind_and_advance_the_address` | Priming read, then the bytes in order, and `v` after each |
+| `a_write_does_not_touch_the_read_buffer` | Writes between reads leave the buffer alone |
+| `control_bit_2_makes_the_address_step_by_32` | Writes and reads both step by 32, and by 1 again after clearing |
+| `the_address_wraps_at_15_bits_and_the_port_uses_14` | `v` past `$3FFF` goes to `$0000` in the PPU's space but keeps counting to 15 bits |
+| `nametable_memory_is_two_kilobytes_with_the_upper_range_mirrored` | `$3123` is `$2123` |
+| `the_palette_is_32_bytes_repeated_with_four_mirrored_backdrops` | All 32 entries, the four backdrop mirrors in both directions, the repeats at `$3F20` and `$3FE0`, and 6-bit entries |
+| `a_palette_read_is_immediate_and_the_buffer_takes_the_nametable_beneath` | The latch in bits 7-6, the buffer from `$2Fxx`, and a stored byte of eight bits reads as 6 |
+| `greyscale_masks_palette_reads_and_not_writes` | `$2001` bit 0 ANDs reads with `$30`; the stored entry is unchanged |
+| `without_a_cartridge_the_pattern_tables_are_empty` | A `Ppu` built with no board: reads 0, writes lost |
 | `a_plain_image_is_located` | Mapper, mirroring, and that `prg` and `chr` hold the right bytes |
 | `no_chr_rom_means_chr_ram` | CHR size 0 gives `chr_ram` and an empty `chr` |
 | `battery_trainer_and_four_screen_flags` | The battery and trainer flags, the trainer bytes, and four-screen over vertical |

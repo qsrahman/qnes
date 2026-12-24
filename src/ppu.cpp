@@ -6,6 +6,27 @@ namespace {
 
 constexpr unsigned status_register = 2;
 constexpr std::uint8_t nmi_enable = 0x80;  // $2000 bit 7
+constexpr std::uint8_t increment_by_32 = 0x04;  // $2000 bit 2
+constexpr std::uint16_t address_mask = 0x3FFF;  // the PPU's address space is 14 bits
+constexpr std::uint16_t v_mask = 0x7FFF;        // v and t are 15
+
+/* A cartridge socket with nothing in it. */
+class EmptySocket final : public Mapper {
+public:
+    std::optional<std::uint8_t> cpu_read(std::uint16_t) override { return std::nullopt; }
+    void cpu_write(std::uint16_t, std::uint8_t) override {}
+    std::uint8_t ppu_read(std::uint16_t) override { return 0; }
+    void ppu_write(std::uint16_t, std::uint8_t) override {}
+    Mirroring mirroring() const override { return Mirroring::horizontal; }
+};
+
+/* The palette's 32 bytes repeat to $3FFF, and the sprite palettes' backdrop entries ($10, $14, $18
+ * and $1C) are the background's ($00, $04, $08, $0C). */
+std::size_t palette_index(std::uint16_t address) {
+    const std::size_t index = address & 0x1F;
+
+    return (index & 0x13) == 0x10 ? index & 0x0F : index;
+}
 
 }  // namespace
 
@@ -48,7 +69,57 @@ void Ppu::tick() {
     }
 }
 
+Mapper& Ppu::no_cartridge() {
+    static EmptySocket socket;
+
+    return socket;
+}
+
+std::uint8_t Ppu::memory_read(std::uint16_t address) {
+    address &= address_mask;
+    if (address < 0x2000) {
+        return mapper_->ppu_read(address);
+    }
+    if (address < 0x3F00) {
+        return vram_[address & 0x7FF];
+    }
+    return palette_[palette_index(address)];
+}
+
+void Ppu::memory_write(std::uint16_t address, std::uint8_t value) {
+    address &= address_mask;
+    if (address < 0x2000) {
+        mapper_->ppu_write(address, value);
+    } else if (address < 0x3F00) {
+        vram_[address & 0x7FF] = value;
+    } else {
+        palette_[palette_index(address)] = value & 0x3F;
+    }
+}
+
 std::uint8_t Ppu::read_register(unsigned reg) {
+    if (reg == 4) {
+        /* Bits 2-4 of a sprite's attribute byte are not stored, and read as 0. */
+        const bool attribute = (oam_addr_ & 3) == 2;
+
+        io_bus_ = attribute ? oam_[oam_addr_] & 0xE3 : oam_[oam_addr_];
+    } else if (reg == 7) {
+        const std::uint16_t address = v_ & address_mask;
+
+        if (address >= 0x3F00) {
+            /* The palette answers at once, with the latch in the two bits it has no entry for,
+             * while the buffer takes the nametable byte underneath ($2Fxx). */
+            const std::uint8_t entry = palette_[palette_index(address)];
+
+            io_bus_ = static_cast<std::uint8_t>(((mask_ & 1) != 0 ? entry & 0x30 : entry) |
+                                                (io_bus_ & 0xC0));
+            read_buffer_ = memory_read(address & 0x2FFF);
+        } else {
+            io_bus_ = read_buffer_;
+            read_buffer_ = memory_read(address);
+        }
+        v_ = (v_ + ((ctrl_ & increment_by_32) != 0 ? 32 : 1)) & v_mask;
+    }
     if (reg == status_register) {
         /* Only the flags go onto the latch (bits 7-5); the low five bits keep what it held. Sprite
          * 0 and overflow, bits 6 and 5, are clear until sprites exist (PLAN.md, step 4.3). */
@@ -74,6 +145,7 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         const bool was_enabled = (ctrl_ & nmi_enable) != 0;
 
         ctrl_ = value;
+        t_ = static_cast<std::uint16_t>((t_ & ~0x0C00) | ((value & 3) << 10));
         if ((value & nmi_enable) == 0) {
             nmi_line_ = false;
             nmi_delay_ = 0;
@@ -85,9 +157,35 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
     case 1:
         mask_ = value;
         break;
+    case 3:
+        oam_addr_ = value;
+        break;
+    case 4:
+        oam_[oam_addr_++] = value;
+        break;
     case 5:
-    case 6:
+        if (!write_toggle_) {
+            fine_x_ = value & 7;
+            t_ = static_cast<std::uint16_t>((t_ & ~0x001F) | (value >> 3));
+        } else {
+            t_ = static_cast<std::uint16_t>((t_ & ~0x73E0) | ((value & 7) << 12) |
+                                            ((value >> 3) << 5));
+        }
         write_toggle_ = !write_toggle_;
+        break;
+    case 6:
+        if (!write_toggle_) {
+            /* Bits 14 of t is cleared, and bits 6 and 7 of the byte are not used. */
+            t_ = static_cast<std::uint16_t>((t_ & 0x00FF) | ((value & 0x3F) << 8));
+        } else {
+            t_ = static_cast<std::uint16_t>((t_ & 0xFF00) | value);
+            v_ = t_;
+        }
+        write_toggle_ = !write_toggle_;
+        break;
+    case 7:
+        memory_write(v_, value);
+        v_ = (v_ + ((ctrl_ & increment_by_32) != 0 ? 32 : 1)) & v_mask;
         break;
     default:
         break;

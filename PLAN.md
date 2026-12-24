@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2 and 3.3 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected), NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given, and so does its PPU column against `Console`'s dot counter (3 dots per CPU cycle). The code was then converted from C17 to C++17 (the CPU library stays C). `Console` is the master clock that runs the CPU and counts the PPU's dots; `Ppu` counts the beam's dots, lines and frames, sets and clears the vblank flag, skips the odd-frame dot, and has `$2000`, `$2001` and `$2002` (with the I/O latch, the write toggle and the vblank race) behind `CpuBus`, and drives the CPU's NMI line; nothing is drawn yet. The blargg `ppu_vbl_nmi` gate has not been run (the ROMs are not on this machine, and the harness needs the `$6000` result protocol, which means PRG RAM on the board).
+Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2, 3.3 and 3.4 are done (2026-12-23): `qnes_core` and `qnes_tests` build with strict warnings and CTest passes; `Cpu<Bus>` wraps the C CPU, `ricoh_2a03_config` makes it a 2A03, and a test runs it on a flat 64 KB bus; `parse_ines` reads an iNES image (NES 2.0 is rejected), NROM sits behind the mapper interface, and `CpuBus` is the CPU's memory map with open-bus reads. The nestest log matches over all 8,991 instructions (26,560 cycles, results `$02` and `$03` zero) when the optional ROM and log are given, and so does its PPU column against `Console`'s dot counter (3 dots per CPU cycle). The code was then converted from C17 to C++17 (the CPU library stays C). `Console` is the master clock that runs the CPU and counts the PPU's dots; `Ppu` counts the beam's dots, lines and frames, sets and clears the vblank flag, skips the odd-frame dot, and has `$2000`, `$2001` and `$2002` (with the I/O latch, the write toggle and the vblank race) behind `CpuBus`, drives the CPU's NMI line, and has the OAM, the `t`/`v`/`x` registers, the read buffer, the palette and the nametable RAM behind `$2003`-`$2007` (the nametables are fixed to vertical mirroring until 3.5); nothing is drawn yet. The blargg `ppu_vbl_nmi` gate has not been run (the ROMs are not on this machine, and the harness needs the `$6000` result protocol, which means PRG RAM on the board).
 
 ## Steps
 
@@ -55,7 +55,7 @@ Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2 and 3.3 are done (2026-12-23):
 - [x] **3.3 — NMI:** NMI from vblank and the enable bit through the CPU's NMI line, including
   enabling NMI during vblank and the read-suppression case. **Gate:** Tests that check the cycle at
   which the CPU enters the handler; blargg `ppu_vbl_nmi` as the optional external gate.
-- [ ] **3.4 — `$2003/$2004` and OAM, `$2005/$2006/$2007`:** Address latches, the shared `t`/`v`
+- [x] **3.4 — `$2003/$2004` and OAM, `$2005/$2006/$2007`:** Address latches, the shared `t`/`v`
   registers, the read buffer, increment by 1 or 32, palette mirroring. **Gate:** Tests on
   latch/buffer behavior and palette mirrors.
 - [ ] **3.5 — Nametable mirroring:** Horizontal, vertical, single-screen and four-screen by cartridge.
@@ -156,6 +156,14 @@ Steps 0.1, 0.2, 1.1, 1.2, 1.3, 2.1, 2.2, 3.1, 3.2 and 3.3 are done (2026-12-23):
   2 dots after the flag (`Ppu::nmi_rise_delay`), so reads at (241,0), (241,1) and (241,2) cancel it.
   Settle with `ppu_vbl_nmi`, which needs a harness for blargg's `$6000` output (PRG RAM on the board,
   and downloading the ROMs, which needs permission).
+- What the reset signal does to `t`, `x` and `v` (step 3.4): the wiki's power-up page reads
+  differently in its table and its text (`$2006`'s value "unchanged" against the internal reset
+  clearing `t` and `x`). They are left as they were; settle with the PPU power-up tests. The same for
+  the OAM and palette contents at power-on (zero here, random on hardware), the read buffer ($00
+  here), and `$2006`/`$2005` writes in the ignored window after power-on.
+- The buffer fill of a palette read (step 3.4) uses the address minus `$1000`, the nametable byte
+  "underneath", as emulators do; the wiki pages fetched say only "the specified address". Check with
+  blargg's `vram_access` test.
 - NES 2.0 header support and PAL: after step 9.
 - Pacing and threads: step 6.1 runs the emulation from the UI timer; once audio exists (7.5), decide
   whether the audio ring fill level should pace the emulation instead, and whether it moves to its

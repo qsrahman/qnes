@@ -1,16 +1,19 @@
 #ifndef PPU_H
 #define PPU_H
 
+#include <mapper.h>
+
+#include <array>
 #include <cstdint>
 
 namespace qnes {
 
 /*
- * The NTSC 2C02 so far: where the beam is, the odd-frame skipped dot, the vblank flag, and the
- * registers $2000, $2001 and $2002. Frames are 262 lines of 341 dots: lines 0-239 are visible, 240
- * is idle, 241-260 are vblank and 261 is the pre-render line
- * (https://www.nesdev.org/wiki/PPU_frame_timing). Dots count from 0, as on the wiki. One call of
- * tick is one dot.
+ * The NTSC 2C02 so far: where the beam is, the odd-frame skipped dot, the vblank flag, the NMI pin,
+ * the registers $2000-$2007, and the OAM and address space behind them. Frames are 262 lines of
+ * 341 dots: lines 0-239 are visible, 240 is idle, 241-260 are vblank and 261 is the pre-render
+ * line (https://www.nesdev.org/wiki/PPU_frame_timing). Dots count from 0, as on the wiki. One call
+ * of tick is one dot.
  *
  * The CPU reaches the registers through read_register and write_register, with the register number
  * 0-7 that its address selects (the bus does the repeat of the eight every 8 bytes). The PPU's
@@ -25,17 +28,20 @@ public:
     static constexpr unsigned pre_render_line = 261;
     static constexpr unsigned nmi_rise_delay = 2;
 
+    /* The cartridge answers the pattern tables at $0000-$1FFF; it must outlive the PPU. A PPU
+     * built without one has none: reads there are 0 and writes are lost. */
+    explicit Ppu(Mapper& mapper = no_cartridge()) : mapper_(&mapper) {}
+
     /* Runs one dot. */
     void tick();
 
-    /* A read of register 0-7. Every one but $2002 returns the I/O bus latch for now; $2004 and
-     * $2007 get their own values with the OAM and VRAM ports (PLAN.md, step 3.4). */
+    /* A read of register 0-7. The write-only ones return the I/O bus latch. */
     std::uint8_t read_register(unsigned reg);
     /* A write to register 0-7: it loads the latch, whatever the register. */
     void write_register(unsigned reg, std::uint8_t value);
 
-    /* What the reset button does: clears $2000, $2001 and the write toggle. The vblank flag and the
-     * beam are left as they are. */
+    /* What the reset button does: clears $2000, $2001, the write toggle and the NMI pin. The vblank
+     * flag, the beam, the address registers and the memories are left as they are. */
     void reset();
 
     unsigned scanline() const { return scanline_; }
@@ -49,10 +55,15 @@ public:
     /* Whether the background (mask bit 3) or the sprites (bit 4) are on, which decides the
      * odd-frame skip. */
     bool rendering_enabled() const { return (mask_ & 0x18) != 0; }
-    /* The write toggle $2005 and $2006 share: set by the first of a pair of writes, cleared by the
-     * second and by a $2002 read. Only the toggle is here; the registers it steers come in step
-     * 3.4. */
+    /* The write toggle ("w") $2005 and $2006 share: set by the first of a pair of writes, cleared
+     * by the second and by a $2002 read. */
     bool write_toggle() const { return write_toggle_; }
+    /* The VRAM address ("v") and the temporary one ("t"), 15 bits each, and the fine X scroll
+     * (3 bits): https://www.nesdev.org/wiki/PPU_scrolling */
+    std::uint16_t v() const { return v_; }
+    std::uint16_t t() const { return t_; }
+    std::uint8_t fine_x() const { return fine_x_; }
+    std::uint8_t oam_addr() const { return oam_addr_; }
     std::uint8_t io_bus() const { return io_bus_; }
 
     /*
@@ -68,6 +79,12 @@ public:
     bool nmi_line() const { return nmi_line_; }
 
 private:
+    /* The PPU's own 14-bit address space, as $2007 sees it. */
+    std::uint8_t memory_read(std::uint16_t address);
+    void memory_write(std::uint16_t address, std::uint8_t value);
+    static Mapper& no_cartridge();
+
+    Mapper* mapper_;
     unsigned scanline_ = 0;
     unsigned dot_ = 0;
     std::uint64_t dots_ = 0;
@@ -80,6 +97,14 @@ private:
     bool write_toggle_ = false;
     bool nmi_line_ = false;
     unsigned nmi_delay_ = 0;  // dots until a risen flag raises the line
+    std::uint16_t v_ = 0;
+    std::uint16_t t_ = 0;
+    std::uint8_t fine_x_ = 0;
+    std::uint8_t oam_addr_ = 0;
+    std::uint8_t read_buffer_ = 0;  // what the next $2007 read below the palettes returns
+    std::array<std::uint8_t, 256> oam_{};
+    std::array<std::uint8_t, 2048> vram_{};  // the nametables' 2 KB, mirrored fixed until step 3.5
+    std::array<std::uint8_t, 32> palette_{};
     /* The parity of the frame that runs from one (0,0) to the next; the pre-render line at its end
      * belongs to the next frame, as on the wiki. The first frame is even. */
     bool odd_frame_ = false;
