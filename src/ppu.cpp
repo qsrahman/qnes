@@ -20,7 +20,14 @@ constexpr std::uint8_t nmi_enable = 0x80;  // $2000 bit 7
 constexpr std::uint8_t increment_by_32 = 0x04;  // $2000 bit 2
 constexpr std::uint8_t background_table = 0x10;  // $2000 bit 4: the background's pattern table
 constexpr std::uint8_t show_left_background = 0x02;  // $2001 bit 1: in the leftmost 8 pixels
+constexpr std::uint8_t show_left_sprites = 0x04;     // $2001 bit 2
 constexpr std::uint8_t show_background = 0x08;       // $2001 bit 3
+constexpr std::uint8_t show_sprites = 0x10;          // $2001 bit 4
+constexpr std::uint8_t sprite_table = 0x08;          // $2000 bit 3: the 8x8 sprites' pattern table
+constexpr std::uint8_t tall_sprites = 0x20;          // $2000 bit 5: 8x16 sprites
+constexpr std::uint8_t sprite_behind = 0x20;         // an attribute byte's bit 5
+constexpr std::uint8_t sprite_flip_x = 0x40;         // bit 6
+constexpr std::uint8_t sprite_flip_y = 0x80;         // bit 7
 constexpr std::uint16_t address_mask = 0x3FFF;  // the PPU's address space is 14 bits
 constexpr std::uint16_t v_mask = 0x7FFF;        // v and t are 15
 
@@ -60,6 +67,15 @@ void increment_y(std::uint16_t& v) {
         ++y;
     }
     v = static_cast<std::uint16_t>((v & ~0x03E0) | (y << 5));
+}
+
+std::uint8_t reverse_bits(std::uint8_t byte) {
+    std::uint8_t reversed = 0;
+
+    for (unsigned i = 0; i < 8; ++i) {
+        reversed = static_cast<std::uint8_t>((reversed << 1) | ((byte >> i) & 1));
+    }
+    return reversed;
 }
 
 /* The palette's 32 bytes repeat to $3FFF, and the sprite palettes' backdrop entries ($10, $14, $18
@@ -108,6 +124,9 @@ void Ppu::tick() {
             vblank_ = false;
             nmi_line_ = false;
             nmi_delay_ = 0;
+            sprite_zero_hit_ = false;
+            sprite_zero_hit_pending_ = false;
+            sprite_overflow_ = false;
         }
     }
 }
@@ -153,8 +172,152 @@ void Ppu::render_dot() {
             v_ = static_cast<std::uint16_t>((v_ & ~0x7BE0) | (t_ & 0x7BE0));
         }
     }
+    if (sprite_zero_hit_pending_) {
+        sprite_zero_hit_ = true;
+        sprite_zero_hit_pending_ = false;
+    }
+    if (rendering_enabled()) {
+        if (visible && dot_ <= 256) {
+            evaluate_sprites();
+        } else if (dot_ >= 257 && dot_ <= 320) {
+            fetch_sprite();
+        }
+    }
     if (visible && dot_ >= 1 && dot_ <= 256) {
         draw_pixel();
+    }
+}
+
+/* Whether a sprite whose Y byte is y shows on the line after this one: it is drawn from the line
+ * below y, for its height. */
+bool Ppu::in_sprite_range(std::uint8_t y) const {
+    const unsigned height = (ctrl_ & tall_sprites) != 0 ? 16 : 8;
+
+    return static_cast<unsigned>(scanline_ - y) < height;
+}
+
+/*
+ * Sprite evaluation (https://www.nesdev.org/wiki/PPU_sprite_evaluation). Dots 1-64 fill the
+ * secondary OAM with $FF. From dot 65 an odd dot reads a byte of OAM and the even dot after it acts
+ * on it: it looks for sprites in range from the start of OAM, copying the 4 bytes of each into the
+ * secondary OAM, until it has 8. Then it goes on for a ninth to set the overflow flag, but wrongly:
+ * when a byte is not in range it moves on to the next sprite and to the next byte of it, so it
+ * compares the Y position with tile, attribute and X bytes. Once it has gone through all of OAM it
+ * only reads. The lines after dot 256 draw what it found.
+ */
+void Ppu::evaluate_sprites() {
+    if (dot_ == 0) {
+        return;
+    }
+    if (dot_ <= 64) {
+        if (dot_ % 2 == 0) {
+            secondary_oam_[dot_ / 2 - 1] = 0xFF;
+        }
+        return;
+    }
+    if (dot_ == 65) {
+        eval_phase_ = Evaluation::scan;
+        eval_addr_ = oam_addr_;
+        eval_found_ = 0;
+        eval_sprite_zero_ = false;
+    }
+    if (eval_phase_ == Evaluation::done) {
+        return;
+    }
+    if (dot_ % 2 == 1) {
+        eval_latch_ = oam_[eval_addr_];
+        return;
+    }
+    switch (eval_phase_) {
+    case Evaluation::scan:
+        secondary_oam_[eval_found_ * 4] = eval_latch_;
+        if (in_sprite_range(eval_latch_)) {
+            eval_sprite_zero_ = eval_sprite_zero_ || (eval_found_ == 0 && eval_addr_ < 4);
+            eval_phase_ = Evaluation::copy;
+            eval_copied_ = 1;
+            ++eval_addr_;
+        } else {
+            eval_addr_ += 4;
+        }
+        break;
+    case Evaluation::copy:
+        secondary_oam_[eval_found_ * 4 + eval_copied_] = eval_latch_;
+        ++eval_addr_;
+        if (++eval_copied_ == 4) {
+            ++eval_found_;
+            eval_phase_ = eval_found_ < 8 ? Evaluation::scan : Evaluation::overflow;
+            eval_addr_ &= ~3U;  // the check for a ninth starts at the first byte of an entry
+        }
+        break;
+    case Evaluation::overflow:
+        if (in_sprite_range(eval_latch_)) {
+            /* The flag is all it can change from here, so the rest of the line is not looked at. */
+            sprite_overflow_ = true;
+            eval_phase_ = Evaluation::done;
+        } else {
+            /* The bug: n and m both move on, m without carry, instead of n alone. */
+            eval_addr_ = (((eval_addr_ >> 2) + 1) << 2) | (((eval_addr_ & 3) + 1) & 3);
+        }
+        break;
+    case Evaluation::done:
+        break;
+    }
+    if (eval_addr_ >= 256) {
+        eval_phase_ = Evaluation::done;
+    }
+}
+
+/*
+ * The pattern fetches of the sprites found, 8 dots each from dot 257, the reads on the second dot
+ * of their two like the background's: the low plane on the sixth dot, the high one on the eighth.
+ * The slots with no sprite fetch tile $FF and are transparent. The pre-render line has no
+ * evaluation before it, so its slots are all empty (no sprites on the first line). The row is that
+ * of the line just evaluated, as the sprite is drawn on the one after it. OAMADDR is 0 throughout
+ * (https://www.nesdev.org/wiki/PPU_OAM).
+ */
+void Ppu::fetch_sprite() {
+    oam_addr_ = 0;
+    const unsigned slot = (dot_ - 257) / 8;
+    const unsigned step = (dot_ - 257) % 8;
+    const bool present = scanline_ != pre_render_line && slot < eval_found_;
+    const bool tall = (ctrl_ & tall_sprites) != 0;
+
+    if (step == 5) {
+        const std::uint8_t y = secondary_oam_[slot * 4];
+        const std::uint8_t tile = present ? secondary_oam_[slot * 4 + 1] : 0xFF;
+        const std::uint8_t attribute = present ? secondary_oam_[slot * 4 + 2] : 0;
+        unsigned row = present ? static_cast<unsigned>(scanline_ - y) : 0;
+
+        sprite_present_[slot] = present;
+        sprite_attribute_[slot] = attribute;
+        sprite_x_[slot] = present ? secondary_oam_[slot * 4 + 3] : 0xFF;
+        if (slot == 0) {
+            sprite_zero_in_slot_ = present && eval_sprite_zero_;
+        }
+        if ((attribute & sprite_flip_y) != 0) {
+            row = (tall ? 15 : 7) - row;
+        }
+        if (tall) {
+            /* The tile's bit 0 picks the table; the two halves are tile and tile + 1. */
+            const unsigned half = (tile & 0xFEU) + (row >= 8 ? 1U : 0U);
+
+            const unsigned table = (tile & 1U) << 12;
+
+            sprite_address_ = static_cast<std::uint16_t>(table + half * 16 + (row & 7));
+        } else {
+            sprite_address_ = static_cast<std::uint16_t>(
+                ((ctrl_ & sprite_table) != 0 ? 0x1000 : 0) + tile * 16 + row);
+        }
+        sprite_low_[slot] = memory_read(sprite_address_);
+    } else if (step == 7) {
+        sprite_high_[slot] = memory_read(static_cast<std::uint16_t>(sprite_address_ + 8));
+        if (!present) {
+            sprite_low_[slot] = 0;
+            sprite_high_[slot] = 0;
+        } else if ((sprite_attribute_[slot] & sprite_flip_x) != 0) {
+            sprite_low_[slot] = reverse_bits(sprite_low_[slot]);
+            sprite_high_[slot] = reverse_bits(sprite_high_[slot]);
+        }
     }
 }
 
@@ -206,6 +369,13 @@ void Ppu::reload_background() {
     attribute_high_ = static_cast<std::uint16_t>((attribute_high_ & 0xFF00) | high);
 }
 
+/*
+ * The pixel of this dot: the background's and the first sprite's that is not transparent, put
+ * together by the priority table (https://www.nesdev.org/wiki/PPU_sprite_priority). A pixel is
+ * transparent when its pattern bits are 0, and the backdrop shows through two transparent ones.
+ * Sprite 0's opaque pixel over an opaque background one sets the hit flag, from the next dot on, as
+ * the wiki has the image start at dot 2; never at x = 255.
+ */
 void Ppu::draw_pixel() {
     std::uint8_t color = palette_[0];
     const unsigned x = dot_ - 1;
@@ -218,17 +388,50 @@ void Ppu::draw_pixel() {
         if (address >= 0x3F00) {
             color = palette_[palette_index(address)];
         }
-    } else if ((mask_ & show_background) != 0 && (x >= 8 || (mask_ & show_left_background) != 0)) {
+        frame_[scanline_ * frame_width + x] = color;
+        return;
+    }
+    unsigned background = 0;
+    unsigned background_palette = 0;
+
+    if ((mask_ & show_background) != 0 && (x >= 8 || (mask_ & show_left_background) != 0)) {
         const unsigned tap = 0x8000U >> fine_x_;
-        const unsigned pixel =
-            ((pattern_high_ & tap) != 0 ? 2U : 0U) | ((pattern_low_ & tap) != 0 ? 1U : 0U);
 
-        if (pixel != 0) {
-            const unsigned palette =
-                ((attribute_high_ & tap) != 0 ? 2U : 0U) | ((attribute_low_ & tap) != 0 ? 1U : 0U);
+        background = ((pattern_high_ & tap) != 0 ? 2U : 0U) | ((pattern_low_ & tap) != 0 ? 1U : 0U);
+        background_palette =
+            ((attribute_high_ & tap) != 0 ? 2U : 0U) | ((attribute_low_ & tap) != 0 ? 1U : 0U);
+    }
+    unsigned sprite = 0;
+    unsigned sprite_palette = 0;
+    bool behind = false;
+    bool zero = false;
 
-            color = palette_[palette_index(static_cast<std::uint16_t>(palette * 4 + pixel))];
+    if ((mask_ & show_sprites) != 0 && (x >= 8 || (mask_ & show_left_sprites) != 0)) {
+        for (unsigned slot = 0; slot < 8 && sprite == 0; ++slot) {
+            const unsigned across = x - sprite_x_[slot];  // wraps for a sprite to the right
+
+            if (!sprite_present_[slot] || across >= 8) {
+                continue;
+            }
+            const unsigned bit = 7 - across;
+
+            sprite = (((sprite_high_[slot] >> bit) & 1U) << 1) | ((sprite_low_[slot] >> bit) & 1U);
+            sprite_palette = sprite_attribute_[slot] & 3U;
+            behind = (sprite_attribute_[slot] & sprite_behind) != 0;
+            zero = slot == 0 && sprite_zero_in_slot_;
         }
+    }
+    if (zero && sprite != 0 && background != 0 && x != 255) {
+        sprite_zero_hit_pending_ = true;
+    }
+    if (sprite != 0 && (background == 0 || !behind)) {
+        const unsigned entry = 0x10 + sprite_palette * 4 + sprite;
+
+        color = palette_[palette_index(static_cast<std::uint16_t>(entry))];
+    } else if (background != 0) {
+        const unsigned entry = background_palette * 4 + background;
+
+        color = palette_[palette_index(static_cast<std::uint16_t>(entry))];
     }
     frame_[scanline_ * frame_width + x] = color;
 }
@@ -305,9 +508,10 @@ void Ppu::advance_address() {
 std::uint8_t Ppu::read_register(unsigned reg) {
     switch (reg) {
     case port::status:
-        /* Only the flags go onto the latch (bits 7-5); the low five bits keep what it held. Sprite
-         * 0 and overflow, bits 6 and 5, are clear until sprites exist (PLAN.md, step 4.3). */
-        io_bus_ = static_cast<std::uint8_t>((io_bus_ & 0x1F) | (vblank_ ? 0x80 : 0));
+        /* Only the flags go onto the latch (bits 7-5); the low five bits keep what it held. */
+        io_bus_ = static_cast<std::uint8_t>((io_bus_ & 0x1F) | (vblank_ ? 0x80 : 0) |
+                                            (sprite_zero_hit_ ? 0x40 : 0) |
+                                            (sprite_overflow_ ? 0x20 : 0));
         vblank_ = false;
         write_toggle_ = false;
         nmi_line_ = false;
@@ -324,6 +528,10 @@ std::uint8_t Ppu::read_register(unsigned reg) {
         const bool attribute = (oam_addr_ & 3) == 2;
 
         io_bus_ = attribute ? oam_[oam_addr_] & 0xE3 : oam_[oam_addr_];
+        /* The secondary OAM is being cleared, and the read sees that, $FF. */
+        if (rendering_enabled() && scanline_ < frame_height && dot_ >= 1 && dot_ <= 64) {
+            io_bus_ = 0xFF;
+        }
         break;
     }
     case port::data: {
@@ -373,7 +581,10 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         oam_addr_ = value;
         break;
     case port::oam_data:
-        oam_[oam_addr_++] = value;
+        /* While the picture is drawn the PPU is using OAM, and a write changes nothing. */
+        if (!(rendering_enabled() && (scanline_ < frame_height || scanline_ == pre_render_line))) {
+            oam_[oam_addr_++] = value;
+        }
         break;
     case port::scroll:
         if (!write_toggle_) {

@@ -61,6 +61,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_ppu_status.cpp
         tests/test_ppu_ports.cpp
         tests/test_ppu_background.cpp
+        tests/test_ppu_sprites.cpp
         tests/test_ppu_mirroring.cpp
         tests/test_mapper.cpp
     )

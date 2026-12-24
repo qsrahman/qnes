@@ -8,7 +8,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
-| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM and address space so far |
+| `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM, address space, background and sprites |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
@@ -23,6 +23,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu_status.cpp` | The PPU's `$2000`-`$2002` registers, the vblank flag and race, and the NMI pin tests |
 | `tests/test_ppu_ports.cpp` | The PPU's OAM, scroll, address and data port tests, and the palette |
 | `tests/test_ppu_mirroring.cpp` | The PPU's nametable mirroring tests |
+| `tests/test_ppu_sprites.cpp` | The sprites: a `Rig` loading OAM, patterns and palette through the ports, whole frames against a reference, the evaluation, the overflow bug, sprite 0's hit, `$2004` while drawing |
 | `tests/test_ppu_background.cpp` | The background: whole frames against a reference lookup, and the dots at which `v` steps |
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
@@ -120,10 +121,12 @@ even first frame are provisional; the wiki does not state them (see the open dec
 The registers are reached through `read_register` and `write_register` with the number 0-7; `CpuBus`
 passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FFF`.
 - `$2000` and `$2001` keep the byte written (`ctrl`, `mask`). `$2000` bit 7 enables the NMI and
-  bits 1-0 go to `t`; `$2001` bits 3 and 4 turn rendering on. Their other bits do nothing yet.
+  bits 1-0 go to `t`, bit 3 and 5 pick the sprites' table and height; `$2001` bits 1-4 show the
+  left edge of the background and the sprites and turn each on. Their other bits do nothing yet.
 - `$2002` is the status. A read returns the vblank flag in bit 7 and the I/O bus latch's low five bits
   in bits 4-0, puts the flag (bits 7-5) onto the latch, clears the flag and clears the write toggle.
-  Bits 6 and 5 (sprite 0 and overflow) are always clear until step 4.3. A read also drops the NMI pin.
+  Bits 6 and 5 are the sprite 0 hit and the overflow (see Sprites below). A read does not clear
+  them, and drops the NMI pin.
 - The I/O bus latch (`io_bus`) is loaded by every register write, `$2002`'s included, and is what a read of
   a write-only port returns. Its decay over milliseconds is not modeled. Reads of `$2004` and
   `$2007` load it with what they return.
@@ -132,8 +135,10 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
 - `$2003`/`$2004` (OAM): `$2003` sets `oam_addr`; a `$2004` write stores at it and adds 1 (wrapping at
   256); a `$2004` read returns the byte there and leaves the address alone. The 256-byte OAM stores the
   third byte of each sprite whole, but a read returns it with bits 2-4 clear, as the hardware does.
-  During rendering the real port behaves differently (reads show the sprite evaluation, writes
-  glitch the address); that is step 4.3 and not modeled.
+  While the picture is drawn (lines 0-239 and 261, rendering on) a write changes nothing, where the
+  hardware also bumps the address in a glitchy way (not modeled), a read on dots 1-64 returns $FF
+  as the secondary OAM is being cleared, and `oam_addr` is 0 on dots 257-320. A read on other dots
+  returns the byte at `oam_addr` as usual, where the hardware shows the evaluation (not modeled).
 - `$2000` also copies its bits 1-0 into `t` bits 11-10. `$2005` and `$2006` fill `t` (15 bits), `x`
   (`fine_x`, 3 bits) and `v` as the wiki's scrolling page lists: `$2005` first write: `x` = bits
   2-0, `t` 4-0 = bits 7-3; second: `t` 14-12 = bits 2-0, `t` 9-5 = bits 7-3. `$2006` first write:
@@ -158,6 +163,30 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   within the 1 KB, attribute bytes included, is kept. (The wiki's mirroring page is in diagrams;
   the layouts come from its iNES page's wiring: bit 0 set wires CIRAM A10 to PPU A10, which is
   vertical.) A mapper's change of arrangement moves the wiring and leaves the memory as it is.
+
+Sprites (`evaluate_sprites`, `fetch_sprite` and `draw_pixel`; the wiki's sprite evaluation page).
+With rendering on, on each visible line:
+- Dots 1-64 write `$FF` into the 32-byte `secondary_oam`, one byte per 2 dots. From dot 65 an odd
+  dot reads a byte of OAM and the even dot after acts on it, starting at `oam_addr` (the wiki: the
+  value at dot 65). A sprite is in range if line - Y is 0-7 (0-15 with `$2000` bit 5); its 4 bytes
+  are copied, and it is sprite 0 if it was the first byte-quad read. The line N it is found on is
+  the one before the line it is drawn on, as Y is one less than its top line.
+- With 8 found, the search for a ninth runs with the hardware's bug: it reads a byte as a Y position;
+  if it is not in range, both the sprite and the byte within it move on by one (the byte wrapping
+  without carry), so it looks at tile, attribute and X bytes of later sprites. The first in range
+  sets `sprite_overflow`, and the rest of the line is not looked at. The flag is cleared on dot 1
+  of the pre-render line, with the hit's.
+- Dots 257-320 fetch 8 slots of 8 dots, with a read on the 6th (low plane) and 8th (high plane) dot
+  of each, the wiki giving the order and the 2-dot length but not the dots. A slot with no sprite
+  fetches tile `$FF` and is transparent, as is every slot on the pre-render line. 8x8 takes the
+  table from `$2000` bit 3; 8x16 takes it from the tile's bit 0, the halves tile `& $FE` and one
+  more. Vertical flip counts the row from the bottom; horizontal flip reverses the plane bytes.
+- `draw_pixel` takes the first slot whose 8 columns cover x with a non-zero pixel, compares it with
+  the background's by the priority table, and uses palette `$10` + 4 times the attribute's palette
+  bits + the pixel. The sprite columns x < 8 are hidden unless `$2001` bit 2 is set. A hit needs
+  sprite 0's pixel (slot 0 holding sprite 0) and the background's both non-zero, at x != 255, with
+  both layers on, whatever the priority; the flag goes up on the dot after the pixel's (a choice;
+  the wiki gives "starting at this pixel" and the image starting at dot 2).
 - A `Ppu` made without a cartridge (`Ppu ppu;`) has an empty socket: pattern table reads are 0 and
   writes are lost. `Console` gives it the real one.
 - The vblank race: a `$2002` read when the PPU is on line 241, dot 0 (the dot before the flag
@@ -194,7 +223,7 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   both bits 3 and 4 clear, v does not step or copy, and a pixel is the palette entry v points at
   when its low 14 bits are in `$3F00`-`$3FFF` (the sprite backdrops mirrored), else the backdrop.
   While the picture is drawn (lines 0-239 and 261, rendering on), an access of `$2007` steps v by a
-  coarse X and a Y increment together instead of 1 or 32. Not done: sprites, the picture's output
+  coarse X and a Y increment together instead of 1 or 32. Not done: the picture's output
   delay (the wiki puts the first pixel at dot 4), the 1-1.5 dots between a second `$2006` write and
   v changing, the 3-4 dots a `$2001` write takes to turn rendering on or off, and the glitches
   listed in `PLAN.md`.
@@ -359,6 +388,22 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_documented_split_sequence_sets_t_and_v` | `$2006` `$04`, `$2005` `$3E`, `$2005` `$7D`, `$2006` `$EF`: t after each, v = t = `$64EF`, fine X 5, and a later `$2000` write moves t only |
 | `the_documented_split_moves_the_picture_below_the_line` | That sequence at line 100 dot 260: lines 101 on are the reference picture from (381, 62) |
 | `turning_rendering_off_mid_frame_freezes_v_and_shows_the_backdrop` | `$2001` = 0 at line 50: v is frozen to the frame's end and lines below are the backdrop |
+| `a_frame_of_8x8_sprites_matches_the_reference` | 64 noise sprites, over 8 on many lines, with noise patterns and palette, in both pattern tables, against a reference that lists each line's first 8 in OAM order |
+| `a_frame_of_8x16_sprites_matches_the_reference` | The same with `$2000` bit 5: the tile's bit 0 picks the table, flips swap the halves |
+| `the_left_edge_hides_sprites_unless_mask_bit_2_shows_them` | The same frames with `$2001` bit 2 clear |
+| `the_evaluation_copies_the_sprites_in_range_in_order` | Which of five sprites the secondary OAM holds at line 50, dot 256, at the edges of the range |
+| `the_evaluation_of_8x16_sprites_takes_16_lines` | The range edge with `$2000` bit 5 |
+| `only_eight_sprites_are_kept_and_a_ninth_sets_the_overflow_flag` | Nine in range: the flag is set at that line's dot 256, the ninth is not copied, a read keeps the flag, the pre-render line's dot 1 clears it |
+| `the_overflow_search_walks_diagonally_and_misses_some_ninth_sprites` | A ninth at the Y byte of entries 8 to 12, and a tile, attribute or X byte in range at entries 9 to 11 |
+| `sprites_go_over_or_behind_the_background_and_the_first_wins` | Priority bit, palette bits, overlapping sprites, a transparent pixel letting the next through |
+| `no_sprite_is_drawn_on_the_first_line` | A sprite found on line 239 is not drawn on line 0 |
+| `the_background_hides_nothing_when_it_is_off` | A behind sprite with the background off |
+| `sprite_zero_hit_is_raised_the_dot_after_the_pixel` | x = 0, 100 and 250: line 51, dots 2, 102 and 252 |
+| `sprite_zero_hit_needs_both_pixels_opaque_and_the_right_x` | Transparent background or sprite, x = 255 (no hit) and 254 |
+| `sprite_zero_hit_ignores_priority_and_needs_the_mask` | Behind still hits; no sprites, no background, either left edge hidden: no hit |
+| `only_sprite_zero_makes_the_hit` | Sprite 1 on the same pixels |
+| `the_hit_stays_until_the_pre_render_line_and_a_read_does_not_clear_it` | Flag at dot 102, kept at pre-render dot 0, cleared at dot 1 |
+| `oam_data_during_rendering` | `$FF` on dot 30, the byte on dot 100, a write ignored, `oam_addr` 0 at dot 300, normal in vblank |
 | `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
 | `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
 | `the_single_screen_boards_use_different_tables` | Low and high are separate tables; each shows all four addresses |

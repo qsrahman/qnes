@@ -11,11 +11,11 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.3 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
-timing, registers, NMI, OAM, VRAM, mirroring and the background (into a color-number frame), and
-NROM cartridges are in; no sprites and no RGB yet.
+timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
+frame), and NROM cartridges are in; no RGB yet.
 The blargg `ppu_vbl_nmi` gate runs with `QNES_BLARGG_DIR` (the ten ROMs are kept outside the
 repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open decisions).
 `ONBOARDING.md` walks through what exists.
@@ -75,7 +75,7 @@ repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open d
   nametable matches an expected pixel pattern.
 - [x] **4.2 — Scrolling edge cases:** Mid-frame `$2005/$2006` writes, the left-edge mask,
   rendering disabled. **Gate:** Tests on `v`/`t` after documented write sequences.
-- [ ] **4.3 — Sprites:** Secondary OAM evaluation, 8×8 and 8×16 sprites, flipping, priority,
+- [x] **4.3 — Sprites:** Secondary OAM evaluation, 8×8 and 8×16 sprites, flipping, priority,
   sprite 0 hit, the eight-sprite overflow flag with its hardware bug. **Gate:** Sprite 0 hit timing
   test and a rendered frame; blargg `sprite_hit_tests` as the optional external gate.
 - [ ] **4.4 — Palette and output:** The 64-color palette to RGB, emphasis bits, greyscale; a frame
@@ -176,12 +176,21 @@ repository): 9 of 10 pass, and `10-even_odd_timing` fails its test 3 (see Open d
   (the access goes to v's address here) and a `$2007` access on the dot of a normal step probably
   does not double-step (it does here); turning rendering off mid-frame can corrupt OAM and, with v in
   `$3C00`-`$3FFF`, the palette. The wiki gives no dot for the shift registers and latches decaying
-  after about 2 frames. The sprite half of the left-edge mask and of the left-edge hit rule is
-  step 4.3.
+  after about 2 frames.
+- Sprites (step 4.3), what the wiki leaves open or this does not model: the dots of the sprite
+  fetches (6th and 8th of each 8, as the background's) and the dot of the hit (the dot after the
+  pixel); the sprites are drawn from a compare of x with the sprite's X, not counters; a `$2004`
+  write while drawing is ignored without the glitchy address bump, and a read then returns the byte
+  at OAMADDR, not the evaluation's; the empty slots' first Y from sprite 63 and the secondary OAM's
+  `$FF` read; OAMADDR that is not a multiple of 4 at dot 65 starts the evaluation there with no
+  alignment (the sprite 0 flag only for the first 4 bytes); the evaluation after the flag is set
+  (nothing it could change is looked at); the overflow flag's setting dot (the byte's dot, which the
+  wiki does not give). Not run: blargg `sprite_hit_tests_2005.10.05` and `sprite_overflow_tests`,
+  the optional gate, as the ROMs are not on this machine (a download needs the user's permission).
 - Background fetch timing (step 4.1): each 2-dot fetch reads memory on its second dot, as the wiki
   says ("on the second dot the read is performed"). The pixel for screen column x is taken on
   dot x + 1; the wiki puts the first pixel at dot 4 and sprite 0 hit from dot 2, so step 4.3
-  must settle which dot a hit is raised on. Mid-frame `$2000`-`$2007` accesses are step 4.2.
+  settled the hit (below). Mid-frame `$2000`-`$2007` accesses are step 4.2.
 - PRG RAM on `Nrom`: 8 KB at `$6000`-`$7FFF` always, though a real NROM has none, because the blargg
   ROMs (NROM images) report through it. A board that has none would read open bus there.
 - What the reset signal does to `t`, `x` and `v` (step 3.4): the wiki's power-up page reads

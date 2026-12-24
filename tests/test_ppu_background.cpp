@@ -18,19 +18,6 @@ using qnes::Mirroring;
 
 using Bytes = std::initializer_list<std::uint8_t>;
 
-/* A repeatable stream of bytes, so a scene needs no data files. */
-class Noise {
-public:
-    explicit Noise(std::uint32_t seed) : state_(seed) {}
-    std::uint8_t next() {
-        state_ = state_ * 1664525U + 1013904223U;
-        return static_cast<std::uint8_t>(state_ >> 24);
-    }
-
-private:
-    std::uint32_t state_;
-};
-
 /*
  * A scene: 8 KB of patterns, two 1 KB nametable pages (960 tile bytes then 64 attribute bytes
  * each) and the 16 background palette entries, all noise, written to the PPU through its ports. The

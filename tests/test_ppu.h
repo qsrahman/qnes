@@ -57,4 +57,17 @@ inline void set_address(qnes::Ppu& ppu, std::uint16_t address) {
     ppu.write_register(6, static_cast<std::uint8_t>(address & 0xFF));
 }
 
+/* A repeatable stream of bytes, so a scene needs no data files. */
+class Noise {
+public:
+    explicit Noise(std::uint32_t seed) : state_(seed) {}
+    std::uint8_t next() {
+        state_ = state_ * 1664525U + 1013904223U;
+        return static_cast<std::uint8_t>(state_ >> 24);
+    }
+
+private:
+    std::uint32_t state_;
+};
+
 #endif

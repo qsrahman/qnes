@@ -12,8 +12,10 @@ namespace qnes {
 /*
  * The NTSC 2C02 so far: where the beam is, the odd-frame skipped dot, the vblank flag, the NMI pin,
  * the registers $2000-$2007, the OAM and address space behind them, and the background: the tile
- * fetches, the shifters and the steps of v (https://www.nesdev.org/wiki/PPU_rendering). Sprites
- * are not done. Frames are 262 lines of 341 dots: lines 0-239 are visible, 240 is idle, 241-260
+ * fetches, the shifters and the steps of v (https://www.nesdev.org/wiki/PPU_rendering), and the
+ * sprites: the evaluation of OAM into the secondary OAM on dots 65-256, the pattern fetches on
+ * dots 257-320 and the pixels (https://www.nesdev.org/wiki/PPU_sprite_evaluation). Frames are 262
+ * lines of 341 dots: lines 0-239 are visible, 240 is idle, 241-260
  * are vblank and 261 is the pre-render line (https://www.nesdev.org/wiki/PPU_frame_timing). Dots
  * count from 0, as on the wiki. One call of tick is one dot.
  *
@@ -69,6 +71,14 @@ public:
     std::uint8_t fine_x() const { return fine_x_; }
     std::uint8_t oam_addr() const { return oam_addr_; }
     std::uint8_t io_bus() const { return io_bus_; }
+    /* $2002 bit 6, set when an opaque pixel of sprite 0 is drawn over an opaque background one, and
+     * bit 5, set when the evaluation finds a ninth sprite on a line (with the hardware's bug in
+     * where it looks). Both are cleared on dot 1 of the pre-render line. */
+    bool sprite_zero_hit() const { return sprite_zero_hit_; }
+    bool sprite_overflow() const { return sprite_overflow_; }
+    /* The up to 8 sprites found on the line just evaluated, 4 bytes each, $FF where there are
+     * none. */
+    const std::array<std::uint8_t, 32>& secondary_oam() const { return secondary_oam_; }
 
     /*
      * The picture so far, row by row: the NES color (0-63, the palette's own number) of each pixel
@@ -103,6 +113,9 @@ private:
     void shift_background();
     void reload_background();
     void draw_pixel();
+    void evaluate_sprites();
+    void fetch_sprite();
+    bool in_sprite_range(std::uint8_t y) const;
     static Mapper& no_cartridge();
 
     Mapper* mapper_;
@@ -139,6 +152,27 @@ private:
     std::uint16_t attribute_low_ = 0;
     std::uint16_t attribute_high_ = 0;
     std::array<std::uint8_t, frame_width * frame_height> frame_{};
+
+    /* Sprites. The evaluation of a line fills secondary_oam_ (eval_* is where it has got to), the
+     * fetches of the same line turn it into the sprite_* slots, and those are drawn on the next. */
+    enum class Evaluation { scan, copy, overflow, done };
+    std::array<std::uint8_t, 32> secondary_oam_{};
+    Evaluation eval_phase_ = Evaluation::done;
+    unsigned eval_addr_ = 0;  // the byte of primary OAM being looked at; 256 or more is the end
+    unsigned eval_found_ = 0;
+    unsigned eval_copied_ = 0;  // bytes of the sprite being copied that are done
+    std::uint8_t eval_latch_ = 0;
+    bool eval_sprite_zero_ = false;  // sprite 0 is the first found
+    std::array<std::uint8_t, 8> sprite_low_{};
+    std::array<std::uint8_t, 8> sprite_high_{};
+    std::array<std::uint8_t, 8> sprite_attribute_{};
+    std::array<std::uint8_t, 8> sprite_x_{};
+    std::array<bool, 8> sprite_present_{};
+    std::uint16_t sprite_address_ = 0;
+    bool sprite_zero_in_slot_ = false;  // slot 0 holds sprite 0
+    bool sprite_zero_hit_ = false;
+    bool sprite_zero_hit_pending_ = false;  // an overlap drawn on the last dot, raised on this one
+    bool sprite_overflow_ = false;
     /* The parity of the frame that runs from one (0,0) to the next; the pre-render line at its end
      * belongs to the next frame, as on the wiki. The first frame is even. */
     bool odd_frame_ = false;
