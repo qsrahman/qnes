@@ -39,7 +39,7 @@ void run(Console& console, unsigned cycles) {
     }
 }
 
-/* The line follows the sources at the end of each cycle: up with one, down with none. */
+/* The line follows the sources a cycle behind: up with one, down with none. */
 TEST(the_line_is_asserted_while_a_source_is_and_released_when_it_clears) {
     auto console = console_with_handler(false);
     FakeSource source;
@@ -50,10 +50,14 @@ TEST(the_line_is_asserted_while_a_source_is_and_released_when_it_clears) {
     CHECK(!console->cpu().snapshot().irq);
     source.asserted = true;
     (void)console->tick();
+    CHECK(!console->cpu().snapshot().irq);  // not yet: the CPU sees the line a cycle late
+    (void)console->tick();
     CHECK(console->cpu().snapshot().irq);
     run(*console, 5);
     CHECK(console->cpu().snapshot().irq);  // level, not an edge
     source.asserted = false;
+    (void)console->tick();
+    CHECK(console->cpu().snapshot().irq);
     (void)console->tick();
     CHECK(!console->cpu().snapshot().irq);
     return true;
@@ -72,16 +76,16 @@ TEST(the_line_is_the_or_of_all_sources) {
     console->add_irq_source(c);
     run(*console, 20);
     b.asserted = true;
-    (void)console->tick();
+    run(*console, 2);
     CHECK(console->cpu().snapshot().irq);
     c.asserted = true;
-    (void)console->tick();
+    run(*console, 2);
     CHECK(console->cpu().snapshot().irq);
     b.asserted = false;
-    (void)console->tick();
+    run(*console, 2);
     CHECK(console->cpu().snapshot().irq);  // c still holds it
     c.asserted = false;
-    (void)console->tick();
+    run(*console, 2);
     CHECK(!console->cpu().snapshot().irq);
     return true;
 }
@@ -97,7 +101,7 @@ TEST(a_source_added_later_is_polled_from_then_on) {
     run(*console, 10);
     late.asserted = true;
     console->add_irq_source(late);
-    (void)console->tick();
+    run(*console, 2);
     CHECK(console->cpu().snapshot().irq);
     return true;
 }

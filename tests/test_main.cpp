@@ -95,6 +95,26 @@ TEST(the_2a03_ignores_decimal_mode) {
     return true;
 }
 
+/* LXA #n ($AB) with the 2A03's magic value of $FF loads A and X with n whatever A held. */
+TEST(the_2a03_lxa_loads_the_operand_into_a_and_x) {
+    static FlatBus flat;
+    qnes::Cpu<FlatBus> cpu(flat, qnes::ricoh_2a03_config());
+    const std::array<std::uint8_t, 10> lxa = {0xA9, 0x0F, 0xAB, 0xF3, 0x8D, 0x00, 0x02,
+                                              0x4C, 0x07, 0x80};
+
+    flat.memory.fill(0);
+    std::copy(lxa.begin(), lxa.end(), flat.memory.begin() + program_start);
+    flat.memory[0xFFFC] = program_start & 0xFF;
+    flat.memory[0xFFFD] = program_start >> 8;
+    cpu.reset();
+    for (unsigned i = 0; i < 40; ++i) {
+        (void)cpu.tick();
+    }
+    CHECK(cpu.registers().a == 0xF3 && cpu.registers().x == 0xF3);
+    CHECK(flat.memory[0x0200] == 0xF3);
+    return true;
+}
+
 }  // namespace
 
 int main() {

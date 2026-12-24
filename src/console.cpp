@@ -178,7 +178,15 @@ void Console::run_dots() {
     for (const IrqSource* source : irq_sources_) {
         irq = irq || source->irq_asserted();
     }
-    cpu_.set_irq(irq);
+    /*
+     * The CPU is given the line as the sources held it at the end of the previous cycle: one
+     * cycle later than the NMI. With the line given at once, blargg's cpu_interrupts_v2 tests
+     * 3-nmi_and_irq, 4-irq_and_dma and 5-branch_delays_irq take the IRQ one clock early; with this
+     * delay all of them pass (and 1-cli_latency and 2-nmi_and_brk still do). Whether the delay is
+     * in the line or in when the APU sets its flag is not told apart by those ROMs.
+     */
+    cpu_.set_irq(irq_before_);
+    irq_before_ = irq;
     mapper_->cpu_cycle();
 }
 

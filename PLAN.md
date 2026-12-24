@@ -141,8 +141,16 @@ the rest; the numbers stay as they are.
 
 ### 9. Accuracy and tooling
 
-- [ ] **9.1 — CPU timing suites:** blargg `cpu_interrupts_v2`, `cpu_dummy_reads`, `instr_test-v5`,
+- [x] **9.1 — CPU timing suites:** blargg `cpu_interrupts_v2`, `cpu_dummy_reads`, `instr_test-v5`,
   `instr_timing`. A failure here may be a CPU-core finding: report it, do not patch `../mos65xx`.
+  Done: `instr_test-v5` `official_only` and `all_instrs`, `instr_timing`, and `cpu_interrupts_v2`
+  (all five) pass under `qnes_blargg`; `cpu_dummy_reads` shows "Passed" on screen (it is a CNROM
+  ROM with no RAM at `$6000`, so the runner cannot read it; checked by rendering a frame with
+  `qnes_dump`). The ROMs are outside the repo (the `instr_timing`, `cpu_interrupts_v2` and
+  `cpu_dummy_reads` ones were downloaded, with the user's approval, from
+  christopherpow/nes-test-roms into `../nes-test-roms/`). Two findings, both in the console and not
+  the CPU core: `ricoh_2a03_config` sets the LXA magic to `$FF`, and `Console::run_dots` gives the CPU
+  the IRQ line one cycle late (see the open decisions). Nothing in `../mos65xx` was changed.
 - [ ] **9.2 — PPU timing suites:** blargg `ppu_vbl_nmi`, `ppu_open_bus`, `oam_read`, `oam_stress`.
 - [ ] **9.3 — Save states** using the CPU's snapshot API plus the rest of the console.
 - [ ] **9.4 — Debugger hooks:** per-cycle bus trace callback and breakpoints/watchpoints for a
@@ -239,6 +247,17 @@ the rest; the numbers stay as they are.
   in 7.1. Not stated: the triangle's and noise's power-on state beyond the shift register's 1 (all
   else is zero here), and what the shift register does on reset ("not affected": there is no
   APU reset in the console, which only resets the CPU and PPU).
+- The IRQ line's one-cycle delay (step 9.1): `cpu_interrupts_v2` 3-nmi_and_irq, 4-irq_and_dma and
+  5-branch_delays_irq all took the IRQ one clock early when `run_dots` gave the CPU the line as the
+  sources set it in the same cycle; given the line as of the previous cycle's end they all pass, as
+  do 1 and 2, the nestest log and `ppu_vbl_nmi`. This is the ROMs' evidence only. They cannot say
+  whether the real delay sits in the line or in when the APU's frame flag rises (the flag read at
+  `$4015` is not delayed here), and it applies to every IRQ source (the APU, the DMC and the MMC3).
+  The APU/IRQ-flag timing ROMs (`apu_test`, `apu_reset`) are not local to separate the two.
+- LXA `#n` ($AB), step 9.1: the CPU library's unstable magic is configurable (its default `$EE`;
+  the zeroed config qnes first passed gives 0). blargg's `instr_test-v5` test 03 ("ATX #n") expects
+  A = X = n, which is magic `$FF`; `ricoh_2a03_config` sets it. This is the ROM's evidence, not a
+  statement about every die; XAA (`$8B`) is marked untested (`?`) there and keeps the same value.
 - Frontend audio (step 7.5): `miniaudio.h` v0.11.25 was copied, with the user's approval, from
   raylib's bundled copy on this machine (4,108,168 bytes; SHA-256 ac7af4de...cc55c89) and not
   downloaded; it was not compared with the upstream release, so its identity with it is not

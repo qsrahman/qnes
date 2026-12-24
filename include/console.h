@@ -132,6 +132,7 @@ private:
     Cpu<CycleBus> cpu_;
 
     std::vector<const IrqSource*> irq_sources_;
+    bool irq_before_ = false;  // the sources' OR as of the end of the previous cycle
 
     /* The DMC's DMA: waiting to be started, holding the CPU, queued behind a running OAM DMA, or
      * done and waiting for the CPU to be let go. */

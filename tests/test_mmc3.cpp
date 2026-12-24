@@ -466,6 +466,8 @@ TEST(the_irq_reaches_the_cpu_through_the_console) {
     mapper.ppu_address(0x0000, 1);
     mapper.ppu_address(0x1000, 20);
     (void)console.tick();
+    CHECK(!console.cpu().snapshot().irq);  // the CPU sees the line a cycle late
+    (void)console.tick();
     CHECK(console.cpu().snapshot().irq);
     return true;
 }

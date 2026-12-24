@@ -82,8 +82,9 @@ the underlying `m6502_t`.
 ### `ricoh_2a03_config` (`src/qnes.cpp`)
 
 Returns the CPU library's config with `decimal_disabled` set, which makes it a Ricoh 2A03: ADC and
-SBC (and the unofficial RRA, ISC and ARR) work in binary whatever the D flag says. Pass it to the
-`Cpu` constructor.
+SBC (and the unofficial RRA, ISC and ARR) work in binary whatever the D flag says; and with
+`unstable_magic` at `$FF`, which makes LXA `#n` ($AB) load `n` into A and X, as blargg's
+`instr_test-v5` expects. Pass it to the `Cpu` constructor.
 
 `version` returns the CMake project version, which the build passes in as the `VERSION` macro.
 
@@ -360,8 +361,9 @@ button does not stop the PPU.
 
 IRQ: a device that can raise the CPU's IRQ implements `IrqSource::irq_asserted` (a level, held until
 the program acknowledges the device) and is registered with `Console::add_irq_source`; the cartridge
-is, always (`Mapper` is an `IrqSource`, false unless it overrides), and so is the `Apu` (its frame interrupt). `run_dots`, after the three dots, sets the CPU's IRQ line to the OR of all sources, so what a
-source says in a cycle is what the CPU polls at its end, as for NMI.
+is, always (`Mapper` is an `IrqSource`, false unless it overrides), and so is the `Apu` (its frame interrupt). `run_dots`, after the three dots, gives the CPU's IRQ line the OR of all sources as it stood at the
+end of the previous cycle (`irq_before_`), so the CPU polls an IRQ one cycle after a source raises it
+(NMI has no such delay). blargg's `cpu_interrupts_v2` 3, 4 and 5 need it.
 
 DMC DMA: when the `Apu`'s `Dmc` has a request, `start_dmc_dma` (at the end of `tick`) starts it: a
 load halts on a get cycle, a reload on a put one (get is an even `m6502_cycle_info_t::cycle`; the
@@ -542,7 +544,8 @@ it is checked by looking at the image of a ROM.
 ## The blargg runner (`tests/blargg.cpp`)
 
 An executable, `qnes_blargg ROM`, built only when `QNES_BLARGG_DIR` names a directory, and registered
-with CTest once per `*.nes` file in it (`blargg_<name>`). It builds a `Console` from the ROM and runs
+with CTest once per `*.nes` file in it (`blargg_<name>`). It builds a `Console` from the ROM with
+`make_mapper` (so the MMC1 multi-ROMs of `instr_test-v5` run too) and runs
 instruction by instruction, peeking at `$6000`: once `$DE $B0 $61` stand at `$6001` the ROM is
 using the protocol, where `$80` means running, `$81` that it wants the reset button after 100 ms (the
 runner resets the console after 200 ms), and anything below `$80` is the result. It prints the text
@@ -562,6 +565,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_cpu_library_is_linked` | `m6502_get_opcode_info` answers for NOP |
 | `the_cpu_runs_a_program_on_a_flat_bus` | A small program on 64 KB of RAM: registers, status, result and the 20-tick cycle count |
 | `the_2a03_ignores_decimal_mode` | The same program on a default CPU ends with the BCD result, so the option matters |
+| `the_2a03_lxa_loads_the_operand_into_a_and_x` | `LDA #$0F; LXA #$F3` leaves A and X at `$F3` (magic `$FF`) |
 | `the_bus_sees_each_access_with_its_kind` | The reset sequence's kinds, then opcode and operand fetches, and a write with its address and value |
 | `tick_step_and_run_count_cycles` | `step_instruction` takes 2 cycles for CLC, `run(10)` runs exactly 10, and the count follows |
 | `registers_can_be_set_only_between_instructions` | `set_registers` works at a boundary and returns false, changing nothing, after a fetch |
@@ -606,9 +610,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_status_read_at_241_4_is_too_late` | A read at (241,4): the NMI is taken as usual |
 | `enabling_nmi_in_vblank_gives_an_immediate_nmi` | An enable in mid-vblank is taken within a few cycles (entry ends on 27,510), and an off-and-on with a cycle between is a second one |
 | `a_known_program_is_counted_instruction_by_instruction` | Reset is 7 cycles and 21 dots (the nestest log's first line); then LDA, STA and JMP end at 9, 13 and 16 cycles |
-| `the_line_is_asserted_while_a_source_is_and_released_when_it_clears` | A fake source: line up while asserted (level, held over cycles), down when cleared |
+| `the_line_is_asserted_while_a_source_is_and_released_when_it_clears` | A fake source: the CPU's line goes up one cycle after the source (level, held over cycles) and down one cycle after it clears |
 | `the_line_is_the_or_of_all_sources` | Three sources: the line stays up until the last clears |
-| `a_source_added_later_is_polled_from_then_on` | A source added mid-run counts at once |
+| `a_source_added_later_is_polled_from_then_on` | A source added mid-run counts from then on |
 | `the_cpu_takes_an_irq_while_the_line_is_held_and_not_after` | The handler re-enters while held, stops once cleared |
 | `a_pulse_of_one_cycle_gives_one_irq_if_it_is_seen` | A short pulse that the CPU's poll sees gives exactly one entry |
 | `the_i_flag_masks_the_line` | Held through SEI, no entry; taken after CLI |
@@ -881,7 +885,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a12_staying_high_or_low_does_not_clock_and_only_rises_do` | Only the rise counts |
 | `the_counter_sees_pattern_addresses_and_nametable_addresses_alike` | A nametable address is A12 low |
 | `rendering_with_sprites_at_1000_clocks_once_a_line_near_dot_260` | Console and PPU: latch 5 gives the IRQ on line 5 near dot 260 |
-| `the_irq_reaches_the_cpu_through_the_console` | The CPU's IRQ line follows the board |
+| `the_irq_reaches_the_cpu_through_the_console` | The CPU's IRQ line follows the board, a cycle late |
 | `a_2006_write_that_raises_a12_clocks_the_counter` | The address `$1000` put on the bus by `$2006` |
 | `mmc3_refuses_other_images` | Another mapper, 8 KB of PRG; CHR RAM accepted |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
