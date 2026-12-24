@@ -82,6 +82,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_dmc.cpp
         tests/test_mixer.cpp
         tests/test_state.cpp
+        tests/test_fuzz.cpp
         tests/test_debugger.cpp
         tests/test_dma.cpp
         tests/test_irq.cpp

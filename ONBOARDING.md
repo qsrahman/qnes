@@ -54,6 +54,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_debugger.cpp` | The observer's accesses and cycle events, the breakpoints and the watchpoints, and that an idle debugger changes nothing |
 | `tests/test_state.cpp` | `StateIo`, the state file, and the console and every board saved and loaded back (with helpers that compare two consoles' bus traffic cycle by cycle and make a console run to another point to load into) |
 | `tests/test_mixer.cpp` | The mixer's levels, the resampler's means, the output filters, and samples from the `Apu` and the console |
+| `tests/test_fuzz.cpp` | Seeded fuzzing of the iNES parser, the boards and the state loader (see the list of tests; `QNES_FUZZ_SCALE` and `QNES_FUZZ_SEED` in the environment make a deeper or different run) |
 | `tests/test_save_files.cpp` | `SaveFiles`: the names, and reading and writing on a scratch folder (the test target includes `frontend/` for the header) |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
@@ -1065,3 +1066,6 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_second_hit_before_a_resume_does_not_replace_the_first_stop` | A watchpoint hit and a breakpoint reached by `step_instruction` after a stop leave `stop()` as it was |
 | `a_debugger_lets_go_of_the_console_when_it_goes` | The observer is null again after the destructor, and a frame then runs |
 | `a_debugger_that_never_hits_changes_nothing_about_the_machine` | Two consoles over 100,000 cycles of counting, OAM DMA and rendering, one with a debugger (a breakpoint, a watch and a trace that never hit): every tick and every dot equal |
+| `the_ines_parser_agrees_with_an_oracle_on_random_files` | Random headers and bodies, short, exact or one byte off: the error returned is the one an independent rule gives, a refusal leaves the output as it was, and an accepted file's sizes, flags, mapper and bytes match |
+| `a_board_made_from_a_random_image_survives_random_accesses` | Every board on random images of odd sizes, 3,000 random CPU and PPU accesses, cycles and RAM loads each, then its state saves and loads back whole |
+| `a_state_with_damaged_fields_and_a_good_crc_is_refused_or_safe` | One or two bytes of a real state, outside the picture, set to an extreme and the CRC made again, on ten boards: a refusal leaves the console as it was; an accepted state runs and saves and loads back the same bytes |
