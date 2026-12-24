@@ -28,7 +28,7 @@ library is C).
 `qnes` opens a window: File > Open a ROM, or give it on the command line (on macOS run the
 bundle, `open build/frontend/qnes.app --args game.nes`). It draws the picture at the largest whole
 scale that fits. Controller 1 is the arrow keys, `X` (A), `Z` (B), Return (Start) and Backspace
-(Select); Machine has Pause (Ctrl/Cmd+P) and Reset (R), and Size picks 1x to 4x (Ctrl/Cmd+1 to 4).
+(Select); Machine has Pause (Ctrl/Cmd+P) and Reset (R), and Size picks 1x to 4x (Ctrl/Cmd+1 to 4). Help > Controls (F1) lists all of it.
 
 `qnes_dump` runs a ROM and writes a frame as an image, the way to see what is drawn so far:
 

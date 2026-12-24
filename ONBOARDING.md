@@ -424,7 +424,8 @@ and key-ups; `buttons()` is the OR of the buttons whose keys are down (a button 
 held while either is). `Screen` takes the keyboard (it is focused at start, by a click and after a
 size change) and passes its `wxEVT_KEY_DOWN` and `KEY_UP` to the `Keypad` of `Frame`, and lets
 unbound keys go on so menu shortcuts work; losing focus releases every key, as no key-up will come.
-The bindings are the arrows, `X` for A, `Z` for B, Return and keypad Enter for Start, Backspace for
+The bindings are a table, `controls`, which builds the `Keypad` and the text of Help > Controls (F1,
+`show_help`: a modal `wxDialog` with a read-only monospaced `wxTextCtrl`) alike. They are the arrows, `X` for A, `Z` for B, Return and keypad Enter for Start, Backspace for
 Select. `run` sets controller 0's buttons from `Keypad::sample` once before the frames it runs,
 so input is sampled at 60 Hz or less; `sample` also reports a key pressed and released since the
 last sample, so a tap is never lost. The Machine menu has Pause (the stopwatch is paused, so

@@ -33,6 +33,55 @@ constexpr int max_scale = 4;
 constexpr int width = static_cast<int>(qnes::Ppu::frame_width);
 constexpr int height = static_cast<int>(qnes::Ppu::frame_height);
 
+/* The keyboard's controller bindings: the Keypad is built from this, and so is the help text. */
+struct Control {
+    int key;
+    std::uint8_t button;
+    const char* key_name;
+    const char* button_name;
+};
+
+const Control controls[] = {
+    {WXK_RIGHT, button::right, "Right arrow", "Right"},
+    {WXK_LEFT, button::left, "Left arrow", "Left"},
+    {WXK_DOWN, button::down, "Down arrow", "Down"},
+    {WXK_UP, button::up, "Up arrow", "Up"},
+    {WXK_RETURN, button::start, "Return", "Start"},
+    {WXK_NUMPAD_ENTER, button::start, "Keypad Enter", "Start"},
+    {WXK_BACK, button::select, "Backspace", "Select"},
+    {'Z', button::b, "Z", "B"},
+    {'X', button::a, "X", "A"}};
+
+std::vector<Keypad::Binding> bindings() {
+    std::vector<Keypad::Binding> result;
+
+    for (const Control& control : controls) {
+        result.push_back({control.key, control.button});
+    }
+    return result;
+}
+
+wxString help_text() {
+    wxString text = "Controller 1 (keyboard)\n\n";
+
+    for (const Control& control : controls) {
+        text += wxString::Format("  %-14s %s\n", control.key_name, control.button_name);
+    }
+    text +=
+        "\nShortcuts (Cmd on a Mac, Ctrl elsewhere)\n\n"
+        "  Cmd+O          Open a ROM\n"
+        "  Cmd+P          Pause or resume\n"
+        "  Cmd+R          Reset the console\n"
+        "  Cmd+1 .. 4     Window size, 1x to 4x\n"
+        "  Cmd+Q          Quit\n"
+        "  F1             This help\n"
+        "\nNotes\n\n"
+        "  A game with battery RAM keeps it in a .sav file beside the ROM,\n"
+        "  saved when you open another ROM, quit, and every minute.\n"
+        "  Boards: mappers 0, 1, 2, 3, 4 and 7. There is no sound yet.\n";
+    return text;
+}
+
 /* Draws the RGB bytes it is given, as large as fits in whole multiples, centered. */
 class Screen : public wxPanel {
 public:
@@ -80,15 +129,7 @@ public:
         : wxFrame(nullptr, wxID_ANY, "qnes"),
           screen_(new Screen(this)),
           timer_(this),
-          keypad_({{WXK_RIGHT, button::right},
-                   {WXK_LEFT, button::left},
-                   {WXK_DOWN, button::down},
-                   {WXK_UP, button::up},
-                   {WXK_RETURN, button::start},
-                   {WXK_NUMPAD_ENTER, button::start},
-                   {WXK_BACK, button::select},
-                   {'Z', button::b},
-                   {'X', button::a}}) {
+          keypad_(bindings()) {
         auto* file = new wxMenu;
 
         file->Append(wxID_OPEN, "&Open ROM...\tCtrl+O");
@@ -105,14 +146,19 @@ public:
                                   wxString::Format("%dx\tCtrl+%d", scale, scale));
         }
         view->Check(id_scale_1 + initial_scale - 1, true);
+        auto* help = new wxMenu;
+
+        help->Append(id_controls, "&Controls\tF1");
         auto* bar = new wxMenuBar;
 
         bar->Append(file, "&File");
         bar->Append(machine, "&Machine");
         bar->Append(view, "&Size");
+        bar->Append(help, "&Help");
         SetMenuBar(bar);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { choose_rom(); }, wxID_OPEN);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { Close(); }, wxID_EXIT);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_help(); }, id_controls);
         Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent& event) {
             save_battery();
             event.Skip();
@@ -228,6 +274,21 @@ private:
         }
     }
 
+    void show_help() {
+        wxDialog dialog(this, wxID_ANY, "qnes - Controls");
+        auto* text = new wxTextCtrl(&dialog, wxID_ANY, help_text(), wxDefaultPosition,
+                                    wxSize(520, 400), wxTE_MULTILINE | wxTE_READONLY);
+        auto* sizer = new wxBoxSizer(wxVERTICAL);
+
+        text->SetFont(wxFont(wxFontInfo(13).Family(wxFONTFAMILY_TELETYPE)));
+        sizer->Add(text, wxSizerFlags(1).Expand().Border(wxALL, 10));
+        sizer->Add(dialog.CreateStdDialogButtonSizer(wxOK),
+                   wxSizerFlags().Expand().Border(wxALL, 10));
+        dialog.SetSizerAndFit(sizer);
+        dialog.ShowModal();
+        screen_->SetFocus();
+    }
+
     bool fail(const wxString& message) {
         wxMessageBox(message, "qnes", wxOK | wxICON_ERROR, this);
         return false;
@@ -278,7 +339,7 @@ private:
         }
     }
 
-    enum : int { id_pause = wxID_HIGHEST + 1, id_reset, id_scale_1 };
+    enum : int { id_pause = wxID_HIGHEST + 1, id_reset, id_controls, id_scale_1 };
 
     Screen* screen_;
     wxTimer timer_;
