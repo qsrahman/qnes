@@ -11,7 +11,7 @@ mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expans
 
 ## Status
 
-Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2 and 8.1 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
+Steps up to 4.5, 5.1 to 5.3, 6.1, 6.2, 8.1 and 8.2 are done (see the checkboxes; 2026-12-24). `qnes_core` and `qnes_tests` build with
 strict warnings and CTest passes. The nestest log matches over all 8,991 instructions, cycle counts
 and the PPU column included, when the optional ROM and log are given. The CPU, the bus, the PPU's
 timing, registers, NMI, OAM, VRAM, mirroring, the background and sprites (into a color-number
@@ -132,7 +132,7 @@ the rest; the numbers stay as they are.
 - [x] **8.1 — UxROM (2), CNROM (3), AxROM (7).** `make_mapper` picks the board by number. No
   bus conflicts, bank numbers wrap, bank 0 at reset: the wiki gives none of the last two and no
   default for mapper 3's conflicts (see Open decisions).
-- [ ] **8.2 — MMC1 (1):** serial writes, mirroring and bank modes, PRG RAM.
+- [x] **8.2 — MMC1 (1):** serial writes, mirroring and bank modes, PRG RAM.
 - [ ] **8.3 — MMC3 (4):** bank registers, the scanline IRQ counter driven by PPU A12, PRG RAM.
   **Gate for each:** Unit tests on bank selection, plus a mapper test ROM where one exists
   (optional, external).
@@ -183,6 +183,13 @@ the rest; the numbers stay as they are.
   does not double-step (it does here); turning rendering off mid-frame can corrupt OAM and, with v in
   `$3C00`-`$3FFF`, the palette. The wiki gives no dot for the shift registers and latches decaying
   after about 2 frames.
+- MMC1 (step 8.2): the wiki gives no power-on value for the control register (only that the chip
+  "seems to reliably" power on with the last bank fixed, and that this is "fragile"): `$0C`. It does
+  not say what the PRG RAM does when disabled by bit 4 of the PRG register (MMC1B) nor what a bank
+  past the ROM does: the RAM is kept on, banks wrap. PRG RAM is 8 KB, not the 32 KB it suggests for
+  iNES images, and SXROM's RAM banking and SNROM's CHR-bit RAM disable are not modeled. The
+  consecutive-write rule counts only the writes the board sees ("believed" to drop any write after
+  any write on the previous cycle). MMC1A (mapper 155) and NES-EVENT (105) are not boards here.
 - Latch boards (step 8.1): bus conflicts are not modeled on mappers 2, 3 and 7. The wiki: mapper 7
   has none, emulators commonly have none for mapper 2, the original CNROM has AND-type conflicts but
   no default is given for mapper 3 without a submapper. Games that work with conflicts write the

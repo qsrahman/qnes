@@ -25,6 +25,8 @@ public:
     virtual void cpu_write(std::uint16_t address, std::uint8_t value) = 0;
     virtual std::uint8_t ppu_read(std::uint16_t address) = 0;
     virtual void ppu_write(std::uint16_t address, std::uint8_t value) = 0;
+    /* Called once per CPU cycle, after the cycle's bus access. Most boards do not care. */
+    virtual void cpu_cycle() {}
     /* The nametable arrangement now: fixed on some boards, set by registers on others. */
     virtual Mirroring mirroring() const = 0;
 };

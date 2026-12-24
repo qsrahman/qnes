@@ -100,6 +100,7 @@ void Console::run_dots() {
         irq = irq || source->irq_asserted();
     }
     cpu_.set_irq(irq);
+    mapper_->cpu_cycle();
 }
 
 m6502_tick_result_t Console::step_instruction() {

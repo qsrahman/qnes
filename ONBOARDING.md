@@ -18,6 +18,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
 | `include/mapper.h`, `src/mapper.cpp` | `Mapper`, the interface of a cartridge board, and `make_mapper`, which picks the board by mapper number |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
+| `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
 | `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3 and 7 (`Uxrom`, `Cnrom`, `Axrom`) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
@@ -34,6 +35,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface |
+| `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM and AxROM, through `make_mapper` |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -327,6 +329,24 @@ drives nothing. CHR ROM is read from the
 cartridge and ignores writes; with no CHR ROM the board has 8 KB of RAM in a `std::array`, zero at
 start. Mirroring is whatever the header said.
 
+### MMC1 (`mmc1.h`)
+
+Four 5-bit registers (control, CHR 0, CHR 1, PRG) are loaded serially. `cpu_write` to `$8000` and up
+with bit 7 set clears `shift_` to `empty_shift` (`$10`) and ORs `$0C` into `control_`; otherwise
+`load_register` shifts bit 0 in at the top. The `1` of `empty_shift` reaches bit 0 after four
+shifts, which is how the fifth write knows it is the fifth: it then stores `shift_` in the register
+that address bits 14-13 name and empties it. `prg_bank` and `chr_index` turn the registers and the
+control's PRG and CHR modes into a 16 KB bank and a byte of CHR. Bank numbers wrap with `%`; PRG RAM
+is 8 KB at `$6000`, always on; the PRG register's bit 4 is ignored; a 512 KB ROM uses CHR bank 0's
+bit 4 for its outer half. Power-on is `control_ = $0C`. The reasons are in the class comment.
+
+The chip drops a write that comes on the cycle right after another write (a read-modify-write
+instruction makes such a pair), unless it is the bit-7 reset. For that `Mapper::cpu_cycle()`, which
+`Console::run_dots` calls once per CPU cycle after the access (every cycle, DMA's too), lets `Mmc1`
+count cycles; `last_write_` is the count at the last write plus one, so a write is consecutive when
+it equals the count now. Only writes the board sees count, not the CPU's other writes, so a first
+write elsewhere does not make the next one ignored.
+
 ### The latch boards (`discrete.h`)
 
 `make_mapper(cart)` switches on `cart.mapper` (0, 2, 3, 7) and calls that board's `create`, which like
@@ -584,5 +604,24 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `axrom_bit_4_picks_the_single_screen_table` | `single_low` at start, `single_high` with bit 4, and back |
 | `axrom_chr_is_ram` | A CHR write is read back |
 | `axrom_refuses_other_images` | Wrong mapper, PRG not a multiple of 32 KB, CHR ROM of 16 KB |
-| `make_mapper_picks_the_board_by_number_and_refuses_the_rest` | 0 gives a board; 1, 4 and 66 give null |
+| `make_mapper_picks_the_board_by_number_and_refuses_the_rest` | 0 and 1 give a board; 4, 5 and 66 give null |
+| `it_starts_with_the_last_bank_fixed_at_c000` (MMC1) | Power-on: bank 0 at `$8000`, the last at `$C000` |
+| `a_register_loads_on_the_fifth_write_low_bit_first` | Four writes change nothing; 0b01111 then 0b00010 land as 15 and 2 |
+| `the_address_of_the_fifth_write_names_the_register` | Four writes to `$E000`, the fifth to `$C000`: CHR 1 changes, PRG does not |
+| `a_write_with_bit_7_empties_the_shift_register_and_sets_prg_mode_3` | A reset after 3 bits: five fresh ones make the value; `$C000` is the last bank again |
+| `a_reset_leaves_the_mirroring_and_chr_mode_alone` | Horizontal and 4 KB CHR survive it |
+| `prg_modes_0_and_1_switch_32k_and_ignore_the_low_bit` | 5 gives banks 4 and 5; 6 gives 6 and 7 |
+| `prg_mode_2_fixes_the_first_bank_and_switches_c000` | Bank 0 at `$8000`, the register's at `$C000` |
+| `prg_mode_3_fixes_the_last_bank_and_switches_8000` | The register's at `$8000`, the last at `$C000`; 11 of 8 is 3 |
+| `the_control_register_sets_the_mirroring` | 0 to 3: single low, single high, vertical, horizontal |
+| `chr_8k_mode_uses_bank_0_with_its_low_bit_ignored` | CHR 0 of 3 gives 4 KB banks 2 and 3; CHR 1 unused; wrap |
+| `chr_4k_mode_has_two_banks` | CHR 0 and CHR 1 each own half |
+| `chr_ram_is_8k_in_either_mode_and_writes_follow_the_banks` | Writes and reads agree in both modes |
+| `prg_ram_is_8k_at_6000_and_nothing_is_below` | Stores and returns every byte; `$5FFF` is open bus |
+| `a_write_on_the_next_cycle_is_ignored` | A run of three consecutive writes counts once |
+| `a_reset_on_the_next_cycle_is_not_ignored` | The bit-7 write one cycle after another still resets |
+| `a_512k_rom_takes_its_outer_half_from_chr_bank_0_bit_4` | The half applies to the fixed bank too |
+| `prg_mode_2_on_a_512k_rom_fixes_the_first_bank_of_the_chosen_half` | Bank 0 or 16 at `$8000` |
+| `the_console_reports_every_cpu_cycle_to_the_board` | A counting board sees one call per tick |
+| `mmc1_refuses_other_images` | Another mapper, 16 KB or 1 MB of PRG |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
