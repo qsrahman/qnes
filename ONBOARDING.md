@@ -7,6 +7,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 
 | File | What it holds |
 |---|---|
+| `.github/workflows/ci.yml` | The CI jobs: a strict Release build and the unit tests on four compilers, the same under ASan and UBSan, and the window on a Mac |
 | `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
 | `include/palette.h`, `src/palette.cpp` | `rgb(entry)`: the 512-entry RGB table (color number and emphasis), made from the NTSC signal |
 | `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM, address space, background and sprites |

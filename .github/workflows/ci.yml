@@ -1,0 +1,94 @@
+name: ci
+
+on: [push, pull_request]
+
+# qnes needs the CPU library next to it (QNES_M6502_DIR defaults to ../mos65xx), so every job checks
+# out both, side by side. The repository is taken to be mos65xx under the same owner; if it is
+# private, add a read-only token for it as the secret MOS65XX_TOKEN.
+#
+# The default build is offline: the ROM suites (nestest and blargg's) need files that are not in the
+# repository and this workflow does not download, so the unit tests are what runs.
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, cxx: g++ }
+          - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++ }
+          - { name: macos-apple-clang, os: macos-latest }
+          - { name: windows-msvc, os: windows-latest }
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qnes
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/mos65xx
+          path: mos65xx
+          token: ${{ secrets.MOS65XX_TOKEN || github.token }}
+      - name: Configure
+        run: cmake -S qnes -B build -DQNES_STRICT_WARNINGS=ON -DQNES_BUILD_FRONTEND=OFF -DCMAKE_BUILD_TYPE=Release
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure
+
+  # AddressSanitizer and UBSan (the CPU library's M6502_SANITIZE, which reaches qnes through its
+  # public compile and link options), with a stop on the first finding. Debug, so the asserts of
+  # the C++ wrapper are on.
+  sanitize:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-gcc, os: ubuntu-latest, cc: gcc, cxx: g++ }
+          - { name: linux-clang, os: ubuntu-latest, cc: clang, cxx: clang++ }
+          - { name: macos-apple-clang, os: macos-latest }
+    name: sanitize-${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qnes
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/mos65xx
+          path: mos65xx
+          token: ${{ secrets.MOS65XX_TOKEN || github.token }}
+      - name: Configure
+        run: cmake -S qnes -B build -DQNES_STRICT_WARNINGS=ON -DM6502_SANITIZE=ON -DQNES_BUILD_FRONTEND=OFF -DCMAKE_BUILD_TYPE=Debug
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
+
+  # The window, which needs wxWidgets: only a Mac has it here, and only a Mac's build is a target.
+  frontend:
+    name: macos-frontend
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qnes
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/mos65xx
+          path: mos65xx
+          token: ${{ secrets.MOS65XX_TOKEN || github.token }}
+      - name: Install wxWidgets
+        run: brew install wxwidgets
+      - name: Configure
+        run: cmake -S qnes -B build -DQNES_STRICT_WARNINGS=ON -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Check that the app was built
+        run: test -d build/frontend/qnes.app

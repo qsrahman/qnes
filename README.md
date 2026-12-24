@@ -25,6 +25,20 @@ them. `-DQNES_BLARGG_DIR=<dir>` adds one CTest test for each blargg `.nes` ROM i
 `ppu_vbl_nmi` singles, for now). The default build needs no network and no libraries beyond a C and a C++ compiler (the CPU
 library is C).
 
+For strict warnings (as errors) and sanitizers, use a separate build tree. `M6502_SANITIZE` is the CPU
+library's option; its flags reach qnes too:
+
+```sh
+cmake -S . -B build-check -DCMAKE_BUILD_TYPE=Debug -DQNES_STRICT_WARNINGS=ON -DM6502_SANITIZE=ON
+cmake --build build-check
+ctest --test-dir build-check --output-on-failure
+```
+
+`.github/workflows/ci.yml` does the same on GCC, Clang, Apple clang and MSVC (strict warnings, the
+unit tests), under AddressSanitizer and UBSan on GCC, Clang and Apple clang, and builds the window
+on a Mac. It checks out `mos65xx` from the same owner next to this repository; the ROM suites are
+not run there, as the ROMs are not in either repository.
+
 `qnes` opens a window: File > Open a ROM, or give it on the command line (on macOS run the
 bundle, `open build/frontend/qnes.app --args game.nes`). It draws the picture at the largest whole
 scale that fits. Controller 1 is the arrow keys, `X` (A), `Z` (B), Return (Start) and Backspace

@@ -184,7 +184,20 @@ the rest; the numbers stay as they are.
   (a second one, on the first stop kept, needed a test added); a debugger that never hits changes
   no tick or dot in 100,000 cycles; blargg and nestest unchanged; the observer costs about 2% of
   a frame in Release (1752 to 1785 us on smb.nes).
-- [ ] **9.5 — CI** (GCC, Clang, Apple clang, MSVC), strict warnings and sanitizers.
+- [x] **9.5 — CI** (GCC, Clang, Apple clang, MSVC), strict warnings and sanitizers.
+  Written: `.github/workflows/ci.yml`, three jobs (see ONBOARDING). `build` is Release with
+  `QNES_STRICT_WARNINGS` and the unit tests on Linux GCC, Linux Clang, macOS Apple clang and
+  Windows MSVC; `sanitize` is Debug with `M6502_SANITIZE=ON` (ASan and UBSan, the first finding
+  stops the run) on the first three; `frontend` builds the window on a Mac with Homebrew's
+  wxWidgets. The CPU library is checked out beside this one, assumed to be `<owner>/mos65xx`.
+  The ROM suites are not in CI (the ROMs are not in either repository, and none are downloaded).
+  Run here, on Apple clang only: the workflow's own Release commands in a side-by-side layout
+  (strict, 365 unit tests, no warnings), and the sanitizer build with the unit tests, nestest and
+  the 21 blargg ROM checks, clean but for the known `10-even_odd_timing` (no leak check: Apple's
+  ASan has none). **Not run:** GCC, Linux Clang, MSVC, the Linux sanitizer builds, the frontend job
+  with a clean Homebrew, and the workflow itself (neither repository has a remote yet), so the
+  first run may find warnings the other compilers give (GCC's `-Wconversion` and MSVC's `/W4`
+  are the likeliest).
 
 ## Open decisions
 
