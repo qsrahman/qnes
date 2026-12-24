@@ -342,6 +342,80 @@ void Dmc::tick() {
     }
 }
 
+void Resampler::set_rate(double cpu_hz, double sample_hz) {
+    *this = Resampler{};
+    if (sample_hz > 0.0) {
+        step_ = cpu_hz / sample_hz;
+    }
+}
+
+void OutputFilter::set_rate(double sample_hz) {
+    *this = OutputFilter{};
+    if (sample_hz <= 0.0) {
+        return;
+    }
+    constexpr double two_pi = 6.283185307179586;
+    const double dt = 1.0 / sample_hz;
+    const double high_rc = 1.0 / (two_pi * 90.0);
+    const double low_rc = 1.0 / (two_pi * 14000.0);
+
+    high_pass_k_ = high_rc / (high_rc + dt);
+    low_pass_k_ = dt / (low_rc + dt);
+}
+
+float OutputFilter::process(float input) {
+    high_ = high_pass_k_ * (high_ + input - last_input_);
+    last_input_ = input;
+    low_ += low_pass_k_ * (high_ - low_);
+    return static_cast<float>(low_);
+}
+
+void Resampler::add(float value) {
+    double weight = 1.0;
+
+    while (filled_ + weight >= step_) {
+        const double part = step_ - filled_;
+
+        sum_ += value * part;
+        samples_.push_back(static_cast<float>(sum_ / step_));
+        weight -= part;
+        sum_ = 0.0;
+        filled_ = 0.0;
+    }
+    sum_ += value * weight;
+    filled_ += weight;
+}
+
+void Apu::set_sample_rate(unsigned sample_hz) {
+    resampler_.set_rate(cpu_hz, sample_hz);
+    filter_.set_rate(sample_hz);
+}
+
+std::vector<float> Apu::take_samples() {
+    std::vector<float> samples = resampler_.take();
+
+    for (float& sample : samples) {
+        sample = filter_.process(sample);
+    }
+    return samples;
+}
+
+float Apu::mix(unsigned pulse_1, unsigned pulse_2, unsigned triangle, unsigned noise,
+               unsigned dmc) {
+    /* A group with all inputs zero is 0: the formulas divide by zero there. */
+    const double pulses = pulse_1 + pulse_2;
+    const double pulse_out = pulses == 0.0 ? 0.0 : 95.88 / (8128.0 / pulses + 100.0);
+    const double sum = triangle / 8227.0 + noise / 12241.0 + dmc / 22638.0;
+    const double tnd_out = sum == 0.0 ? 0.0 : 159.79 / (1.0 / sum + 100.0);
+
+    return static_cast<float>(pulse_out + tnd_out);
+}
+
+float Apu::mix() const {
+    return mix(pulse_[0].output(), pulse_[1].output(), triangle_.output(), noise_.output(),
+               dmc_.output());
+}
+
 void Apu::write(std::uint16_t address, std::uint8_t value) {
     if (address >= 0x4000 && address <= 0x4007) {
         pulse_[(address >> 2) & 1U].write(address & 3U, value);
@@ -448,6 +522,9 @@ void Apu::tick() {
         for (Pulse& pulse : pulse_) {
             pulse.clock_timer();
         }
+    }
+    if (resampler_.enabled()) {
+        resampler_.add(mix());
     }
     if (reset_delay_ != 0 && --reset_delay_ == 0) {
         /* The cycle of the reset is the counter's cycle 0: the next one counts 1. */

@@ -115,7 +115,7 @@ the rest; the numbers stay as they are.
 - [x] **7.3 — DMC and its DMA** (cycle stealing through RDY, including its interaction with
   controller and PPU reads). **Gate:** Sample-fetch timing tests; blargg `dmc_dma_during_read4` as
   the optional external gate.
-- [ ] **7.4 — Mixer and resampling** to the caller's sample rate; frame counter IRQ.
+- [x] **7.4 — Mixer and resampling** to the caller's sample rate; frame counter IRQ (done in 7.1).
   **Gate:** Mixer tests; blargg `apu_test` as the optional external gate.
 - [ ] **7.5 — Audio in the frontend:** wxWidgets cannot stream audio (`wxSound` plays short WAV
   clips), so the frontend plays through miniaudio (decided; public domain or MIT-0). Add its single
@@ -239,6 +239,20 @@ the rest; the numbers stay as they are.
   in 7.1. Not stated: the triangle's and noise's power-on state beyond the shift register's 1 (all
   else is zero here), and what the shift register does on reset ("not affected": there is no
   APU reset in the console, which only resets the CPU and PPU).
+- APU mixer and resampling (step 7.4), from the wiki's APU Mixer page. Stated: the two nonlinear
+  formulas and their constants, the pulse sum, the DMC's 0-127 range, the zero-group rule, the NES's
+  90 Hz first-order high-pass and 14 kHz first-order low-pass (the Famicom's is a 37 Hz high-pass
+  alone; here the NES's), the second-order low-pass above the audible range being unnecessary.
+  Chosen, not stated: the exact formula and not the page's approximating tables (the tables'
+  constants differ; the cost is a division per group per CPU cycle); the CPU clock 39,375,000 / 22
+  = 1,789,772.7 Hz (the page does not give it; the blargg runner uses 1,789,773); box-filter
+  resampling of the per-cycle mix (the page gives no resampling advice: it is simple and cuts
+  what is above the sample rate only roughly, so the triangle's ultrasonic content, which the
+  page mentions without a remedy, can alias at low rates); the filters as the usual one-pole
+  forms run at the sample rate, not the CPU's, and not by cycle; no 442 Hz filter (not on the page).
+  The optional external gate, blargg `apu_test`, is not run: the ROMs are not local, and a download
+  needs the user's say-so. The mixer's absolute levels are not checked against hardware, only
+  against the formulas.
 - APU DMC and its DMA (step 7.3), from the wiki's APU DMC and DMA pages. Stated: the registers, the
   rate table (NTSC), the output unit's steps and its 8-clock wait with an empty buffer, the memory
   reader's address wrap and end of sample, `$4015`'s effects and the flag, the halt, dummy,

@@ -5,6 +5,8 @@
 
 #include <array>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace qnes {
 
@@ -220,6 +222,48 @@ private:
 };
 
 /*
+ * Turns the mixer's value on every CPU cycle into samples at the caller's rate: each sample is the
+ * mean of the cycles it spans (a box filter, with the cycle on a boundary split in proportion).
+ */
+class Resampler {
+public:
+    /* Output samples per second; 0, the start, turns sampling off. */
+    void set_rate(double cpu_hz, double sample_hz);
+    bool enabled() const { return step_ > 0.0; }
+
+    /* The mixer's value for one more CPU cycle. */
+    void add(float value);
+
+    /* The samples made so far, which it forgets. */
+    std::vector<float> take() { return std::exchange(samples_, {}); }
+
+private:
+    double step_ = 0.0;  // CPU cycles per sample
+    double sum_ = 0.0;
+    double filled_ = 0.0;  // cycles in sum_
+    std::vector<float> samples_;
+};
+
+/*
+ * The console's output filters, run on the samples: a first-order high-pass at 90 Hz and a
+ * first-order low-pass at 14 kHz (the wiki's APU Mixer page, for the NES; the Famicom's is a
+ * 37 Hz high-pass alone). The wiki gives the cut-off frequencies only: these are the usual
+ * one-pole forms, run at the sample rate and not the CPU's.
+ */
+class OutputFilter {
+public:
+    void set_rate(double sample_hz);
+    float process(float input);
+
+private:
+    double high_pass_k_ = 0.0;
+    double low_pass_k_ = 0.0;
+    double last_input_ = 0.0;
+    double high_ = 0.0;
+    double low_ = 0.0;
+};
+
+/*
  * The 2A03's sound unit as far as it is built (steps 7.1 on): the frame counter and the five
  * channels. It is clocked once per CPU cycle, after the cycle's bus access. As an IrqSource it is
  * the frame counter's interrupt and the DMC's.
@@ -247,6 +291,24 @@ public:
     /* Runs one CPU cycle. */
     void tick();
 
+    /* The NTSC CPU's clock in Hz. */
+    static constexpr double cpu_hz = 39375000.0 / 22.0;
+
+    /*
+     * The mixer's output for channel levels (pulse 0-15 each, triangle and noise 0-15, DMC 0-127),
+     * 0.0 to about 1.0, by the wiki's nonlinear formulas (https://www.nesdev.org/wiki/APU_Mixer).
+     */
+    static float mix(unsigned pulse_1, unsigned pulse_2, unsigned triangle, unsigned noise,
+                     unsigned dmc);
+    /* The mixer's output now. */
+    float mix() const;
+
+    /* Starts making samples at this rate (0 stops), one per `sample_hz`-th of a second of CPU
+     * cycles run from now, kept until `take_samples`. */
+    void set_sample_rate(unsigned sample_hz);
+    /* The samples made since the last call, filtered. */
+    std::vector<float> take_samples();
+
     bool irq_asserted() const override { return frame_irq_ || dmc_.irq(); }
 
     const Pulse& pulse(unsigned n) const { return pulse_[n]; }
@@ -266,6 +328,8 @@ private:
     Triangle triangle_;
     Noise noise_;
     Dmc dmc_;
+    Resampler resampler_;
+    OutputFilter filter_;
 
     bool five_step_ = false;
     bool irq_inhibit_ = false;

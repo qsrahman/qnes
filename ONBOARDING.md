@@ -13,7 +13,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
 | `include/irq_source.h` | `IrqSource`, what an IRQ-raising device implements for `Console::add_irq_source` |
 | `include/controller.h` | `Controller`, a standard controller's shift register, and the `button::` bits |
-| `include/apu.h`, `src/apu.cpp` | `Apu`: the frame counter, `$4015` and `$4017`; the channels `Pulse`, `Triangle`, `Noise` and `Dmc`; the shared `LengthCounter` and `Envelope` |
+| `include/apu.h`, `src/apu.cpp` | `Apu`: the frame counter, `$4015` and `$4017`; the channels `Pulse`, `Triangle`, `Noise` and `Dmc`; the shared `LengthCounter` and `Envelope`; the mixer, `Resampler` and `OutputFilter` |
 | `include/cpu_bus.h`, `src/cpu_bus.cpp` | `CpuBus`, the CPU's memory map |
 | `include/qnes.h`, `src/qnes.cpp` | The library's version string and `ricoh_2a03_config` |
 | `include/ines.h`, `src/ines.cpp` | The iNES loader and the `Cartridge` it fills |
@@ -45,6 +45,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_apu.cpp` | The frame counter's steps and flag, `$4015`/`$4017`, the pulse channels' length, envelope, sweep and waveform, and the triangle and noise |
 | `tests/test_dma.cpp` | OAM DMA: its length by parity, the copy, the resume |
 | `tests/test_dmc.cpp` | The DMC's registers, reader and output unit, and its DMA on the console's clock |
+| `tests/test_mixer.cpp` | The mixer's levels, the resampler's means, the output filters, and samples from the `Apu` and the console |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
 | `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
@@ -316,8 +317,7 @@ reload flag.
 
 `Noise` (`$400C`-`$400F`): `clock_timer` shifts the 15-bit register every `noise_periods[index]` CPU
 cycles, feedback bit 0 xor bit 1 (bit 6 in short mode) into bit 14. `output()` is 0 if bit 0 is set
-or the length counter is 0, else the constant volume or the envelope. Nothing reads any `output()`
-yet: the mixer is step 7.4.
+or the length counter is 0, else the constant volume or the envelope.
 
 `Dmc` (`$4010`-`$4013`): the memory reader (`address_`, `bytes_remaining_`, a one-byte buffer) and the
 output unit (a timer of `period_` CPU cycles from `dmc_periods`, an 8-bit shift register, a 7-bit
@@ -330,6 +330,17 @@ wants (`dma_request`: none, load or reload), where from (`fetch_address`), and t
 `supply`, which steps the address (`$FFFF` to `$8000`), counts down, and at the end restarts (loop)
 or sets the interrupt flag (if enabled). The flag is an IRQ source with the frame counter's, and
 the output unit runs on whatever the buffer holds. `output()` is the level, 0-127.
+
+Sound: `Apu::mix(pulse_1, pulse_2, triangle, noise, dmc)` is the wiki's nonlinear formula,
+`95.88 / (8128 / (p1 + p2) + 100)` plus `159.79 / (1 / (t / 8227 + n / 12241 + d / 22638) + 100)`,
+each group 0 when its inputs are all 0; `mix()` takes the channels' `output()`s, so it is 0.0 to
+1.0. The triangle sits at its last level when stopped, so a console at power-on mixes 0.2464, which
+the high-pass takes out. `set_sample_rate(hz)` turns sampling on (0 off); then each `tick` adds the
+cycle's `mix()` to the `Resampler`, a box filter: a sample is the mean of the `cpu_hz / hz` cycles
+it spans, a cycle on the boundary split in proportion. `take_samples()` returns the samples made
+since the last call, each through the `OutputFilter`: a one-pole high-pass at 90 Hz and low-pass at
+14 kHz, run at the sample rate. Nothing plays them yet (step 7.5); a caller gets the `Apu` from
+`console.bus().apu()`.
 
 ### `Console` (`src/console.cpp`)
 
@@ -643,6 +654,22 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_fetched_bytes_are_the_ones_at_the_sample_address` | The buffer holds the PRG byte at `$C001` after the second fetch |
 | `a_dma_on_a_controller_read_clocks_it_twice` | The halt's read and the CPU's own: 6 zeros left of 8 |
 | `the_sample_goes_on_after_an_oam_dma_wherever_it_lands` | 180 placements of the OAM DMA among the fetch requests |
+| `silence_mixes_to_zero_and_a_group_of_zeros_is_zero_not_a_division` | 0 for all zeros, and a group of zeros adds nothing |
+| `the_mixer_gives_the_wikis_levels_for_each_channel_alone_and_all_at_full` | 0.1494, 0.2585, 0.2464, 0.1744, 0.5743, and 1.0 with everything at full |
+| `the_pulse_channels_enter_as_their_sum_and_the_mix_is_not_linear` | 7+3 is 5+5, and 15+15 is less than twice 15 |
+| `the_two_groups_add` | `mix(a..e)` is the pulse group plus the tnd group |
+| `the_apus_mix_is_made_of_its_channels_levels` | `Apu::mix()` against its channels' `output()` on each of 400 cycles, the two pulses at different volumes |
+| `a_sample_is_made_every_cpu_hz_over_sample_hz_cycles` | Whole and fractional steps, and 44,099-44,101 samples in a second at 44.1 kHz |
+| `a_sample_is_the_mean_of_its_cycles` | 4 of 10 cycles at 1 give 0.4 |
+| `a_cycle_on_a_boundary_is_split_in_proportion` | Step 2.5: 1.0, then 0.2, then 0 |
+| `a_rate_of_zero_makes_nothing_and_setting_a_rate_forgets_the_partial_sample` | Disabled by 0; a new rate starts a new sample |
+| `a_step_passes_at_once_through_the_filters_with_their_gains` | The first output for an input of 1 is the high-pass's gain times the low-pass's |
+| `setting_the_rate_again_starts_the_filters_afresh` | The same first output again |
+| `the_high_pass_removes_a_constant_level` | A constant 0.7 is below 1e-4 after a second |
+| `the_low_pass_halves_the_highest_frequency_and_the_high_pass_leaves_it` | +1, -1 alternating comes out at about 0.5 |
+| `a_tone_well_inside_the_band_passes_nearly_whole` | 1 kHz at 44.1 kHz keeps its amplitude |
+| `the_apu_makes_no_samples_until_asked_and_then_one_per_period` | None before `set_sample_rate`; a second of cycles gives 44,100; the triangle's DC is filtered out; a step in the DMC level is heard; 0 stops it |
+| `a_frame_of_the_console_makes_its_share_of_samples` | A second frame at 48 kHz gives about 799 samples |
 | `the_halt_flag_stops_the_length_counter` | 40,000 cycles with it, then without |
 | `the_length_counter_stops_at_zero` | A load of 2, three frames |
 | `constant_volume_is_the_output_and_the_envelope_decays_otherwise` | `output()` for each, and the divider period V+1 |
