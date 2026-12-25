@@ -28,6 +28,59 @@ struct DebugState {
     std::vector<std::uint16_t> breakpoints;
     std::vector<Watchpoint> watchpoints;
     const TraceLog* trace = nullptr;
+    /* A byte of a memory, with no side effect; empty without a game. The Memory tab calls it as
+     * it scrolls, so it must stay valid until the next `show_state`. */
+    std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek;
+};
+
+/* The Memory tab's list: one row of `format_hex_row` text a line, made when the row is drawn, so
+ * the 4096 rows of the CPU's memory cost nothing until they are looked at. */
+class MemoryList : public wxListCtrl {
+public:
+    MemoryList(wxWindow* parent, const wxFont& font)
+        : wxListCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                     wxLC_REPORT | wxLC_VIRTUAL | wxLC_NO_HEADER | wxLC_SINGLE_SEL) {
+        SetFont(font);
+        InsertColumn(0, "", wxLIST_FORMAT_LEFT, 520);
+    }
+
+    void show(MemorySpace space, std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek) {
+        space_ = space;
+        peek_ = std::move(peek);
+        SetItemCount(peek_ ? static_cast<long>(space_extent(space).size / row_bytes) : 0);
+        Refresh();
+    }
+
+    MemorySpace space() const { return space_; }
+
+    /* The row an address is on, or -1 if the memory does not have it. */
+    static long row_of(MemorySpace space, std::uint16_t address) {
+        const SpaceExtent extent = space_extent(space);
+
+        if (address < extent.first || address - extent.first >= extent.size) {
+            return -1;
+        }
+        return static_cast<long>((address - extent.first) / row_bytes);
+    }
+
+    static constexpr unsigned row_bytes = 16;
+
+protected:
+    wxString OnGetItemText(long item, long) const override {
+        if (!peek_) {
+            return "";
+        }
+        const auto address = static_cast<std::uint16_t>(space_extent(space_).first +
+                                                        static_cast<unsigned>(item) * row_bytes);
+        const MemorySpace space = space_;
+
+        return format_hex_row([this, space](std::uint16_t a) { return peek_(space, a); }, address,
+                              row_bytes);
+    }
+
+private:
+    MemorySpace space_ = MemorySpace::cpu;
+    std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek_;
 };
 
 /*
@@ -54,7 +107,7 @@ public:
     };
 
     DebugPane(wxWindow* parent, Actions actions)
-        : wxFrame(parent, wxID_ANY, "qnes - Debugger", wxDefaultPosition, wxSize(500, 560),
+        : wxFrame(parent, wxID_ANY, "qnes - Debugger", wxDefaultPosition, wxSize(600, 580),
                   wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT),
           actions_(std::move(actions)) {
         const wxFont mono(wxFontInfo(12).Family(wxFONTFAMILY_TELETYPE));
@@ -94,13 +147,15 @@ public:
         auto* pages = new wxNotebook(panel, wxID_ANY);
 
         pages->AddPage(make_code_page(pages, mono), "Code");
+        pages->AddPage(make_memory_page(pages, wxFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE))),
+                       "Memory");
         pages->AddPage(make_breakpoint_page(pages, mono), "Breakpoints");
         pages->AddPage(make_trace_page(pages), "Trace");
         column->Add(pages, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
         panel->SetSizer(column);
         root->Add(panel, wxSizerFlags(1).Expand());
         SetSizer(root);
-        SetMinSize(wxSize(440, 420));
+        SetMinSize(wxSize(480, 420));
 
         Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { toggle_run(); }, id_run);
         Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { actions_.step(); }, id_step);
@@ -129,13 +184,14 @@ public:
         cpu_->SetLabel(state.cpu);
         position_->SetLabel(state.position);
         show_code(state);
+        show_memory(state);
         show_breakpoints(state);
         show_trace(state);
         Layout();
     }
 
 private:
-    enum : int { id_run = wxID_HIGHEST + 100, id_step, id_frame, id_add, id_remove, id_clear };
+    enum : int { id_run = wxID_HIGHEST + 100, id_step, id_frame, id_add, id_remove, id_clear, id_pc };
 
     /* One row of the Breakpoints list: a breakpoint (`watch` unused) or a watchpoint. */
     struct Row {
@@ -162,6 +218,79 @@ private:
             }
         });
         return code_;
+    }
+
+    /* A choice of memory and a Go to field over the dump; PC jumps the CPU's memory to where the
+     * game is. */
+    wxWindow* make_memory_page(wxWindow* parent, const wxFont& mono) {
+        auto* page = new wxPanel(parent);
+        auto* column = new wxBoxSizer(wxVERTICAL);
+        auto* form = new wxBoxSizer(wxHORIZONTAL);
+
+        space_ = new wxChoice(page, wxID_ANY);
+        space_->Append("CPU memory");
+        space_->Append("Nametables");
+        space_->Append("Sprites (OAM)");
+        space_->SetSelection(0);
+        go_ = new wxTextCtrl(page, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                             wxTE_PROCESS_ENTER);
+        go_->SetHint("Go to $2000");
+        go_->SetFont(mono);
+        pc_button_ = new wxButton(page, id_pc, "PC");
+        pc_button_->SetToolTip("Show the memory at the program counter");
+        form->Add(space_, wxSizerFlags().Center().Border(wxRIGHT, 6));
+        form->Add(go_, wxSizerFlags(1).Center().Border(wxRIGHT, 6));
+        form->Add(pc_button_, wxSizerFlags().Center());
+        column->Add(form, wxSizerFlags().Expand().Border(wxALL, 8));
+        memory_ = new MemoryList(page, wxFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE)));
+        column->Add(memory_, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
+        page->SetSizer(column);
+        space_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+            memory_->show(chosen_space(), peek_);
+            memory_->EnsureVisible(0);  // a new memory starts at its top
+            pc_button_->Enable(chosen_space() == MemorySpace::cpu);
+        });
+        go_->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { go_to_field(); });
+        page->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { go_to(pc_); }, id_pc);
+        return page;
+    }
+
+    MemorySpace chosen_space() const {
+        static constexpr MemorySpace spaces[] = {MemorySpace::cpu, MemorySpace::nametables,
+                                                 MemorySpace::oam};
+
+        return spaces[std::clamp(space_->GetSelection(), 0, 2)];
+    }
+
+    /* Scrolls the dump to the row of an address and selects it. */
+    bool go_to(std::uint16_t address) {
+        const long row = MemoryList::row_of(chosen_space(), address);
+
+        if (row < 0) {
+            return false;
+        }
+        memory_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
+                              wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        memory_->EnsureVisible(row);
+        return true;
+    }
+
+    /* A bad or out-of-range entry stays in the field, selected, as in the breakpoint form. */
+    void go_to_field() {
+        const auto address = parse_address(go_->GetValue().ToStdString());
+
+        if (address && go_to(*address)) {
+            return;
+        }
+        go_->SetFocus();
+        go_->SelectAll();
+    }
+
+    void show_memory(const DebugState& state) {
+        peek_ = state.peek;
+        pc_ = state.pc;
+        memory_->show(chosen_space(), peek_);  // keeps the scroll position; only the bytes change
+        pc_button_->Enable(state.has_game && chosen_space() == MemorySpace::cpu);
     }
 
     wxWindow* make_breakpoint_page(wxWindow* parent, const wxFont& mono) {
@@ -356,6 +485,12 @@ private:
     wxStaticText* cpu_;
     wxStaticText* position_;
     wxListCtrl* code_;
+    wxChoice* space_;
+    wxTextCtrl* go_;
+    wxButton* pc_button_;
+    MemoryList* memory_;
+    std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek_;
+    std::uint16_t pc_ = 0;
     std::vector<DisassembledLine> listing_;  // what `code_` shows, by row
     wxChoice* kind_;
     wxTextCtrl* range_;

@@ -33,6 +33,34 @@ TEST(the_registers_line_shows_the_cpu_and_where_the_beam_is) {
     return true;
 }
 
+TEST(a_hex_row_has_the_address_the_bytes_in_two_halves_and_the_characters) {
+    const auto peek = [](std::uint16_t address) -> std::uint8_t {
+        return static_cast<std::uint8_t>(address < 0xC004 ? "LDA "[address - 0xC000] : address);
+    };
+
+    CHECK(qnes::format_hex_row(peek, 0xC000) ==
+          "C000  4C 44 41 20 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F  |LDA ............|");
+    CHECK(qnes::format_hex_row(peek, 0xC000, 8) == "C000  4C 44 41 20  04 05 06 07  |LDA ....|");
+    return true;
+}
+
+TEST(a_hex_row_wraps_at_the_top_of_the_address_space) {
+    const auto peek = [](std::uint16_t address) -> std::uint8_t {
+        return address == 0 ? 0x41 : 0xFF;
+    };
+
+    CHECK(qnes::format_hex_row(peek, 0xFFFE, 4) == "FFFE  FF FF  41 FF  |..A.|");
+    return true;
+}
+
+TEST(each_memory_space_has_its_first_address_and_size) {
+    CHECK(qnes::space_extent(qnes::MemorySpace::cpu).size == 0x10000u);
+    CHECK(qnes::space_extent(qnes::MemorySpace::nametables).first == 0x2000);
+    CHECK(qnes::space_extent(qnes::MemorySpace::nametables).size == 0x1000u);
+    CHECK(qnes::space_extent(qnes::MemorySpace::oam).size == 0x100u);
+    return true;
+}
+
 TEST(the_registers_line_is_the_cpu_part_and_the_position_part) {
     auto console = console_with_program();
 

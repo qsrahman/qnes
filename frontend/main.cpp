@@ -1373,6 +1373,20 @@ private:
             state.position = qnes::format_position(*console_);
             state.pc = console_->cpu().registers().pc;
             state.lines = qnes::disassemble(console_->bus(), state.pc, 24);
+            state.peek = [this](qnes::MemorySpace space, std::uint16_t address) -> std::uint8_t {
+                if (!console_) {
+                    return 0;
+                }
+                switch (space) {
+                case qnes::MemorySpace::cpu:
+                    return console_->bus().peek(address);
+                case qnes::MemorySpace::nametables:
+                    return console_->ppu().peek_nametable(address);
+                case qnes::MemorySpace::oam:
+                    break;
+                }
+                return console_->ppu().oam()[address & 0xFF];
+            };
         }
         pane_->show_state(state);
     }

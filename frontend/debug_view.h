@@ -189,6 +189,52 @@ inline std::vector<DisassembledLine> disassemble(CpuBus& bus, std::uint16_t from
                                    count);
 }
 
+/* The memories the Memory tab can show: the CPU's address space, the four nametables, and sprite
+ * memory. Each is a run of addresses that `peek` is asked about: the CPU's are the bus's, the
+ * nametables' are $2000-$2FFF, and sprite memory's are $00-$FF. */
+enum class MemorySpace { cpu, nametables, oam };
+
+struct SpaceExtent {
+    std::uint16_t first;
+    unsigned size;  // in bytes
+};
+
+inline SpaceExtent space_extent(MemorySpace space) {
+    switch (space) {
+    case MemorySpace::cpu:
+        return {0x0000, 0x10000};
+    case MemorySpace::nametables:
+        return {0x2000, 0x1000};
+    case MemorySpace::oam:
+        break;
+    }
+    return {0x0000, 0x100};
+}
+
+/*
+ * One row of a hex dump, `width` bytes from `address` (taken as they come, wrapping at $FFFF), in
+ * the usual form: the address, the bytes in two groups of half the width, and the bytes as
+ * characters (`.` for the unprintable) between bars:
+ * "C000  4C F5 C5 4C 12 34 56 78  9A BC DE F0 00 11 22 33  |LL.L.4VxZ.......|".
+ */
+inline std::string format_hex_row(const detail::PeekFunction& peek, std::uint16_t address,
+                                  unsigned width = 16) {
+    char text[16];
+    std::string row;
+    std::string characters;
+
+    std::snprintf(text, sizeof text, "%04X", address);
+    row = text;
+    for (unsigned i = 0; i < width; ++i) {
+        const std::uint8_t byte = peek(static_cast<std::uint16_t>(address + i));
+
+        std::snprintf(text, sizeof text, "%s%02X", i % (width / 2) == 0 ? "  " : " ", byte);
+        row += text;
+        characters += byte >= 0x20 && byte < 0x7F ? static_cast<char>(byte) : '.';
+    }
+    return row + "  |" + characters + "|";
+}
+
 /*
  * The last `capacity` instructions the console ran, oldest first: the state before each one, in the
  * form of the nestest log ("8000  A9 12     LDA #$12     A:00 X:00 Y:00 P:24 SP:FD PPU:  0, 21

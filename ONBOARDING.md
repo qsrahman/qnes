@@ -49,7 +49,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/toolbar_icons.h` | `make_icon`: the toolbar's pictures, drawn as vectors with `wxGraphicsContext` on a transparent bitmap in the system's text color (no image files) |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `format_cpu`, `format_position`, `format_registers`, `disassemble`, `between_instructions`, `TraceLog` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
+| `frontend/debug_view.h` | `format_cpu`, `format_position`, `format_registers`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `space_extent` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -490,9 +490,15 @@ something only then.
 The window: `DebugPane` (`frontend/debug_pane.h`) is a separate, resizable `wxFrame`, top to bottom: a
 bold status line; Pause or Continue (one button, named for what it will do), Step and Step frame,
 with F8, F10 and F11 as keys; a CPU box with the registers on one line and the cycle and beam
-position on the next (`format_cpu`, `format_position`); and three tabs. *Code* is a `wxListCtrl` of
+position on the next (`format_cpu`, `format_position`); and four tabs. *Code* is a `wxListCtrl` of
 the listing from PC: `▶` and bold at PC, `●` and red at a breakpoint, and a double-click on a line
-toggles a breakpoint there. *Breakpoints* is one form (a choice of Execute, Write, Read or Read or
+toggles a breakpoint there. *Memory* is a hex dump (`MemoryList`, a virtual `wxListCtrl`, so a row is
+made by `format_hex_row` only when it is drawn) over a choice of CPU memory ($0000-$FFFF through
+`CpuBus::peek`), the nametables ($2000-$2FFF through `Ppu::peek_nametable`) or sprite memory (`Ppu::oam`),
+with a Go to field (an address, Return) and PC, which selects the row at the program counter. The frame gives
+it a `peek` function in `DebugState`, which it calls as it scrolls and which reads nothing once the console is
+gone; it shows the bytes as of the last refresh and when scrolled, so it is not live while the game runs.
+*Breakpoints* is one form (a choice of Execute, Write, Read or Read or
 write; an address, or a range for the watch kinds; Add, or Return in the field) over one list of
 breakpoints and watchpoints, with Remove selected (also Delete) and Remove all. *Trace* has the
 Record trace box, a count, and the trace. The pane keeps no emulation state: `show_state` takes a
@@ -848,6 +854,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_write_that_fails_leaves_no_temporary_and_the_target_alone` | A folder in the target's place, and a missing directory |
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
 | `the_registers_line_shows_the_cpu_and_where_the_beam_is` | After the reset sequence: PC, registers, `P:24`, 7 cycles, scanline 0 dot 21 |
+| `a_hex_row_has_the_address_the_bytes_in_two_halves_and_the_characters` | `format_hex_row`'s layout, at 16 and 8 bytes |
+| `a_hex_row_wraps_at_the_top_of_the_address_space` | a row that runs past $FFFF reads from 0 |
+| `each_memory_space_has_its_first_address_and_size` | `space_extent` of the CPU, nametable and sprite memories |
 | `the_registers_line_is_the_cpu_part_and_the_position_part` | `format_cpu` and `format_position` give the two halves and `format_registers` joins them |
 | `the_flags_are_upper_case_when_set` | `P` of `$FF` (kept as `$EF`) shows `NV-DIZC` |
 | `an_address_is_hex_with_or_without_a_prefix` | `C000`, `$c000`, `0x2002`, spaces; refuses empty, `$`, past 16 bits, non-hex, a range |
