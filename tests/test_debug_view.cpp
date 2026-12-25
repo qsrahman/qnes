@@ -47,6 +47,23 @@ TEST(a_hex_row_has_the_address_the_bytes_in_two_halves_and_the_characters) {
     return true;
 }
 
+TEST(the_hex_row_layout_says_where_each_byte_and_character_is) {
+    const auto peek = [](std::uint16_t address) -> std::uint8_t {
+        return static_cast<std::uint8_t>(address == 0xC003 ? 'Z' : 0xA0 + (address & 0x0F));
+    };
+    const std::string row = qnes::format_hex_row(peek, 0xC000);
+    const qnes::HexRowLayout layout = qnes::hex_row_layout();
+
+    CHECK(layout.byte.size() == 16);
+    CHECK(row.substr(layout.byte[0], 2) == "A0");
+    CHECK(row.substr(layout.byte[3], 2) == "5A");   // 'Z'
+    CHECK(row.substr(layout.byte[8], 2) == "A8");   // the first byte of the second half
+    CHECK(row.substr(layout.byte[15], 2) == "AF");
+    CHECK(row[layout.ascii + 3] == 'Z');
+    CHECK(row[layout.ascii - 1] == '|' && row.back() == '|');
+    return true;
+}
+
 TEST(a_hex_row_wraps_at_the_top_of_the_address_space) {
     const auto peek = [](std::uint16_t address) -> std::uint8_t {
         return address == 0 ? 0x41 : 0xFF;

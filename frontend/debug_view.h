@@ -211,6 +211,27 @@ inline SpaceExtent space_extent(MemorySpace space) {
     return {0x0000, 0x100};
 }
 
+/* Where each part of a `format_hex_row` line is, in characters from its start, so that a pane can
+ * draw a byte or a character on its own (to mark it): the two hex digits of byte i begin at
+ * `byte[i]`, and the character of byte i is at `ascii + i`. */
+struct HexRowLayout {
+    std::vector<unsigned> byte;
+    unsigned ascii = 0;
+};
+
+inline HexRowLayout hex_row_layout(unsigned width = 16) {
+    HexRowLayout layout;
+    unsigned column = 4;  // after the address
+
+    for (unsigned i = 0; i < width; ++i) {
+        column += i % (width / 2) == 0 ? 2 : 1;  // the gap before the byte, wider between halves
+        layout.byte.push_back(column);
+        column += 2;
+    }
+    layout.ascii = column + 3;  // two spaces and the opening bar
+    return layout;
+}
+
 /*
  * One row of a hex dump, `width` bytes from `address` (taken as they come, wrapping at $FFFF), in
  * the usual form: the address, the bytes in two groups of half the width, and the bytes as

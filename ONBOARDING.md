@@ -49,7 +49,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/toolbar_icons.h` | `make_icon`: the toolbar's pictures, drawn as vectors with `wxGraphicsContext` on a transparent bitmap in the system's text color (no image files) |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `space_extent` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
+| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -498,13 +498,18 @@ value that differs from the state before the last change of time (`before_`, mov
 count has moved, so a refresh at the same stop keeps the marks) is amber, so a Step shows what it changed;
 the first look at a game, and a reset, mark nothing. Then four tabs. *Code* is a `wxListCtrl` of
 the listing from PC: `▶` and bold at PC, `●` and red at a breakpoint, and a double-click on a line
-toggles a breakpoint there. *Memory* is a hex dump (`MemoryList`, a virtual `wxListCtrl`, so a row is
-made by `format_hex_row` only when it is drawn) over a choice of CPU memory ($0000-$FFFF through
-`CpuBus::peek`), the nametables ($2000-$2FFF through `Ppu::peek_nametable`) or sprite memory (`Ppu::oam`),
-with a Go to field (an address, Return) and PC, which selects the row at the program counter. The frame gives
-it a `peek` function in `DebugState`, which it calls as it scrolls and which reads nothing once the console is
-gone; it shows the bytes as of the last refresh and when scrolled, so it is not live while the game runs.
-*Breakpoints* is one form (a choice of Execute, Write, Read or Read or
+toggles a breakpoint there. *Memory* is a hex dump (`MemoryList`, an owner-drawn `wxVListBox`, so a row is drawn only
+when seen) over a choice of CPU memory ($0000-$FFFF through `CpuBus::peek`), the nametables ($2000-$2FFF
+through `Ppu::peek_nametable`) or sprite memory (`Ppu::oam`), with a Go to field (an address, Return; the
+row becomes the first shown) and PC, which selects the row at the program counter. The list keeps a copy
+of the memory it shows (`now_`) and one from before the cycle count last moved (`before_`), taken through
+the `peek` function the frame puts in `DebugState` (`Frame::debug_peek`, which reads nothing once the
+console has gone), so scrolling never calls `peek`; a byte that differs between them is drawn amber, in the
+hex and in the characters (`hex_row_layout` says where each is in a `format_hex_row` line). While the game
+runs `Frame::update_status` calls `DebugPane::refresh_memory` every 200 ms (`memory_refresh_milliseconds`),
+which refreshes this tab alone and only while it is the one showing, marking what changed since the last
+refresh; at a stop the marks are what the Step or Step frame changed, and stay however often the pane is
+refreshed there. A Release build at 60 fps showed 59.8 with the tab live, and no sound gaps. *Breakpoints* is one form (a choice of Execute, Write, Read or Read or
 write; an address, or a range for the watch kinds; Add, or Return in the field) over one list of
 breakpoints and watchpoints, with Remove selected (also Delete) and Remove all. *Trace* has the
 Record trace box, a count, and the trace. The pane keeps no emulation state: `show_state` takes a
@@ -861,6 +866,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
 | `a_snapshot_has_the_registers_and_where_the_beam_is` | After the reset sequence: PC, registers, `P` `$24`, 7 cycles, scanline 0 dot 21 |
 | `a_hex_row_has_the_address_the_bytes_in_two_halves_and_the_characters` | `format_hex_row`'s layout, at 16 and 8 bytes |
+| `the_hex_row_layout_says_where_each_byte_and_character_is` | `hex_row_layout`'s columns match `format_hex_row`, in both halves and the characters |
 | `a_hex_row_wraps_at_the_top_of_the_address_space` | a row that runs past $FFFF reads from 0 |
 | `each_memory_space_has_its_first_address_and_size` | `space_extent` of the CPU, nametable and sprite memories |
 | `the_flag_table_names_the_status_bits_the_pane_shows` | `cpu_flags` is N V D I Z C and covers every bit but 5 and 4 |

@@ -3,11 +3,13 @@
 
 #include <wx/listctrl.h>
 #include <wx/notebook.h>
+#include <wx/vlbox.h>
 #include <wx/wx.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <string>
 #include <utility>
@@ -33,21 +35,56 @@ struct DebugState {
     std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek;
 };
 
-/* The Memory tab's list: one row of `format_hex_row` text a line, made when the row is drawn, so
- * the 4096 rows of the CPU's memory cost nothing until they are looked at. */
-class MemoryList : public wxListCtrl {
+/*
+ * The Memory tab's list: a hex dump drawn row by row (`format_hex_row`), with the bytes that
+ * changed since the last change of time in amber, in the hex and in the characters alike. It keeps
+ * a copy of the memory it shows (`now_`) and one from before the cycle count last moved (`before_`),
+ * so it never calls `peek` as it scrolls and a refresh at the same stop keeps its marks; a
+ * refresh while the game runs marks what changed since the one before. Rows are drawn only when
+ * seen, so the 4096 rows of the CPU's memory cost nothing until scrolled to.
+ */
+class MemoryList : public wxVListBox {
 public:
+    static constexpr unsigned row_bytes = 16;
+
     MemoryList(wxWindow* parent, const wxFont& font)
-        : wxListCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
-                     wxLC_REPORT | wxLC_VIRTUAL | wxLC_NO_HEADER | wxLC_SINGLE_SEL) {
+        : wxVListBox(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxBORDER_THEME),
+          font_(font),
+          layout_(hex_row_layout(row_bytes)) {
         SetFont(font);
-        InsertColumn(0, "", wxLIST_FORMAT_LEFT, 520);
+        wxClientDC dc(this);
+
+        dc.SetFont(font_);
+        row_height_ = dc.GetCharHeight() + 4;
+        char_width_ = dc.GetCharWidth();
     }
 
-    void show(MemorySpace space, std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek) {
+    /* Takes a copy of the memory (empty `peek`: nothing to show). A new `space` shows with no
+     * marks; the same one, at a different cycle count, marks what differs from the copy it had. */
+    void show(MemorySpace space, const std::function<std::uint8_t(MemorySpace, std::uint16_t)>& peek,
+              std::uint64_t cycles) {
+        const SpaceExtent extent = space_extent(space);
+        std::vector<std::uint8_t> bytes;
+
+        if (peek) {
+            bytes.resize(extent.size);
+            for (unsigned i = 0; i < extent.size; ++i) {
+                bytes[i] = peek(space, static_cast<std::uint16_t>(extent.first + i));
+            }
+        }
+        if (space != space_ || bytes.size() != now_.size() || cycles < cycles_) {
+            before_ = bytes;  // another memory, a game or a reset: nothing to compare with
+        } else if (cycles != cycles_) {
+            before_ = now_;
+        }
         space_ = space;
-        peek_ = std::move(peek);
-        SetItemCount(peek_ ? static_cast<long>(space_extent(space).size / row_bytes) : 0);
+        cycles_ = cycles;
+        now_ = std::move(bytes);
+        const std::size_t rows = now_.size() / row_bytes;
+
+        if (rows != GetItemCount()) {
+            SetItemCount(rows);
+        }
         Refresh();
     }
 
@@ -63,24 +100,56 @@ public:
         return static_cast<long>((address - extent.first) / row_bytes);
     }
 
-    static constexpr unsigned row_bytes = 16;
-
 protected:
-    wxString OnGetItemText(long item, long) const override {
-        if (!peek_) {
-            return "";
-        }
-        const auto address = static_cast<std::uint16_t>(space_extent(space_).first +
-                                                        static_cast<unsigned>(item) * row_bytes);
-        const MemorySpace space = space_;
+    wxCoord OnMeasureItem(std::size_t) const override { return row_height_; }
 
-        return format_hex_row([this, space](std::uint16_t a) { return peek_(space, a); }, address,
-                              row_bytes);
+    void OnDrawItem(wxDC& dc, const wxRect& rect, std::size_t row) const override {
+        const SpaceExtent extent = space_extent(space_);
+        const std::size_t first = row * row_bytes;
+
+        if (first + row_bytes > now_.size()) {
+            return;
+        }
+        const wxColour plain = wxSystemSettings::GetColour(
+            IsSelected(row) ? wxSYS_COLOUR_HIGHLIGHTTEXT : wxSYS_COLOUR_WINDOWTEXT);
+        const wxColour dim = wxSystemSettings::GetColour(IsSelected(row) ? wxSYS_COLOUR_HIGHLIGHTTEXT
+                                                                         : wxSYS_COLOUR_GRAYTEXT);
+        const wxColour changed(255, 159, 10);
+        const int top = rect.y + 2;
+        const auto at = [&](unsigned column) { return rect.x + 6 + static_cast<int>(column) * char_width_; };
+        char text[8];
+
+        dc.SetFont(font_);
+        dc.SetBackgroundMode(wxPENSTYLE_TRANSPARENT);
+        std::snprintf(text, sizeof text, "%04X",
+                      static_cast<unsigned>(extent.first + first) & 0xFFFFU);
+        dc.SetTextForeground(dim);
+        dc.DrawText(text, at(0), top);
+        dc.DrawText("|", at(layout_.ascii - 1), top);
+        dc.DrawText("|", at(layout_.ascii + row_bytes), top);
+        for (unsigned i = 0; i < row_bytes; ++i) {
+            const std::size_t index = first + i;
+            const bool differs = index < before_.size() && before_[index] != now_[index];
+            const std::uint8_t byte = now_[index];
+
+            dc.SetTextForeground(differs ? changed : plain);
+            std::snprintf(text, sizeof text, "%02X", byte);
+            dc.DrawText(text, at(layout_.byte[i]), top);
+            text[0] = byte >= 0x20 && byte < 0x7F ? static_cast<char>(byte) : '.';
+            text[1] = '\0';
+            dc.DrawText(text, at(layout_.ascii + i), top);
+        }
     }
 
 private:
+    wxFont font_;
+    HexRowLayout layout_;
+    int row_height_ = 16;
+    int char_width_ = 7;
     MemorySpace space_ = MemorySpace::cpu;
-    std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek_;
+    std::uint64_t cycles_ = 0;
+    std::vector<std::uint8_t> now_;
+    std::vector<std::uint8_t> before_;
 };
 
 /*
@@ -141,6 +210,7 @@ public:
 
         auto* pages = new wxNotebook(panel, wxID_ANY);
 
+        pages_ = pages;
         pages->AddPage(make_code_page(pages, mono), "Code");
         pages->AddPage(make_memory_page(pages, wxFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE))),
                        "Memory");
@@ -167,6 +237,16 @@ public:
             Hide();
             actions_.closed();
         });
+    }
+
+    /* While the game runs the frame calls this a few times a second: it refreshes the Memory tab
+     * and nothing else (the listing and registers are of a stop), and only if the tab is showing. */
+    void refresh_memory(const std::function<std::uint8_t(MemorySpace, std::uint16_t)>& peek,
+                        std::uint64_t cycles) {
+        if (IsShown() && pages_->GetSelection() == memory_tab) {
+            peek_ = peek;
+            memory_->show(chosen_space(), peek_, cycles);
+        }
     }
 
     void show_state(const DebugState& state) {
@@ -329,8 +409,8 @@ private:
         column->Add(memory_, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
         page->SetSizer(column);
         space_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
-            memory_->show(chosen_space(), peek_);
-            memory_->EnsureVisible(0);  // a new memory starts at its top
+            memory_->show(chosen_space(), peek_, shown_.cycles);
+            memory_->ScrollToRow(0);  // a new memory starts at its top
             pc_button_->Enable(chosen_space() == MemorySpace::cpu);
         });
         go_->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { go_to_field(); });
@@ -352,13 +432,8 @@ private:
         if (row < 0) {
             return false;
         }
-        memory_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
-                              wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
-        /* EnsureVisible scrolls the least it can, which leaves the row at an edge: show the end of a
-         * page that starts at it first, so that it is at the top. */
-        memory_->EnsureVisible(std::min(row + memory_->GetCountPerPage() - 1,
-                                        static_cast<long>(memory_->GetItemCount()) - 1));
-        memory_->EnsureVisible(row);
+        memory_->SetSelection(static_cast<int>(row));
+        memory_->ScrollToRow(static_cast<std::size_t>(row));  // which makes it the first row shown
         return true;
     }
 
@@ -376,7 +451,7 @@ private:
     void show_memory(const DebugState& state) {
         peek_ = state.peek;
         pc_ = state.pc;
-        memory_->show(chosen_space(), peek_);  // keeps the scroll position; only the bytes change
+        memory_->show(chosen_space(), peek_, state.cpu.cycles);  // the scroll position stays
         pc_button_->Enable(state.has_game && chosen_space() == MemorySpace::cpu);
     }
 
@@ -583,6 +658,8 @@ private:
     wxTextCtrl* go_;
     wxButton* pc_button_;
     MemoryList* memory_;
+    wxNotebook* pages_ = nullptr;
+    static constexpr int memory_tab = 1;  // Code, Memory, Breakpoints, Trace
     std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek_;
     std::uint16_t pc_ = 0;
     std::vector<DisassembledLine> listing_;  // what `code_` shows, by row

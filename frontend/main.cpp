@@ -55,6 +55,9 @@ constexpr std::size_t trace_lines = 2000;  // the debugger's trace keeps this ma
 constexpr int initial_scale = 3;
 constexpr int max_scale = 4;
 constexpr int recent_roms = 8;
+
+/* How often the Memory tab is redrawn while the game runs. */
+constexpr long memory_refresh_milliseconds = 200;
 constexpr int state_slots = 10;
 constexpr long message_milliseconds = 4000;
 /* The NES's pixels are 8:7 wide on a television, which "correct pixel aspect" stretches by. */
@@ -1097,6 +1100,10 @@ private:
             screen_->set_toast("");
             strip_->set_message("");
         }
+        if (console_ && !paused_ && pane_ && now >= memory_refresh_at_) {
+            memory_refresh_at_ = now + memory_refresh_milliseconds;  // the Memory tab, while it runs
+            pane_->refresh_memory(debug_peek(), console_->cpu_cycles());
+        }
         fullscreen_item_->Check(IsFullScreen());  // the system's own button can change it too
         screen_->set_overlay(IsFullScreen());
         if (console_ && !paused_ && fps_clock_.Time() >= 1000) {
@@ -1355,6 +1362,25 @@ private:
                    : wxString("Paused mid-instruction (PC is not an instruction start; Step finishes it)");
     }
 
+    /* A byte of the CPU's memory, the nametables or sprite memory with no side effect, for the
+     * Memory tab; it reads nothing once the console has gone. */
+    std::function<std::uint8_t(qnes::MemorySpace, std::uint16_t)> debug_peek() {
+        return [this](qnes::MemorySpace space, std::uint16_t address) -> std::uint8_t {
+            if (!console_) {
+                return 0;
+            }
+            switch (space) {
+            case qnes::MemorySpace::cpu:
+                return console_->bus().peek(address);
+            case qnes::MemorySpace::nametables:
+                return console_->ppu().peek_nametable(address);
+            case qnes::MemorySpace::oam:
+                break;
+            }
+            return console_->ppu().oam()[address & 0xFF];
+        };
+    }
+
     void refresh_debugger() {
         update_state_field();  // a stop by the debugger shows in the strip
         if (!pane_ || !pane_->IsShown()) {
@@ -1374,20 +1400,7 @@ private:
             state.cpu = qnes::cpu_snapshot(*console_);
             state.pc = console_->cpu().registers().pc;
             state.lines = qnes::disassemble(console_->bus(), state.pc, 24);
-            state.peek = [this](qnes::MemorySpace space, std::uint16_t address) -> std::uint8_t {
-                if (!console_) {
-                    return 0;
-                }
-                switch (space) {
-                case qnes::MemorySpace::cpu:
-                    return console_->bus().peek(address);
-                case qnes::MemorySpace::nametables:
-                    return console_->ppu().peek_nametable(address);
-                case qnes::MemorySpace::oam:
-                    break;
-                }
-                return console_->ppu().oam()[address & 0xFF];
-            };
+            state.peek = debug_peek();
         }
         pane_->show_state(state);
     }
@@ -1498,6 +1511,7 @@ private:
     wxStopWatch clock_;
     wxStopWatch ui_clock_;  // for how long a status message stays
     wxStopWatch fps_clock_;
+    long memory_refresh_at_ = 0;  // ui_clock_ time of the next live refresh of the Memory tab
     long message_until_ = 0;  // ui_clock_ time at which the message goes, or 0 for none
     int fps_frames_ = 0;
     unsigned audio_underruns_base_ = 0;  // the counters as restart_measurements found them
