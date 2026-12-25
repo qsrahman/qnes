@@ -140,25 +140,30 @@ std::size_t Mmc3::chr_index(std::size_t bank, std::uint16_t address) const {
     return (bank % (size / chr_1k)) * chr_1k + (address & (chr_1k - 1));
 }
 
+/* The byte of CHR RAM that the 1 KB bank shows at address, or null where it shows ROM. */
+std::uint8_t* Mmc3::chr_ram_at(std::size_t bank, std::uint16_t address) {
+    if (const auto page = chr_ram_page(bank)) {
+        return &chr_ram_[*page * chr_1k + (address & (chr_1k - 1))];
+    }
+    return cart_.chr_ram ? &chr_ram_[chr_index(bank, address)] : nullptr;
+}
+
 std::uint8_t Mmc3::ppu_read(std::uint16_t address) {
     const std::uint16_t at = address & 0x1FFFU;
     const std::size_t bank = chr_bank(at);
 
-    if (const auto page = chr_ram_page(bank)) {
-        return chr_ram_[*page * chr_1k + (at & (chr_1k - 1))];
+    if (const std::uint8_t* ram = chr_ram_at(bank, at)) {
+        return *ram;
     }
-    return chr_byte(cart_, chr_ram_, chr_index(bank, at));
+    return cart_.chr[chr_index(bank, at)];
 }
 
 void Mmc3::ppu_write(std::uint16_t address, std::uint8_t value) {
     const std::uint16_t at = address & 0x1FFFU;
-    const std::size_t bank = chr_bank(at);
 
-    if (const auto page = chr_ram_page(bank)) {
-        chr_ram_[*page * chr_1k + (at & (chr_1k - 1))] = value;
-        return;
+    if (std::uint8_t* ram = chr_ram_at(chr_bank(at), at)) {
+        *ram = value;  // a write to ROM is lost
     }
-    chr_store(cart_, chr_ram_, chr_index(bank, at), value);
 }
 
 void Mmc3::ppu_address(std::uint16_t address, std::uint64_t dot) {

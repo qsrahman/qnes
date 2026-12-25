@@ -70,6 +70,7 @@ private:
     std::size_t chr_bank(std::uint16_t address) const;
     std::optional<std::size_t> chr_ram_page(std::size_t bank) const;
     std::size_t chr_index(std::size_t bank, std::uint16_t address) const;
+    std::uint8_t* chr_ram_at(std::size_t bank, std::uint16_t address);
 
     Cartridge cart_;
     std::array<std::uint8_t, 8192> chr_ram_{};

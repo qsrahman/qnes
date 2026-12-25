@@ -514,8 +514,9 @@ wrap with `%`. The reasons for the unstated choices are in the class comment.
 Mappers 74 and 191 are the same class: `create` takes the three numbers, and `chr_ram_page` says
 whether a 1 KB bank number is a page of the board's 2 KB of CHR RAM (banks 8 and 9 on 74, any number
 with bit 7 set on 191, whose low bit picks the page). `chr_bank` gives the number a window shows
-(split out of `chr_index` for it); `ppu_read` and `ppu_write` go to `chr_ram_` for a RAM page and to
-the ROM otherwise, where a write is lost. The RAM is the same 8 KB array mapper 4 uses for a CHR RAM
+(split out of `chr_index` for it); `chr_ram_at` gives the byte of `chr_ram_` a bank shows (a RAM
+page, or the CHR RAM of a mapper 4 board that has no ROM) or null for ROM, so `ppu_read` goes to the
+ROM on null and `ppu_write` loses the write. The RAM is the same 8 KB array mapper 4 uses for a CHR RAM
 board, so the state already holds it. A 191 image must have exactly 128 KB of CHR ROM: the 256 KB
 board has an outer register that is not modeled. Both need CHR ROM.
 

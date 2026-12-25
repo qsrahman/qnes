@@ -30,24 +30,27 @@ constexpr Entry boards[] = {
     {191, "Xianfeng MMC3", make<Mmc3>},
 };
 
-}  // namespace
-
-std::unique_ptr<Mapper> make_mapper(Cartridge cart) {
+const Entry* find(unsigned mapper) {
     for (const Entry& entry : boards) {
-        if (entry.mapper == cart.mapper) {
-            return entry.create(std::move(cart));
+        if (entry.mapper == mapper) {
+            return &entry;
         }
     }
     return nullptr;
 }
 
+}  // namespace
+
+std::unique_ptr<Mapper> make_mapper(Cartridge cart) {
+    const Entry* entry = find(cart.mapper);
+
+    return entry ? entry->create(std::move(cart)) : nullptr;
+}
+
 const char* board_name(unsigned mapper) {
-    for (const Entry& entry : boards) {
-        if (entry.mapper == mapper) {
-            return entry.name;
-        }
-    }
-    return nullptr;
+    const Entry* entry = find(mapper);
+
+    return entry ? entry->name : nullptr;
 }
 
 std::string supported_mappers() {
