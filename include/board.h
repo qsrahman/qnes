@@ -25,7 +25,7 @@ constexpr std::size_t chr_1k = 1024;
 constexpr std::size_t chr_4k = 4096;
 constexpr std::size_t chr_8k = 8192;
 
-/* The 8 KB of CHR RAM or of PRG RAM that a board owns. */
+/* The 8 KB of CHR RAM that a board owns. */
 using Ram8k = std::array<std::uint8_t, 8192>;
 
 }  // namespace qnes::board
@@ -94,10 +94,15 @@ protected:
      * conflict happens; the others take value as it is. */
     std::uint8_t with_bus_conflict(std::uint16_t address, std::uint8_t value) const;
 
-    /* Gives the board its 8 KB of PRG RAM at $6000, on and writable (a register may change that
-     * through prg_ram_on_ and prg_ram_protect_), battery-backed when the header says so and
+    /* Gives the board PRG RAM, 8 KB by default, shown at $6000 on and writable (a register may
+     * change that through prg_ram_on_ and prg_ram_protect_), the first 8 KB of it until
+     * map_prg_ram says otherwise. It is battery-backed, all of it, when the header says so and
      * battery_backed is true. A board that never calls this leaves $6000-$7FFF open bus. */
-    void use_prg_ram(bool battery_backed);
+    void use_prg_ram(bool battery_backed, std::size_t size = board::prg_8k);
+    /* Shows the 8 KB bank of the PRG RAM at $6000; a number past the end wraps. */
+    void map_prg_ram(std::size_t bank);
+    /* The PRG RAM's bytes, as a state holds them (no length: the cartridge fixes it). */
+    void state_prg_ram(StateIo& io);
 
     virtual void update_banks() = 0;
     virtual void write_register(std::uint16_t address, std::uint8_t value) {
@@ -108,7 +113,7 @@ protected:
 
     Cartridge cart_;
     board::Ram8k chr_ram_{};
-    board::Ram8k prg_ram_{};
+    std::vector<std::uint8_t> prg_ram_;  // empty until use_prg_ram
     Mirroring mirroring_;  // the header's until the board says otherwise
     bool prg_ram_on_ = false;
     bool prg_ram_protect_ = false;
@@ -120,6 +125,7 @@ private:
     std::array<const std::uint8_t*, 4> prg_page_{};  // the 8 KB at $8000, $A000, $C000, $E000
     std::array<std::uint8_t*, 8> chr_page_{};        // the 1 KB at each eighth of the pattern space
     std::array<bool, 8> chr_writable_{};
+    std::size_t prg_ram_offset_ = 0;  // of the bank shown at $6000
     bool prg_ram_saved_ = false;
 };
 

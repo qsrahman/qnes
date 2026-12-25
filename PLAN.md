@@ -420,21 +420,35 @@ Each sub-step also updates `ONBOARDING.md`.
   definition and no conflicts. Not done, and why: (a) MMC1's PRG RAM disable (bit 4 of the PRG
   register) is MMC1B only, MMC1A boards are mapper 155 on the wiki but most dumps say 1, the page
   gives no power-on value and no rule for writes, so a plain mapper 1 image keeps the RAM on; (b)
-  SNROM's E bit and SOROM/SXROM RAM banking take the RAM size from a NES 2.0 header (bytes 10 and
-  11, which the loader does not read; the wiki says to assume 32 KB for iNES 1.0) and reuse CHR bank
-  bits that mean something else on other boards, so doing them without the sizes would bank the RAM
-  of games that only write CHR numbers; (c) MMC6 (mapper 4, NES 2.0 submapper 1) is not
+  SNROM's E bit and SOROM/SXROM RAM banking were left for the NES 2.0 RAM sizes, which the loader
+  now reads (2026-12-25, below), since the CHR bits they use mean something else on other boards and
+  the wiki's advice for iNES 1.0 (assume 32 KB) would bank the RAM of games that only write CHR
+  numbers; (c) MMC6 (mapper 4, NES 2.0 submapper 1) is not
   described on the MMC3 page, which sends to the MMC6 page, not read; the one MMC6 game here
   (StarTropics II) is an iNES 1.0 image and runs as MMC3; (d) mapper 191's 256 KB form: the outer
   register at `$90AA` (any `$9xAA`, data bits 1-0) picks the fixed 8 KB banks (`$18`-`$1F`) and CHR
   A17 (values 0-2: CHR-ROM A17 = 1, CHR RAM off; 3: MMC3's A17 picks ROM or the 2 KB RAM), but the
   page does not say whether the same write also reaches the MMC3's `$8000` register (it is in its
   range), nor the bank-number layout, so it is still refused.
+- MMC1 RAM boards (2026-12-25, from the wiki's MMC1 page and the NES 2.0 header sizes): with the
+  sizes of a NES 2.0 header (`prg_ram_size` + `prg_nvram_size`) and CHR RAM, exactly 8 KB and a PRG
+  ROM of 256 KB or less is SNROM (CHR bank 0's bit 4 is the RAM disable: "1: open bus"; the page
+  says the bit is "merely for write protection" for emulation, so writes are lost too); 16 KB is
+  SOROM (bit 3 of CHR bank 0 picks the 8 KB bank, as "SOROM implements only the upper S bit") and 32 KB
+  SXROM (bits 3-2); a 512 KB ROM (SUROM) uses the bit for its PRG half, not the RAM. The page says
+  the bits of both CHR registers must agree in 4 KB CHR mode and that the line then follows the PPU's
+  fetches; CHR bank 0's are used in every mode, as the PRG half's bit already was. Other sizes
+  and an iNES header (no sizes) are the 8 KB board, and a header of 0 does not take the 8 KB away;
+  the RAM is 8 KB where it was, so those states and saves are unchanged. All the RAM is saved when the
+  battery flag is set, not only the NVRAM part (the page does not say which part is which in a mixed
+  board). Not done: SZROM (16 KB of RAM, CHR ROM, bit 4 picks the RAM bank), MMC1A and the
+  2ME board (submapper 6). Checked on the 165 ROMs of `roms/` (all iNES 1.0): the same frames.
 - MMC1 (step 8.2): the wiki gives no power-on value for the control register (only that the chip
   "seems to reliably" power on with the last bank fixed, and that this is "fragile"): `$0C`. It does
   not say what the PRG RAM does when disabled by bit 4 of the PRG register (MMC1B) nor what a bank
   past the ROM does: the RAM is kept on, banks wrap. PRG RAM is 8 KB, not the 32 KB it suggests for
-  iNES images, and SXROM's RAM banking and SNROM's CHR-bit RAM disable are not modeled. The
+  iNES images; SNROM's RAM disable and SOROM/SXROM's RAM banking are modeled from the header's sizes
+  only (2026-12-25, below). The
   consecutive-write rule counts only the writes the board sees ("believed" to drop any write after
   any write on the previous cycle). MMC1A (mapper 155) and NES-EVENT (105) are not boards here.
 - Latch boards (steps 8.1 and 8.5): bus conflicts are not modeled on mappers 2, 3, 7 and 66 unless

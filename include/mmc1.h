@@ -21,9 +21,22 @@ namespace qnes {
  *
  * Choices the wiki leaves open: power-on is the shift register empty and control $0C (mode 3, the
  * state it "seems to reliably" start in; the mirroring bits are not given), bank numbers past
- * the ROM wrap, PRG RAM is 8 KB, always on and not banked (bit 4 of the PRG register, the disable
- * of the MMC1B, is ignored: it only protects the RAM), and a 512 KB PRG ROM is split in two 256 KB
- * halves, the CHR bank 0 register's bit 4 choosing which (SUROM).
+ * the ROM wrap, and a 512 KB PRG ROM is split in two 256 KB halves, the CHR bank 0 register's bit 4
+ * choosing which (SUROM).
+ *
+ * PRG RAM is 8 KB, on and not banked, and bit 4 of the PRG register (the disable of the MMC1B, which
+ * the wiki does not tie to mapper 1 over 155) is ignored, unless a NES 2.0 header gives its size
+ * (bytes 10 and 11, volatile and battery-backed added; an iNES header gives none and gets the
+ * above). Then, on a board with CHR RAM:
+ *   - exactly 8 KB and a PRG ROM of 256 KB or less is SNROM, where CHR bank 0's bit 4 is the RAM
+ *     disable: set, the RAM reads as open bus and ignores writes. (A PRG ROM of 512 KB uses that
+ *     bit for its half instead, as SUROM.)
+ *   - 16 KB is SOROM, where CHR bank 0's bit 3 picks the 8 KB half; 32 KB is SXROM, where its bits
+ *     3 and 2 pick one of four 8 KB banks.
+ * Any other size is the 8 KB board, and a board with CHR ROM never banks its RAM (SZROM uses a
+ * different bit, which is not modeled). The wiki says the bits of both CHR registers must agree in
+ * 4 KB CHR mode (the line follows the PPU's fetches otherwise); the bits of CHR bank 0 are used in
+ * either mode, as the outer PRG bit already is. A header that gives 0 does not take the 8 KB away.
  */
 class Mmc1 final : public BoardOf<Mmc1> {
 public:
@@ -33,7 +46,7 @@ private:
     friend class BoardOf<Mmc1>;
 
     static bool accepts(const Cartridge& cart);
-    explicit Mmc1(Cartridge cart) : BoardOf(std::move(cart)) { use_prg_ram(true); }
+    explicit Mmc1(Cartridge cart);
     void update_banks() override;
     void write_register(std::uint16_t address, std::uint8_t value) override;
     void board_state(StateIo& io) override;

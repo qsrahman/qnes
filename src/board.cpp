@@ -19,7 +19,7 @@ std::optional<std::uint8_t> Board::cpu_read(std::uint16_t address) {
         return prg_page_[(address - prg_start) / prg_8k][address & (prg_8k - 1)];
     }
     if (address >= prg_ram_start && prg_ram_on_) {
-        return prg_ram_[address - prg_ram_start];
+        return prg_ram_[prg_ram_offset_ + address - prg_ram_start];
     }
     return std::nullopt;
 }
@@ -28,7 +28,7 @@ void Board::cpu_write(std::uint16_t address, std::uint8_t value) {
     if (address >= prg_start) {
         write_register(address, value);
     } else if (address >= prg_ram_start && prg_ram_on_ && !prg_ram_protect_) {
-        prg_ram_[address - prg_ram_start] = value;
+        prg_ram_[prg_ram_offset_ + address - prg_ram_start] = value;
     }
 }
 
@@ -86,9 +86,20 @@ std::uint8_t Board::with_bus_conflict(std::uint16_t address, std::uint8_t value)
     return value & prg_page_[(address - prg_start) / prg_8k][address & (prg_8k - 1)];
 }
 
-void Board::use_prg_ram(bool battery_backed) {
+void Board::use_prg_ram(bool battery_backed, std::size_t size) {
+    prg_ram_.assign(size, 0);
     prg_ram_on_ = true;
     prg_ram_saved_ = battery_backed && cart_.battery;
+}
+
+void Board::map_prg_ram(std::size_t bank) {
+    prg_ram_offset_ = (bank * prg_8k) % prg_ram_.size();
+}
+
+void Board::state_prg_ram(StateIo& io) {
+    for (std::uint8_t& byte : prg_ram_) {
+        io.value(byte);
+    }
 }
 
 std::vector<std::uint8_t> Board::save_ram() const {

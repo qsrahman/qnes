@@ -11,7 +11,19 @@ namespace {
 constexpr std::size_t prg_256k = 262144;
 constexpr std::size_t prg_512k = 524288;
 
+/* The PRG RAM the NES 2.0 header says, volatile and battery-backed together (none from an iNES
+ * header). */
+std::size_t header_ram(const Cartridge& cart) {
+    return std::size_t{cart.prg_ram_size} + cart.prg_nvram_size;
+}
+
 }  // namespace
+
+Mmc1::Mmc1(Cartridge cart) : BoardOf(std::move(cart)) {
+    const std::size_t ram = header_ram(cart_);
+
+    use_prg_ram(true, ram == 2 * prg_8k || ram == 4 * prg_8k ? ram : prg_8k);
+}
 
 /* PRG is 32 to 256 KB in 16 KB steps, or exactly 512 KB: over 256 KB the board is SUROM's two
  * halves, whose fixed bank is outer + 15, which any other size would put past the ROM. CHR is RAM
@@ -49,6 +61,18 @@ void Mmc1::update_banks() {
     } else {  // 8 KB: the low bit is ignored and the second half follows the first
         map_chr(0, chr_8k, chr0_ / 2);
     }
+    /* The RAM: SNROM's disable bit (unless the bit is the PRG half's), and SOROM's and SXROM's bank
+     * number, from CHR bank 0 whatever the CHR mode. */
+    const bool snrom = cart_.chr_ram && header_ram(cart_) == prg_8k && !large;
+    std::size_t ram_bank = 0;
+
+    if (cart_.chr_ram && prg_ram_.size() == 4 * prg_8k) {
+        ram_bank = (chr0_ >> 2) & 3U;
+    } else if (cart_.chr_ram && prg_ram_.size() == 2 * prg_8k) {
+        ram_bank = (chr0_ >> 3) & 1U;
+    }
+    prg_ram_on_ = !(snrom && (chr0_ & 0x10U));
+    map_prg_ram(ram_bank);
     switch (control_ & 3U) {
     case 0:
         mirroring_ = Mirroring::single_low;
@@ -105,7 +129,7 @@ void Mmc1::load_register(std::uint16_t address, std::uint8_t value) {
 
 void Mmc1::board_state(StateIo& io) {
     io.value(chr_ram_);
-    io.value(prg_ram_);
+    state_prg_ram(io);
     io.value(shift_);
     io.require(shift_ >= 1 && shift_ <= 0x1F);  // the marker bit, then the bits so far
     io.bounded(control_, 32);                   // the registers are five bits

@@ -1,6 +1,7 @@
 /* MMC1, driven through the Mapper interface. */
 #include <console.h>
 #include <mmc1.h>
+#include <state.h>
 
 #include <cstdint>
 #include <memory>
@@ -393,6 +394,193 @@ TEST(the_console_passes_the_battery_ram_through) {
     CHECK(console.load_ram(bytes));
     CHECK(console.bus().peek(0x6005) == 0x77);
     CHECK(console.save_ram() == bytes);
+    return true;
+}
+
+/* ---- the RAM boards, from the sizes of an NES 2.0 header (bytes 10 and 11) ---- */
+
+Cartridge with_ram(Cartridge cart, std::uint32_t ram, std::uint32_t nvram) {
+    cart.prg_ram_size = ram;
+    cart.prg_nvram_size = nvram;
+    cart.battery = nvram != 0;
+    return cart;
+}
+
+constexpr std::uint8_t control_4k_mode_3 = 0x1C;  // PRG mode 3, two 4 KB CHR banks, one screen
+
+/* SNROM: 8 KB of RAM and CHR RAM. CHR bank 0's bit 4 turns the RAM off: it reads as open bus, ignores
+ * writes, and has what it held when it comes back. */
+TEST(snrom_chr_bank_0_bit_4_disables_the_prg_ram) {
+    auto board = qnes::Mmc1::create(with_ram(cartridge(8, 0), 0, 8192));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x5A);
+    load(*board, chr0, 0x10);
+    CHECK(!board->cpu_read(0x6000).has_value() && !board->cpu_read(0x7FFF).has_value());
+    board->cpu_write(0x6000, 0x77);  // lost
+    load(*board, chr0, 0x00);
+    CHECK(reads(*board, 0x6000, 0x5A));
+    return true;
+}
+
+/* In 4 KB CHR mode the wiki wants both registers to agree; CHR bank 0's is the one used. */
+TEST(snrom_follows_chr_bank_0_in_4k_mode_too) {
+    auto board = qnes::Mmc1::create(with_ram(cartridge(8, 0), 0, 8192));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x5A);
+    load(*board, control, control_4k_mode_3);
+    load(*board, chr1, 0x10);
+    CHECK(reads(*board, 0x6000, 0x5A));  // bank 1's bit alone does nothing
+    load(*board, chr0, 0x10);
+    CHECK(!board->cpu_read(0x6000).has_value());
+    return true;
+}
+
+/* An iNES header gives no size, so the board is the plain one: the bit is a CHR bank bit only. */
+TEST(without_sizes_chr_bank_0_bit_4_leaves_the_prg_ram_on) {
+    auto board = qnes::Mmc1::create(cartridge(8, 0));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x5A);
+    load(*board, chr0, 0x10);
+    CHECK(reads(*board, 0x6000, 0x5A));
+    return true;
+}
+
+/* A board with CHR ROM has the bit for its CHR, and SUROM (512 KB) for its PRG half: no disable. */
+TEST(the_disable_is_only_for_8_kb_boards_with_chr_ram_and_a_256_kb_rom_or_less) {
+    auto rom = qnes::Mmc1::create(with_ram(cartridge(8, 8), 0, 8192));
+    auto surom = qnes::Mmc1::create(with_ram(cartridge(32, 0), 0, 8192));
+
+    CHECK(rom != nullptr && surom != nullptr);
+    rom->cpu_write(0x6000, 0x5A);
+    surom->cpu_write(0x6000, 0x5A);
+    load(*rom, chr0, 0x10);
+    load(*surom, chr0, 0x10);
+    CHECK(reads(*rom, 0x6000, 0x5A));
+    CHECK(reads(*surom, 0x6000, 0x5A) && reads(*surom, 0x8000, 16));  // the half, not the RAM
+    return true;
+}
+
+/* SOROM: 16 KB, in two 8 KB banks chosen by CHR bank 0's bit 3 (bit 2 is not connected). */
+TEST(sorom_chr_bank_0_bit_3_picks_one_of_two_ram_banks) {
+    auto board = qnes::Mmc1::create(with_ram(cartridge(8, 0), 0, 16384));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x11);
+    load(*board, chr0, 0x08);
+    CHECK(reads(*board, 0x6000, 0));
+    board->cpu_write(0x6000, 0x22);
+    board->cpu_write(0x7FFF, 0x33);
+    load(*board, chr0, 0x04);  // bit 2 alone: still the first bank
+    CHECK(reads(*board, 0x6000, 0x11) && reads(*board, 0x7FFF, 0));
+    load(*board, chr0, 0x0C);
+    CHECK(reads(*board, 0x6000, 0x22) && reads(*board, 0x7FFF, 0x33));
+    load(*board, chr0, 0x10);  // no disable here: bit 4 does nothing to the RAM
+    CHECK(reads(*board, 0x6000, 0x11));
+    return true;
+}
+
+/* The wiki's sizes are volatile and battery-backed RAM; 8 KB of each is SOROM's 16 KB. */
+TEST(the_two_kinds_of_ram_in_the_header_add_up) {
+    auto board = qnes::Mmc1::create(with_ram(cartridge(8, 0), 8192, 8192));
+
+    CHECK(board != nullptr);
+    load(*board, chr0, 0x08);
+    board->cpu_write(0x6000, 0x22);
+    load(*board, chr0, 0x00);
+    CHECK(reads(*board, 0x6000, 0));
+    CHECK(board->save_ram().size() == 16384);
+    return true;
+}
+
+/* SXROM: 32 KB, in four 8 KB banks chosen by CHR bank 0's bits 3 and 2. */
+TEST(sxrom_chr_bank_0_bits_3_and_2_pick_one_of_four_ram_banks) {
+    auto board = qnes::Mmc1::create(with_ram(cartridge(16, 0), 0, 32768));
+
+    CHECK(board != nullptr);
+    for (std::uint8_t bank = 0; bank < 4; ++bank) {
+        load(*board, chr0, static_cast<std::uint8_t>(bank << 2));
+        CHECK(reads(*board, 0x6000, 0));
+        board->cpu_write(0x6000, static_cast<std::uint8_t>(0x10 + bank));
+        board->cpu_write(0x7FFF, static_cast<std::uint8_t>(0x20 + bank));
+    }
+    for (std::uint8_t bank = 0; bank < 4; ++bank) {
+        load(*board, chr0, static_cast<std::uint8_t>(bank << 2));
+        CHECK(reads(*board, 0x6000, static_cast<std::uint8_t>(0x10 + bank)));
+        CHECK(reads(*board, 0x7FFF, static_cast<std::uint8_t>(0x20 + bank)));
+    }
+    load(*board, chr0, 0x10);  // bit 4 is the PRG half's bit on a big ROM, nothing on this one
+    CHECK(reads(*board, 0x6000, 0x10));
+    const std::vector<std::uint8_t> saved = board->save_ram();
+
+    CHECK(saved.size() == 32768 && saved[3 * 8192] == 0x13 && saved[2 * 8192 + 8191] == 0x22);
+    CHECK(!board->load_ram(std::vector<std::uint8_t>(8192, 0)));  // the 32 KB or nothing
+    return true;
+}
+
+/* The RAM bank follows CHR bank 0 in either CHR mode, and the CHR RAM is not disturbed by it. */
+TEST(the_ram_bank_follows_chr_bank_0_in_4k_mode_too) {
+    auto board = qnes::Mmc1::create(with_ram(cartridge(16, 0), 0, 32768));
+
+    CHECK(board != nullptr);
+    load(*board, control, control_4k_mode_3);
+    load(*board, chr0, 0x0C);
+    board->cpu_write(0x6000, 0x44);
+    load(*board, chr1, 0x00);  // bank 1 does not choose it
+    CHECK(reads(*board, 0x6000, 0x44));
+    load(*board, chr0, 0x00);
+    CHECK(reads(*board, 0x6000, 0));
+    return true;
+}
+
+/* A board with CHR ROM and 16 KB (SZROM) has a different bit, not modeled: the RAM is not banked. */
+TEST(a_board_with_chr_rom_does_not_bank_its_ram_by_bits_3_and_2) {
+    auto board = qnes::Mmc1::create(with_ram(cartridge(8, 8), 0, 16384));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x55);
+    load(*board, chr0, 0x08);
+    CHECK(reads(*board, 0x6000, 0x55));
+    return true;
+}
+
+/* Other sizes are the 8 KB board, and a header of none does not take the RAM away. */
+TEST(other_header_sizes_give_the_8_kb_board) {
+    for (const std::uint32_t nvram : {std::uint32_t{0}, std::uint32_t{4096}, std::uint32_t{65536}}) {
+        auto board = qnes::Mmc1::create(with_ram(cartridge(8, 0), 0, nvram));
+
+        CHECK(board != nullptr);
+        board->cpu_write(0x6000, 0x5A);
+        load(*board, chr0, 0x0C);
+        CHECK(reads(*board, 0x6000, 0x5A));
+        CHECK(!board->cpu_read(0x5FFF).has_value());
+    }
+    return true;
+}
+
+/* All the RAM and the register that picks the bank come back from a state. */
+TEST(a_state_holds_every_ram_bank_and_the_one_showing) {
+    auto board = qnes::Mmc1::create(with_ram(cartridge(16, 0), 0, 32768));
+    auto other = qnes::Mmc1::create(with_ram(cartridge(16, 0), 0, 32768));
+
+    CHECK(board != nullptr && other != nullptr);
+    for (std::uint8_t bank = 0; bank < 4; ++bank) {
+        load(*board, chr0, static_cast<std::uint8_t>(bank << 2));
+        board->cpu_write(0x6000, static_cast<std::uint8_t>(0x60 + bank));
+    }
+    std::vector<std::uint8_t> bytes;
+    qnes::StateIo out(bytes);
+
+    board->state(out);
+    qnes::StateIo in(bytes.data(), bytes.size());
+
+    other->state(in);
+    CHECK(in.done());
+    CHECK(reads(*other, 0x6000, 0x63));  // bank 3 was showing
+    load(*other, chr0, 0x04);
+    CHECK(reads(*other, 0x6000, 0x61));
     return true;
 }
 

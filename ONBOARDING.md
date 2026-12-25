@@ -493,9 +493,11 @@ registers. It owns the image (`cart_`), 8 KB of CHR RAM and of PRG RAM, `mirrori
 until the board says otherwise) and two tables of pointers: `prg_page_`, the 8 KB of PRG ROM at each
 quarter of `$8000`-`$FFFF`, and `chr_page_`, the 1 KB of CHR at each eighth of the pattern space,
 with a flag for whether it is RAM. `cpu_read`, `cpu_write`, `ppu_read` and `ppu_write` are one
-table lookup; `$6000`-`$7FFF` is the PRG RAM if the board called `use_prg_ram` and
-`prg_ram_on_` is set (`prg_ram_protect_` stops writes), and everything else below `$8000` is open
-bus. A write to `$8000` or up goes to the board's `write_register`.
+table lookup; `$6000`-`$7FFF` is the PRG RAM if the board called `use_prg_ram(battery, size)` (8 KB
+by default, any multiple of 8 KB) and `prg_ram_on_` is set (`prg_ram_protect_` stops writes), the
+8 KB bank that `map_prg_ram(bank)` last chose (a number past the RAM wraps; a state holds the RAM
+with `state_prg_ram`, and the board's `update_banks` restores the bank), and everything else below
+`$8000` is open bus. A write to `$8000` or up goes to the board's `write_register`.
 
 A board points the tables with `map_prg(address, size, bank)` and `map_chr(address, size, bank)`
 (`map_chr_ram` for the RAM on a board that has ROM too): the window at `address` of `size` bytes
@@ -576,8 +578,17 @@ with bit 7 set (`write_register`) clears `shift_` to `empty_shift` (`$10`) and O
 shifts, which is how the fifth write knows it is the fifth: it then stores `shift_` in the register
 that address bits 14-13 name and empties it, and `update_banks` turns the registers and the control's
 PRG and CHR modes into the PRG windows (16 or 32 KB), the CHR windows (4 or 8 KB) and `mirroring_`.
-Bank numbers wrap in the base class; PRG RAM is 8 KB at `$6000`, always on (`use_prg_ram(true)`); the PRG register's bit 4 is ignored; a 512 KB ROM uses CHR bank 0's
-bit 4 for its outer half. Power-on is `control_ = $0C`. The reasons are in the class comment.
+Bank numbers wrap in the base class; a 512 KB ROM uses CHR bank 0's bit 4 for its outer half. Power-on
+is `control_ = $0C`. The reasons are in the class comment.
+
+The PRG RAM is 8 KB at `$6000`, on, whatever the PRG register's bit 4 says, unless a NES 2.0 header
+gives its size (`Cartridge::prg_ram_size` plus `prg_nvram_size`; the constructor makes the RAM that
+big if it is 16 or 32 KB, else 8 KB, and `header_ram` is the sum). On a board with CHR RAM
+`update_banks` then also does the RAM: exactly 8 KB and a ROM of 256 KB or less is SNROM, and CHR bank
+0's bit 4 sets `prg_ram_on_` off (open bus, writes lost); 16 KB is SOROM, bit 3 of CHR bank 0 the 8 KB
+bank; 32 KB is SXROM, bits 3 and 2. CHR bank 0 is used in 4 KB CHR mode too. A board with CHR ROM
+(SZROM) and an iNES image, which has no sizes, keep the plain 8 KB; the whole RAM is saved when the
+header has the battery flag.
 
 The chip drops a write that comes on the cycle right after another write (a read-modify-write
 instruction makes such a pair), unless it is the bit-7 reset. For that `Mapper::cpu_cycle()`, which
@@ -1073,6 +1084,17 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `chr_4k_mode_has_two_banks` | CHR 0 and CHR 1 each own half |
 | `chr_ram_is_8k_in_either_mode_and_writes_follow_the_banks` | Writes and reads agree in both modes |
 | `prg_ram_is_8k_at_6000_and_nothing_is_below` | Stores and returns every byte; `$5FFF` is open bus |
+| `snrom_chr_bank_0_bit_4_disables_the_prg_ram` | With 8 KB of NVRAM and CHR RAM: open bus and lost writes while the bit is set, the old byte back after |
+| `snrom_follows_chr_bank_0_in_4k_mode_too` | In 4 KB CHR mode CHR bank 1's bit does nothing and bank 0's disables |
+| `without_sizes_chr_bank_0_bit_4_leaves_the_prg_ram_on` | The same board from an iNES header keeps its RAM |
+| `the_disable_is_only_for_8_kb_boards_with_chr_ram_and_a_256_kb_rom_or_less` | CHR ROM and a 512 KB ROM (SUROM, where the bit is the PRG half) keep the RAM on |
+| `sorom_chr_bank_0_bit_3_picks_one_of_two_ram_banks` | 16 KB: bit 3 picks the bank, bit 2 and bit 4 do nothing to the RAM |
+| `the_two_kinds_of_ram_in_the_header_add_up` | 8 KB of RAM and 8 KB of NVRAM are SOROM's 16 KB, all saved |
+| `sxrom_chr_bank_0_bits_3_and_2_pick_one_of_four_ram_banks` | 32 KB: four banks hold their own bytes; `save_ram` is 32 KB and a 8 KB load is refused |
+| `the_ram_bank_follows_chr_bank_0_in_4k_mode_too` | SXROM in 4 KB CHR mode |
+| `a_board_with_chr_rom_does_not_bank_its_ram_by_bits_3_and_2` | 16 KB of RAM with CHR ROM stays one bank |
+| `other_header_sizes_give_the_8_kb_board` | 0, 4 KB and 64 KB leave 8 KB, unbanked |
+| `a_state_holds_every_ram_bank_and_the_one_showing` | All four banks of an SXROM and the bank in view come back from a state |
 | `a_write_on_the_next_cycle_is_ignored` | A run of three consecutive writes counts once |
 | `a_reset_on_the_next_cycle_is_not_ignored` | The bit-7 write one cycle after another still resets |
 | `a_512k_rom_takes_its_outer_half_from_chr_bank_0_bit_4` | The half applies to the fixed bank too |

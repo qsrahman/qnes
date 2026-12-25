@@ -138,7 +138,7 @@ void Mmc3::clock_counter() {
 
 void Mmc3::board_state(StateIo& io) {
     io.value(chr_ram_);
-    io.value(prg_ram_);
+    state_prg_ram(io);
     io.value(bank_);
     io.value(select_);
     io.choice(mirroring_, Mirroring::single_high);
