@@ -1,6 +1,6 @@
 /*
  * The window frontend: File > Open a ROM (or drop one on the window) and the picture is drawn,
- * scaled by a whole number or fitted to the window, with the console run at the NTSC frame rate
+ * scaled by a whole number or fitted to the window, with the console run at its region's frame rate
  * from a timer, and its sound played through miniaudio (audio.h). The core knows nothing of
  * wxWidgets or miniaudio; this gives it a ROM and takes its frame buffer and samples.
  */
@@ -25,6 +25,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -36,8 +37,10 @@ namespace qnes {
 
 namespace {
 
-/* The NTSC frame rate, 1789773 * 3 dots over 89,341.5 dots a frame on average. */
-constexpr double frames_per_second = 60.0988;
+/* The NTSC frame rate, 1789773 * 3 dots over 89,341.5 dots a frame on average, and the PAL one, the
+ * wiki's Cycle reference chart (1,662,607 CPU cycles a second over 33,247.5 a frame). */
+constexpr double ntsc_frames_per_second = 60.0988;
+constexpr double pal_frames_per_second = 50.0070;
 constexpr int timer_milliseconds = 8;  // finer than a frame, so the pacing follows the clock
 constexpr int max_frames_per_tick = 4;  // when behind, drop frames rather than spiral
 constexpr int initial_scale = 3;
@@ -353,6 +356,17 @@ public:
         default:
             return fail(name + " is not an iNES ROM (it has no NES header).");
         }
+        /* Machine > Region: automatic is what the header says, which is nothing for iNES. */
+        const std::optional<qnes::Region> region =
+            region_choice_ == region_auto ? qnes::region_of(cart.timing)
+                                          : std::optional<qnes::Region>(region_choice_ == region_pal
+                                                                            ? qnes::Region::pal
+                                                                            : qnes::Region::ntsc);
+
+        if (!region) {
+            return fail(name + " has Dendy timing, which qnes does not run.\n\n"
+                               "Choose NTSC or PAL in Machine > Region to run it as one of those.");
+        }
         const int mapper = cart.mapper;
         auto board = qnes::make_mapper(std::move(cart));
 
@@ -364,7 +378,9 @@ public:
         }
         save_resume();  // of the game being left
         save_battery();
-        console_ = std::make_unique<qnes::Console>(std::move(board));
+        console_ = std::make_unique<qnes::Console>(std::move(board), *region);
+        frames_per_second_ =
+            *region == qnes::Region::pal ? pal_frames_per_second : ntsc_frames_per_second;
         console_->bus().apu().set_sample_rate(AudioOutput::sample_rate);
         saves_.set_rom(std::filesystem::absolute(to_path(path)).lexically_normal());
         load_battery();
@@ -374,8 +390,9 @@ public:
             clock_.Pause();
         }
         update_slot_labels();
-        idle_text_ = wxString::Format("%s - %s (mapper %d)", name,
-                                      qnes::board_name(static_cast<unsigned>(mapper)), mapper);
+        idle_text_ = wxString::Format("%s - %s (mapper %d) - %s", name,
+                                      qnes::board_name(static_cast<unsigned>(mapper)), mapper,
+                                      *region == qnes::Region::pal ? "PAL" : "NTSC");
         SetTitle("qnes - " + name);
         history_.AddFileToHistory(to_wx(saves_.rom()));
         restart_measurements();
@@ -404,6 +421,8 @@ private:
         resume_ = config->ReadBool("/Machine/Resume", true);
         slot_ = std::clamp(static_cast<int>(config->ReadLong("/State/Slot", 0)), 0,
                            state_slots - 1);
+        region_choice_ = std::clamp(static_cast<int>(config->ReadLong("/Machine/Region", region_auto)),
+                                    static_cast<int>(region_auto), static_cast<int>(region_pal));
     }
 
     void build_menus() {
@@ -453,6 +472,14 @@ private:
         }
         volume->Check(id_volume_1 + volume_, true);
         machine->AppendSubMenu(volume, "&Volume");
+        machine->AppendSeparator();
+        auto* region = new wxMenu;
+
+        region->AppendRadioItem(id_region_1 + region_auto, "&Automatic (the ROM's header)");
+        region->AppendRadioItem(id_region_1 + region_ntsc, "&NTSC");
+        region->AppendRadioItem(id_region_1 + region_pal, "&PAL");
+        region->Check(id_region_1 + region_choice_, true);
+        machine->AppendSubMenu(region, "R&egion");
 
         auto* view = new wxMenu;
 
@@ -523,6 +550,15 @@ private:
             follow_activation(event.GetActive());
             event.Skip();
         });
+        /* A region is a different console, so the open game starts over in it. */
+        Bind(wxEVT_MENU,
+             [this](wxCommandEvent& event) {
+                 region_choice_ = event.GetId() - id_region_1;
+                 if (console_) {
+                     (void)open(to_wx(saves_.rom()));
+                 }
+             },
+             id_region_1, id_region_1 + region_pal);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { reset(); }, id_reset);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { save_state(); }, id_save_state);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { load_state(); }, id_load_state);
@@ -921,7 +957,7 @@ private:
             return;
         }
         console_->controller(0).set_buttons(keypad_.sample());
-        const double due = static_cast<double>(clock_.Time()) * frames_per_second / 1000.0;
+        const double due = static_cast<double>(clock_.Time()) * frames_per_second_ / 1000.0;
         int count = 0;
 
         while (static_cast<double>(frames_done_) + 1 <= due) {
@@ -962,6 +998,7 @@ private:
         config->Write("/Machine/PauseInBackground", pause_in_background_);
         config->Write("/Machine/Resume", resume_);
         config->Write("/State/Slot", static_cast<long>(slot_));
+        config->Write("/Machine/Region", static_cast<long>(region_choice_));
         config->SetPath("/Recent");
         history_.Save(*config);
         config->SetPath("/");
@@ -986,8 +1023,12 @@ private:
         id_volume_1,
         id_scale_1 = id_volume_1 + volume_count,
         id_slot_1 = id_scale_1 + max_scale,
-        id_next_slot = id_slot_1 + state_slots
+        id_next_slot = id_slot_1 + state_slots,
+        id_region_1
     };
+
+    /* The Machine > Region choices: the ids above are id_region_1 plus these. */
+    enum : int { region_auto, region_ntsc, region_pal };
 
     Screen* screen_;
     wxTimer timer_;
@@ -1023,6 +1064,8 @@ private:
     AudioOutput audio_;
     std::unique_ptr<qnes::Console> console_;
     std::uint64_t frames_done_ = 0;
+    int region_choice_ = region_auto;  // Machine > Region; kept between runs
+    double frames_per_second_ = ntsc_frames_per_second;  // of the open console's region
     SaveFiles saves_;  // the files beside the open ROM, which it names; none without a ROM
     wxString idle_text_;  // what the status bar says when it has no message
     unsigned frames_since_save_ = 0;

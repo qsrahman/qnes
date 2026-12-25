@@ -33,7 +33,7 @@ class StateIo;
 class CpuBus {
 public:
     /* The mapper and the PPU must outlive the bus. */
-    CpuBus(Mapper& mapper, Ppu& ppu);
+    CpuBus(Mapper& mapper, Ppu& ppu, Region region = Region::ntsc);
 
     std::uint8_t read(std::uint16_t address, Access kind);
     void write(std::uint16_t address, std::uint8_t value, Access kind);

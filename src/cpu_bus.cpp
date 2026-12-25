@@ -15,7 +15,8 @@ constexpr std::uint16_t cartridge_start = 0x4020;
 
 }  // namespace
 
-CpuBus::CpuBus(Mapper& mapper, Ppu& ppu) : mapper_(mapper), ppu_(ppu) {}
+CpuBus::CpuBus(Mapper& mapper, Ppu& ppu, Region region)
+    : mapper_(mapper), ppu_(ppu), apu_(region) {}
 
 std::uint8_t CpuBus::read(std::uint16_t address, Access) {
     if (address <= ram_end) {

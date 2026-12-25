@@ -247,6 +247,29 @@ TEST(every_rate_index_gives_its_period_in_cpu_cycles) {
     return true;
 }
 
+/* The wiki's PAL column of the APU DMC pitch table. */
+TEST(every_pal_rate_index_gives_its_period_in_cpu_cycles) {
+    const unsigned periods[16] = {398, 354, 316, 298, 276, 236, 210, 198,
+                                  176, 148, 132, 118, 98,  78,  66,  50};
+
+    for (unsigned index = 0; index < 16; ++index) {
+        Apu apu(qnes::Region::pal);
+
+        start_sample(apu, static_cast<std::uint8_t>(index), 1);
+        tick(apu, 3);
+        apu.dmc().supply(0xFF);
+        tick(apu, periods[index] * 8 - 3);
+        CHECK(apu.dmc().output() == 0x40);
+        tick(apu, 1);
+        CHECK(apu.dmc().output() == 0x42);
+        tick(apu, periods[index] - 1);
+        CHECK(apu.dmc().output() == 0x42);
+        tick(apu, 1);
+        CHECK(apu.dmc().output() == 0x44);
+    }
+    return true;
+}
+
 TEST(a_4015_write_that_ends_the_sample_cancels_a_load_that_is_wanted) {
     Apu apu;
 

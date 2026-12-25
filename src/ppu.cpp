@@ -105,7 +105,8 @@ void Ppu::tick() {
      * first to be short. `10-even_odd_timing` fixes the rest: it passes only if the skip sees a
      * $2001 write 3 dots late, for turning rendering on and off alike (PLAN.md, Open decisions).
      */
-    if (scanline_ == pre_render_line && dot_ == 339 && !odd_frame_ && (skip_mask() & 0x18) != 0) {
+    if (region_ == Region::ntsc && scanline_ == pre_render_line_ && dot_ == 339 && !odd_frame_ &&
+        (skip_mask() & 0x18) != 0) {
         dot_ = 0;
         scanline_ = 0;
         odd_frame_ = true;
@@ -113,7 +114,7 @@ void Ppu::tick() {
     }
     if (++dot_ == dots_per_line) {
         dot_ = 0;
-        if (++scanline_ == lines_per_frame) {
+        if (++scanline_ == lines_per_frame_) {
             scanline_ = 0;
             odd_frame_ = !odd_frame_;
         }
@@ -126,7 +127,7 @@ void Ppu::tick() {
             if (vblank_ && (ctrl_ & nmi_enable) != 0) {
                 nmi_delay_ = nmi_rise_delay;
             }
-        } else if (scanline_ == pre_render_line) {
+        } else if (scanline_ == pre_render_line_) {
             vblank_ = false;
             nmi_line_ = false;
             nmi_delay_ = 0;
@@ -148,7 +149,7 @@ void Ppu::tick() {
 void Ppu::render_dot() {
     const bool visible = scanline_ < frame_height;
 
-    if (!visible && scanline_ != pre_render_line) {
+    if (!visible && scanline_ != pre_render_line_) {
         return;
     }
     if (rendering_enabled()) {
@@ -174,7 +175,7 @@ void Ppu::render_dot() {
         }
         if (dot_ == 257) {
             v_ = static_cast<std::uint16_t>((v_ & ~0x041F) | (t_ & 0x041F));
-        } else if (scanline_ == pre_render_line && dot_ >= 280 && dot_ <= 304) {
+        } else if (scanline_ == pre_render_line_ && dot_ >= 280 && dot_ <= 304) {
             v_ = static_cast<std::uint16_t>((v_ & ~0x7BE0) | (t_ & 0x7BE0));
         }
     }
@@ -285,7 +286,7 @@ void Ppu::fetch_sprite() {
     oam_addr_ = 0;
     const unsigned slot = (dot_ - 257) / 8;
     const unsigned step = (dot_ - 257) % 8;
-    const bool present = scanline_ != pre_render_line && slot < eval_found_;
+    const bool present = scanline_ != pre_render_line_ && slot < eval_found_;
     const bool tall = (ctrl_ & tall_sprites) != 0;
 
     if (step == 5) {
@@ -458,13 +459,20 @@ Ppu::Layer Ppu::sprite_pixel(unsigned x) const {
 }
 
 /* Greyscale (`$2001` bit 0) keeps only the color's column, and the emphasis bits go with the pixel,
- * as both are read at the dot it is drawn on; the stored palette is never changed. */
+ * as both are read at the dot it is drawn on; the stored palette is never changed. The pixel's
+ * emphasis bits are blue, green and red (bits 2-0 of `emphasis`) whatever the region: on PAL the
+ * mask's bit 5 is green and bit 6 is red, the wiki's "PPU registers" (PPUMASK) and "Cycle
+ * reference chart", so the two are exchanged. */
 void Ppu::store_pixel(unsigned x, std::uint8_t color) {
     if ((mask_ & greyscale) != 0) {
         color &= 0x30;
     }
-    frame_[scanline_ * frame_width + x] =
-        static_cast<std::uint16_t>(color | ((mask_ >> 5) << 6));
+    unsigned emphasis = mask_ >> 5;
+
+    if (region_ == Region::pal) {
+        emphasis = (emphasis & 4U) | ((emphasis & 1U) << 1) | ((emphasis >> 1) & 1U);
+    }
+    frame_[scanline_ * frame_width + x] = static_cast<std::uint16_t>(color | (emphasis << 6));
 }
 
 void Ppu::copy_rgb(std::uint32_t* out) const {
@@ -687,7 +695,7 @@ void Ppu::reset() {
 }
 
 void Ppu::state(StateIo& io) {
-    io.bounded(scanline_, lines_per_frame);
+    io.bounded(scanline_, lines_per_frame_);
     io.bounded(dot_, dots_per_line);
     io.value(dots_);
     io.value(vblank_);

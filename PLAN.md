@@ -7,7 +7,7 @@ Review-sized steps and test gates for building an NTSC NES emulator on the `mos6
 further before implementing if it grows.
 
 Scope: NTSC NES/Famicom, iNES and NES 2.0 cartridges, controllers, video, audio, the common
-mappers. Out of scope until the end: PAL, Famicom Disk System, VS System, expansion audio, netplay.
+mappers. PAL is step 10. Out of scope until the end: Dendy, Famicom Disk System, VS System, expansion audio, netplay.
 
 ## Status
 
@@ -206,6 +206,145 @@ the rest; the numbers stay as they are.
   16 found two warnings, both fixed. **Not run:** Linux Clang, MSVC, GCC 13 (ubuntu-latest's), the
   frontend job with a clean Homebrew, and the workflow itself, so its first run may still find
   warnings, MSVC's `/W4` the likeliest.
+
+### 10. PAL
+
+Goal: a console that runs a PAL cartridge (2C07 PPU, 2A07 CPU) at its own frame rate, chosen by the
+caller; NTSC stays the default and its 394 tests and every ROM suite stay as they are. Each number
+below is to be found on the nesdev wiki (PPU frame timing, CPU, APU Noise, APU DMC, APU Frame
+Counter, PPU palettes, NES 2.0 header) or in a test ROM's documentation and recorded in the code
+comment before it is used; none is taken from memory. Dendy (a PAL-region famiclone, 3 dots per CPU
+cycle) is not in this step. A save state records the region, so a state of one is refused by the
+other.
+
+- [x] **10.1 — `Region` and plumbing:** `enum class Region { ntsc, pal }` (`include/region.h`) passed to
+  `Console` and on to `Ppu` and, through `CpuBus`, `Apu`, each with a `region()` accessor and NTSC as
+  the default. No PAL behavior yet: the NTSC constants stay constants, and each becomes a per-region
+  value in the step that finds its PAL figure (10.2-10.4), as inventing one here would be a guess. The
+  state file did not record the region until 10.6.1. **Gate:** The full suite unchanged; a test
+  that `Console` defaults to NTSC.
+- [x] **10.2 — PPU frame timing:** Lines per frame, the vblank and pre-render lines and no odd-frame
+  skipped dot for PAL. Evidence (2026-12-25, nesdev wiki, read through Chrome as the site blocks
+  scripted fetches): "Cycle reference chart" gives 70 vblank lines, 1 post-render and 1 pre-render
+  line, and 341 × 312 = 106,392 dots a frame for the 2C07, the odd-frame term being NTSC's alone;
+  "PPU rendering" says PAL PPUs render 70 vblank lines instead of 20. So vblank is set at (241,1) as
+  on NTSC and the pre-render line is 311. Confirmed in 10.5 (wiki "PAL video", scanline
+  timing): "VBlank is cleared on scanline 311" in the 2C07, with the flag set on 241. ("PPU frame
+  timing" itself lists PAL as a to-do.) The chart's "239-line picture" is a
+  display height, not a line the PPU skips: the wiki says PAL renders as NTSC does. **Gate:** Cycle tests: vblank set at its dot, a frame is 341 dots by the
+  region's line count (106,392 for PAL, the same each frame), and the skip's absence with rendering
+  on.
+- [x] **10.3 — CPU to PPU ratio:** `Console::run_dots` runs 3 or 4 dots per CPU cycle by a
+  remainder, 16 dots to 5 cycles. The wiki's CPU/PPU alignment for PAL is recorded, and the sample
+  position of the interrupt poll (Open decisions) is kept as for NTSC unless the wiki says otherwise.
+  **Gate:** Tests that 5 cycles run 16 dots and which cycles run 4; OAM DMA, DMC DMA and NMI timing
+  tests repeated for PAL with their expected cycle counts. Done (2026-12-25): the wiki ("Cycle
+  reference chart", "PPU") gives 3.2 dots a cycle, 5 master clocks to a dot and 16 to a CPU cycle;
+  it does not say which of five cycles has the fourth dot, so it is the fifth from power-on (the
+  alignment is a choice, like the NTSC one), kept as a count of fifths of a dot in `Console`, which
+  a state now holds (format version 2). The poll position is as NTSC. Tests: the 3,3,3,3,4 pattern,
+  an OAM DMA holding 16:5 and the first NMI's cycle (25,692); the DMC DMA goes through the same
+  `run_dots` and has no PAL test of its own.
+- [x] **10.4 — APU:** The PAL noise period and DMC rate tables, the frame counter's step cycles and
+  the CPU clock the resampler uses. **Gate:** One test per table, an entry or step against the wiki,
+  and the sample count per frame at the region's frame rate. Done (2026-12-25, nesdev wiki "APU Noise",
+  "APU DMC", "APU Frame Counter", "Cycle reference chart"): noise periods `4 8 14 30 60 88 118 148
+  188 236 354 472 708 944 1890 3778`; DMC `398 354 316 298 276 236 210 198 176 148 132 118 98 78 66
+  50`; frame counter steps 4156, 8313, 12469, 16626 (flag, then quarter and half) and 16627 APU
+  cycles, 20782 and 20783 for the 5-step sequence, which as for NTSC are doubled, plus one for the
+  quarter and half clocks (8313, 16627, 24939, 33253; wrap 33254, as the wiki's "every 33254
+  CPU cycles"; 41565 and 41566); CPU clock 26.6017125 MHz / 16. The write delay of `$4017` (3 or 4
+  cycles) is taken as for NTSC: the wiki gives one figure. Not done: the 2A07's DMC DMA halting on
+  an instruction's first cycle (APU DMC page), which the wiki says avoids the controller-read
+  conflict; Dendy would use the NTSC tables. The DMC's pitch notes the table's `$4` and `$C`
+  entries as off their intended pitch; they are used as the wiki lists them.
+- [x] **10.5 — Palette:** The wiki's PAL color and emphasis bit differences (PLAN, 4.4 notes the
+  NTSC build does no PAL swap of the emphasis bits). If the wiki gives no generator for the 2C07, the
+  NTSC table is reused and the gap recorded here. **Gate:** Tests on the emphasis bit order and on
+  any entry the wiki gives.
+  Done (2026-12-25; wiki "PPU registers" PPUMASK, "Cycle reference chart", "PPU palettes", "PAL
+  video"): the emphasis bits are exchanged on PAL, as the mask's bit 5 is green and bit 6 is red
+  (the pixel keeps blue, green, red as bits 8-6 of its entry, so `rgb` is unchanged and the
+  exchange is in `Ppu::store_pixel`). The colors are not: `rgb` stays the NTSC table for every
+  region. The wiki gives the 2C07 only as a downloadable `2C07_wiki.pal` (made with `pally`,
+  `-ppu 2C07 -phd 4 --delay-line-filter`; not on this machine, and downloading needs the user's
+  permission) and as prose: the burst is at phase `$x7` instead of `$x8`, a hue shift of 15 degrees
+  against the 2C02's "-15" on one page and "15" on another, with no sign given for this decoder's
+  angle; and PAL's line-by-line V inversion with a delay line, which loses saturation. Applying a
+  guessed rotation would be inventing it, so the gap stays: PAL colors are the NTSC profile's. To
+  close it: the file or the `pally` source, then a decoder step and a test against its entries.
+  Not done either: PAL's black border (the top line and 2 pixels each side, which `frame()` does
+  not have) and the 2C07's forced OAM refresh from 24 lines after vblank (PPU registers, OAMDATA).
+- **10.6 — Loader and frontends:** Split in two, as the pieces are different reviews.
+  - [x] **10.6.1 — Loader and state:** `parse_ines` reads the NES 2.0 timing field (byte 12, bits
+    0-1: 0 RP2C02, 1 RP2C07, 2 multiple-region, 3 UA6538 "Dendy"; the wiki's NES 2.0 page) into
+    `Cartridge::timing`; iNES 1 has no field and is NTSC. `region_of(Timing)` is the console's
+    region for it: NTSC and PAL as themselves, "multiple" as NTSC (the page says such a game runs as
+    intended on either, and the caller may choose PAL), and none for Dendy, which the console does
+    not have (3 dots a cycle, a 15 divider and 51 post-render lines, per the Cycle reference
+    chart): a frontend must say so or take an explicit region, not run it silently as NTSC. A state
+    file now records the region first, and a console of the other region refuses it and is left as
+    it was (format version 3). **Gate:** Header tests per timing value, the mapping, and the state
+    refused across regions.
+  - [x] **10.6.2 — Frontends:** `qnes_dump` and `qnes` take a region option (`--region`, default from
+    the cartridge's timing); the window paces by the region's frame rate (50.0070 Hz for PAL, by
+    the Cycle reference chart) and the audio and state slots follow, and it shows the region; a
+    Dendy ROM without an explicit region is refused with a message. **Gate:** The dump of a PAL
+    console is a 312-line frame's picture; the window shows the region and its rate.
+    Done (2026-12-25): `qnes_dump --region ntsc|pal` (default from the header, Dendy refused without
+    one, the region printed) and Machine > Region in the window (Automatic, NTSC, PAL; kept in the
+    settings; a change builds the open game again). The window's frame rate is 60.0988 or 50.0070
+    Hz by region (the chart's 1,662,607 / 33,247.5), the sound and the state slots follow the
+    console, and the status bar's idle text ends with the region. The window has no command-line
+    region option (the menu is its option). Checked: `qnes_dump` by hand on made-up 16 KB ROMs (PAL,
+    NTSC, iNES, multiple and Dendy headers; a PAL ROM with mask `$40` gives the NTSC `$20` ROM's
+    picture); the window was built and started with a PAL ROM and ran 6 seconds without output, but
+    its picture, the pacing, the menu and the region switch were not looked at or timed.
+- [ ] **10.7 — PAL test ROMs:** The PAL builds of blargg's APU and timing tests, if any exist, run
+  under `qnes_blargg` through a `QNES_*_DIR` cache path, skipped when empty. Downloading a ROM needs
+  the user's permission (name, source, size). **Gate:** Those that apply pass; a failure is recorded
+  under Open decisions, not tuned around.
+  Run (2026-12-25, with the user's permission; blargg's `pal_apu_tests` from
+  github.com/christopherpow/nes-test-roms, the ten `.nes` files of 16,400 bytes and `readme.txt` of
+  5,557, now in `../nes-test-roms/pal_apu_tests/`, outside the repository): as a PAL console
+  (`qnes_dump --region pal`, 600 frames, the screen read as a picture) 01.len_ctr, 02.len_table,
+  03.irq_flag, 04.clock_jitter (also its jitter checks), 05.len_timing_mode0, 06.len_timing_mode1,
+  07.irq_flag_timing and 08.irq_timing PASS. **10.len_halt_timing fails #3** ("length should be
+  clocked when halted at 16629") and **11.len_reload_timing fails #4** ("reload during length clock
+  when ctr = 0 should work normally"). Not tuned around. **Cause found, not fixed:** a `$4000`-`$400F` write
+  (halt, bit 5 of register 0, or the length load, register 3) that lands in the same cycle as a
+  half-frame clock must take effect *after* the clock, and a load there is ignored if the clock
+  changed the counter (the ROMs' readme and `11.len_reload_timing`). Here the bus write runs before
+  the APU's tick, so it lands before the clock: the halt stops the clock (10 #3), and a load of 2 is
+  then clocked to 1 (11 #4). A trace of both ROMs shows the writes at frame cycle 16626, one before
+  the step at 16627. A scratch copy (not in the repository) that defers such a write to after the
+  tick's clock, and ignores a load when that clock decremented the counter, passes both ROMs, keeps
+  01, 04, 05 and 06 byte-identical and the 406 unit tests green. The same order is in the NTSC
+  path, so it is not PAL-specific; the NTSC builds (`apu_test`, not local) would confirm. A fix
+  wants its own step and cycle tests. **The gate is not
+  met** (8 of 10 pass), and the runner cannot run these ROMs: they report on the screen and by
+  beeps, not at `$6000`, so `qnes_blargg` ends them with "no result" (exit 3) after a minute of
+  console time and `QNES_BLARGG_PAL_DIR` would register 10 failing tests. Reading the result needs
+  the runner to read the screen (the picture's text), which is not written.
+- [ ] **10.8 — Length writes in a half-frame clock's cycle:** A write to a channel's first register
+  (the halt flag) or its fourth (the length load) in `$4000`-`$400F`, in the cycle in which the frame
+  counter clocks the length counters, takes effect after the clock, and a load there is ignored if
+  the clock changed the counter. Region-independent (see 10.7's note: the cause, the trace and a
+  scratch prototype). Settle first where the order lives: a deferral inside `Apu` (as the prototype
+  does: the write is held until after the tick's frame-counter step) or the APU's tick ahead of the
+  bus access for that one case; choose the one that leaves `Console::run_dots`' order (CPU access,
+  dots, APU) unchanged, and wire it as the one place, not a special case per channel. Covers the
+  pulse, triangle and noise channels (the DMC has no length counter) and both frame-counter modes;
+  the reset-time clock in mode 1 (`$4017` bit 7) is a cycle of its own and is left as it is unless a
+  test shows otherwise. A save state taken in that cycle must keep the held write (state version 4).
+  **Gate:** cycle tests in `test_apu.cpp` for NTSC and PAL, each channel's halt (held one cycle before
+  the clock still clocks; one cycle after does not) and load (in the clock's cycle with a nonzero
+  counter is ignored, with zero is taken; one cycle either side is normal); a state round trip with
+  the write held; `10.len_halt_timing` and `11.len_reload_timing` pass as PAL by `qnes_dump`, and
+  01, 04, 05, 06 stay as before; the full suite and the NTSC ROM suites (`blargg_*`, nestest) still
+  pass. If an NTSC `apu_test` is fetched (needs permission) it is run and its result recorded.
+
+Each sub-step also updates `ONBOARDING.md`.
 
 ## Open decisions
 
@@ -413,8 +552,7 @@ the rest; the numbers stay as they are.
   submapper and both ROM size forms. The page gives no rule for telling a damaged NES 2.0 header from
   an iNES one by file size, so a header with the marker is read as NES 2.0 and a short file is
   `truncated`. Not read: PRG RAM/NVRAM and CHR RAM/NVRAM sizes (boards keep their fixed 8 KB; a
-  battery flag still means the PRG RAM is saved), timing (a PAL or Dendy ROM runs as NTSC, as with
-  any ROM here), console type (Vs., PlayChoice), misc ROMs and the default expansion device. PAL
-  itself: after step 9.
+  battery flag still means the PRG RAM is saved), console type (Vs., PlayChoice), misc ROMs and the default expansion device. Timing is read
+  since step 10.6.1 (a Dendy ROM has no region to run in).
 - Pacing: the window runs the emulation from the UI timer and the audio thread only drains a ring
   (frontend audio, above); pacing by the audio clock, or vsync, is not done.

@@ -2,6 +2,7 @@
 #include <ppu.h>
 
 #include <cstdint>
+#include <memory>
 
 #include "test_common.h"
 #include "test_ppu.h"
@@ -122,6 +123,57 @@ TEST(the_skip_sees_a_rendering_switch_three_dots_late) {
     CHECK(!skipped_with_switch(0x10, 0x00, 337));
     CHECK(skipped_with_switch(0x10, 0x00, 338));
     CHECK(!skipped_with_switch(0x00, 0x08, 340));  // switched on once the dot would have run
+    return true;
+}
+
+constexpr std::uint64_t pal_frame = 341 * 312;  // 106392, the Cycle reference chart's figure
+
+/* A PAL PPU on a cartridge-less board (the PPU's own default is private). */
+struct PalRig {
+    std::unique_ptr<qnes::Mapper> mapper = board({0xEA});
+    Ppu ppu{*mapper, qnes::Region::pal};
+};
+
+/* A PAL frame is 312 lines, with vblank set at (241,1) as on NTSC and cleared 70 lines later at the
+ * start of the pre-render line, 311. */
+TEST(a_pal_frame_is_312_lines_with_vblank_70_lines_long) {
+    PalRig rig;
+    const Trace trace = run(rig.ppu, 3 * pal_frame);
+
+    CHECK(rig.ppu.frame_lines() == 312 && Ppu(*rig.mapper).frame_lines() == 262);
+    CHECK(trace.wraps.size() == 3);
+    for (std::size_t i = 0; i < trace.wraps.size(); ++i) {
+        CHECK(trace.wraps[i].dots == (i + 1) * pal_frame);
+    }
+    CHECK(trace.rises.size() == 3 && trace.falls.size() == 3);
+    CHECK(trace.rises[0].scanline == 241 && trace.rises[0].dot == 1);
+    CHECK(trace.falls[0].scanline == 311 && trace.falls[0].dot == 1);
+    CHECK(trace.falls[0].dots - trace.rises[0].dots == 70 * 341);
+    CHECK(trace.rises[1].dots - trace.rises[0].dots == pal_frame);
+    return true;
+}
+
+/* PAL has no skipped dot: with rendering on, no frame is short and (339,311) is followed by (340,311). */
+TEST(a_pal_frame_has_no_skipped_dot_with_rendering_on) {
+    PalRig rig;
+
+    rig.ppu.write_register(1, 0x18);
+    const Trace trace = run(rig.ppu, 4 * pal_frame);
+
+    CHECK(trace.wraps.size() == 4);
+    for (std::size_t i = 0; i < trace.wraps.size(); ++i) {
+        CHECK(trace.wraps[i].dots == (i + 1) * pal_frame);
+    }
+
+    PalRig next;
+
+    next.ppu.write_register(1, 0x18);
+    for (std::uint64_t i = 0; i < 2 * pal_frame - 2; ++i) {  // the second, odd, frame's last dots
+        next.ppu.tick();
+    }
+    CHECK(next.ppu.scanline() == 311 && next.ppu.dot() == 339);
+    next.ppu.tick();
+    CHECK(next.ppu.scanline() == 311 && next.ppu.dot() == 340);
     return true;
 }
 

@@ -17,18 +17,17 @@ namespace qnes {
 class StateIo;
 
 /*
- * The NTSC console: the cartridge, the PPU, the CPU's bus and the CPU, advanced by one master
- * clock. A CPU cycle is the unit of time, and the PPU runs three dots for each: the master clock
- * is divided by 12 for the CPU and by 4 for the PPU
+ * The console (NTSC unless given a region): the cartridge, the PPU, the CPU's bus and the CPU,
+ * advanced by one master clock. A CPU cycle is the unit of time, and the PPU runs three dots for
+ * each on NTSC (the master clock is divided by 12 for the CPU and by 4 for the PPU) and 3.2 on PAL
+ * (by 16 and by 5): 16 dots to every 5 cycles, three dots in four of them and four in the fifth
  * (https://www.nesdev.org/wiki/Cycle_reference_chart). Components are never run ahead of it. A new
  * console has had its power-on reset scheduled, so it starts at the reset vector.
  */
 class Console {
 public:
-    static constexpr unsigned dots_per_cpu_cycle = 3;
-
     /* The console owns the cartridge; mapper must not be null. */
-    explicit Console(std::unique_ptr<Mapper> mapper);
+    explicit Console(std::unique_ptr<Mapper> mapper, Region region = Region::ntsc);
     Console(const Console&) = delete;
     Console& operator=(const Console&) = delete;
 
@@ -52,7 +51,8 @@ public:
     void add_irq_source(const IrqSource& source) { irq_sources_.push_back(&source); }
 
     /*
-     * Runs one CPU cycle, in which the CPU's bus access is followed by the three PPU dots. A write
+     * Runs one CPU cycle, in which the CPU's bus access is followed by its PPU dots (three, or on
+     * PAL three or four). A write
      * to $4014 starts an OAM DMA (https://www.nesdev.org/wiki/DMA): the cycles after it are held
      * reads, in which the DMA runs in the CPU's place and the dots still run, and the Tick says
      * `held`. So are the cycles of a DMC DMA, which fetches the next sample byte when the APU asks
@@ -87,6 +87,8 @@ public:
     /* The PPU dots run so far, from power-on. */
     std::uint64_t ppu_dots() const { return ppu_.dots(); }
 
+    Region region() const { return ppu_.region(); }
+
     /* The CPU; its bus is the console's, which runs the PPU with each access. */
     auto& cpu() { return cpu_; }
     CpuBus& bus() { return bus_; }
@@ -107,7 +109,7 @@ public:
 
 private:
     /*
-     * The CPU's bus: the memory map, with the cycle's three PPU dots run after each access and the
+     * The CPU's bus: the memory map, with the cycle's PPU dots run after each access and the
      * NMI pin handed to the CPU after each dot. The CPU polls its interrupt lines at the end of the
      * cycle, so it sees the pin as the cycle's own dots left it.
      */
@@ -174,6 +176,10 @@ private:
     std::vector<const IrqSource*> irq_sources_;
     bool irq_before_ = false;  // the sources' OR as of the end of the previous cycle
     bool nmi_pin_ = false;     // the level the CPU's NMI line was last given, as it holds it
+    /* The dots a CPU cycle runs, in fifths of a dot: 15 for NTSC (3), 16 for PAL (3.2). A cycle adds
+     * them to `dot_fifths_left_`, runs the whole dots in it and keeps the rest. */
+    unsigned dot_fifths_per_cycle_ = 15;
+    unsigned dot_fifths_left_ = 0;
 
     /* The DMC's DMA: waiting to be started, holding the CPU, queued behind a running OAM DMA, or
      * done and waiting for the CPU to be let go. */

@@ -502,7 +502,7 @@ TEST(a_refused_state_leaves_the_console_as_it_was) {
     bad[0] = 'X';
     CHECK(!console.load_state(bad));
     bad = before;
-    bad[4] = 2;  // another version
+    bad[4] = 99;  // another version
     CHECK(!console.load_state(bad));
     bad = before;
     bad.pop_back();
@@ -514,6 +514,28 @@ TEST(a_refused_state_leaves_the_console_as_it_was) {
     bad[bad.size() / 2] ^= 0x10;  // the CRC sees it
     CHECK(!console.load_state(bad));
     CHECK(console.save_state() == before);
+    return true;
+}
+
+/* A state of a PAL console is not an NTSC one's: the clock ratio and the tables differ, so the file
+ * records the region and a console of the other refuses it, leaving itself as it was. */
+TEST(a_state_of_another_region_is_refused_and_undone) {
+    Console ntsc(board({0xEA}));
+    Console pal(board({0xEA}), qnes::Region::pal);
+
+    for (int i = 0; i < 100; ++i) {
+        (void)ntsc.tick();
+        (void)pal.tick();
+    }
+    const auto ntsc_state = ntsc.save_state();
+    const auto pal_state = pal.save_state();
+    const auto before = ntsc.save_state();
+
+    CHECK(!ntsc.load_state(pal_state));
+    CHECK(ntsc.save_state() == before);
+    CHECK(!pal.load_state(ntsc_state));
+    CHECK(pal.load_state(pal_state));
+    CHECK(ntsc.load_state(ntsc_state));
     return true;
 }
 

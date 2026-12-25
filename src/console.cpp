@@ -18,12 +18,15 @@ std::unique_ptr<Mapper> non_null(std::unique_ptr<Mapper> mapper) {
 
 }  // namespace
 
-Console::Console(std::unique_ptr<Mapper> mapper)
+Console::Console(std::unique_ptr<Mapper> mapper, Region region)
     : mapper_(non_null(std::move(mapper))),
-      ppu_(*mapper_),
-      bus_(*mapper_, ppu_),
+      ppu_(*mapper_, region),
+      bus_(*mapper_, ppu_, region),
       cycle_bus_(*this),
       cpu_(cycle_bus_, ricoh_2a03_config()) {
+    if (region == Region::pal) {
+        dot_fifths_per_cycle_ = 16;
+    }
     add_irq_source(*mapper_);
     add_irq_source(bus_.apu());
     cpu_.reset();  // power-on is a reset
@@ -159,14 +162,24 @@ void Console::run_frame() {
 
 void Console::run_dots() {
     /*
-     * The CPU's access comes first, then the cycle's three dots, then the CPU polls for interrupts.
+     * The CPU's access comes first, then the cycle's dots, then the CPU polls for interrupts.
      * Where in the cycle the CPU samples the PPU is not documented (the wiki only says the
      * alignment is fixed per power-up and is one of three), so this is the choice the blargg
      * ppu_vbl_nmi tests allow: reads see the PPU as of the dots before the access, and the NMI poll
      * sees the pin after the dots of its own cycle. With the poll one cycle earlier,
      * 05-nmi_timing and 07-nmi_on_timing fail by 3 dots. This is the one place that decides it.
      */
-    for (unsigned i = 0; i < dots_per_cpu_cycle; ++i) {
+    /*
+     * PAL runs 3.2 dots a cycle, 16 to every 5 cycles (the wiki's Cycle reference chart; "PPU": the
+     * PPU divides the master clock by 5 and the CPU by 16). Which of the five cycles gets the
+     * fourth dot is the alignment of the CPU and PPU clocks, which the wiki does not give for PAL:
+     * here the fifth, counting from power-on, and a reset does not move it.
+     */
+    dot_fifths_left_ += dot_fifths_per_cycle_;
+    const unsigned dots = dot_fifths_left_ / 5;
+
+    dot_fifths_left_ %= 5;
+    for (unsigned i = 0; i < dots; ++i) {
         ppu_.tick();
         // The pin changes a few times a frame; the CPU keeps the level, so a repeat is a no-op.
         if (ppu_.nmi_line() != nmi_pin_) {
@@ -228,7 +241,11 @@ void state_cpu(StateIo& io, m6502_snapshot_t& s) {
 
 void Console::state(StateIo& io) {
     m6502_snapshot_t snapshot{};
+    Region saved = region();
 
+    /* A state is of one region's console: the dots a cycle runs and the APU's tables differ. */
+    io.choice(saved, Region::pal);
+    io.require(saved == region());
     if (io.saving()) {
         snapshot = cpu_.snapshot();
     }
@@ -242,6 +259,7 @@ void Console::state(StateIo& io) {
     }
     bus_.state(io);
     io.value(irq_before_);
+    io.bounded(dot_fifths_left_, 5U);
     io.choice(dma_, Dma::finished);
     io.value(dma_page_);
     io.value(dma_step_);

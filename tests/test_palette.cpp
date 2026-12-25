@@ -138,6 +138,32 @@ TEST(emphasis_bits_go_with_the_pixel_above_the_color) {
     return true;
 }
 
+/* PAL: the mask's bit 5 emphasizes green and bit 6 red; blue stays on bit 7. The entry is the same
+ * as NTSC's for the same color, so `rgb` needs no region. */
+std::uint16_t pal_backdrop_pixel(std::uint8_t mask, std::uint8_t color) {
+    auto nrom = board({});
+    qnes::Ppu ppu(*nrom, qnes::Region::pal);
+
+    set_address(ppu, 0x3F00);
+    ppu.write_register(7, color);
+    set_address(ppu, 0x0000);
+    ppu.write_register(1, mask);
+    run(ppu, qnes::Ppu::dots_per_line * 3);
+    return ppu.frame()[qnes::Ppu::frame_width + 5];
+}
+
+TEST(pal_exchanges_the_red_and_green_emphasis_bits) {
+    CHECK(pal_backdrop_pixel(0x20, 0x11) == (0x11 | 2 << 6));  // bit 5: green, entry bit 7
+    CHECK(pal_backdrop_pixel(0x40, 0x11) == (0x11 | 1 << 6));  // bit 6: red, entry bit 6
+    CHECK(pal_backdrop_pixel(0x80, 0x11) == (0x11 | 4 << 6));  // bit 7: blue, as on NTSC
+    CHECK(pal_backdrop_pixel(0x60, 0x11) == (0x11 | 3 << 6));  // both stay both
+    CHECK(pal_backdrop_pixel(0xE1, 0x2A) == (0x20 | 7 << 6));  // all three, with greyscale
+    CHECK(pal_backdrop_pixel(0x00, 0x11) == 0x11);
+    /* A PAL console's red emphasis (mask bit 6) is the same entry, so the same RGB, as NTSC's bit 5. */
+    CHECK(rgb(pal_backdrop_pixel(0x40, 0x2A)) == rgb(backdrop_pixel(0x20, 0x2A)));
+    return true;
+}
+
 TEST(copy_rgb_fills_the_callers_buffer_from_the_frame) {
     auto nrom = board({});
     qnes::Ppu ppu(*nrom);

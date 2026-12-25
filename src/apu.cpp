@@ -20,33 +20,48 @@ constexpr std::uint8_t duty_table[4][8] = {{0, 0, 0, 0, 0, 0, 0, 1},
 
 /*
  * The frame counter's steps in CPU cycles after its reset: the wiki's APU-cycle numbers doubled,
- * and one more for the quarter and half frame clocks, which it says come a cycle after their step.
- * 4-step: quarter at 7457, quarter and half at 14913, quarter at 22371, the interrupt flag at
- * 29828, 29829 (with the quarter and half) and 29830, where the count wraps. 5-step: the same
- * three, then quarter and half at 37281, wrapping at 37282, and no flag.
+ * and one more for the quarter and half frame clocks, which it says come a cycle after their step
+ * (https://www.nesdev.org/wiki/APU_Frame_Counter). The 4-step sequence has a quarter frame clock
+ * at `quarter_1`, quarter and half at `half_1`, quarter at `quarter_2`, the interrupt flag from
+ * `irq_first`, `four_step_clock` (with the quarter and half) and `four_step_wrap`, where the count
+ * wraps. The 5-step one has the same three, then quarter and half at `five_step_clock`, wrapping at
+ * `five_step_wrap`, and no flag.
  */
-constexpr std::uint32_t quarter_1 = 7457;
-constexpr std::uint32_t half_1 = 14913;
-constexpr std::uint32_t quarter_2 = 22371;
-constexpr std::uint32_t irq_first = 29828;
-constexpr std::uint32_t four_step_clock = 29829;
-constexpr std::uint32_t four_step_wrap = 29830;
-constexpr std::uint32_t five_step_clock = 37281;
-constexpr std::uint32_t five_step_wrap = 37282;
+struct FrameSteps {
+    std::uint32_t quarter_1, half_1, quarter_2, irq_first, four_step_clock, four_step_wrap,
+        five_step_clock, five_step_wrap;
+};
+
+/* NTSC: the wiki's 3728, 7456, 11185, 14914 (flag, then quarter and half) and 14915, and 18640 and
+ * 18641 for the 5-step sequence. */
+constexpr FrameSteps ntsc_steps{7457, 14913, 22371, 29828, 29829, 29830, 37281, 37282};
+/* PAL, from the wiki's 4156, 8313, 12469, 16626 and 16627 (and 20782, 20783 for the 5-step one);
+ * the flag is set every 33254 CPU cycles, as the wiki says. */
+constexpr FrameSteps pal_steps{8313, 16627, 24939, 33252, 33253, 33254, 41565, 41566};
+
+const FrameSteps& frame_steps(Region region) {
+    return region == Region::pal ? pal_steps : ntsc_steps;
+}
 
 /* The triangle's 32 steps: down from 15 to 0, then up again. */
 std::uint8_t triangle_level(unsigned step) {
     return static_cast<std::uint8_t>(step < 16 ? 15 - step : step - 16);
 }
 
-/* The noise timer's periods in CPU cycles, by the index in $400E's low nibble (NTSC; the wiki
- * notes 2046 instead of 4068 for the last on early RP2A03 revisions). */
-constexpr std::uint16_t noise_periods[16] = {4,   8,   16,  32,  64,  96,   128,  160,
-                                             202, 254, 380, 508, 762, 1016, 2034, 4068};
+/* The noise timer's periods in CPU cycles, by the index in $400E's low nibble (the wiki's APU
+ * Noise page; for NTSC it notes 2046 instead of 4068 for the last on early RP2A03 revisions). */
+constexpr std::uint16_t ntsc_noise_periods[16] = {4,   8,   16,  32,  64,  96,   128,  160,
+                                                  202, 254, 380, 508, 762, 1016, 2034, 4068};
+constexpr std::uint16_t pal_noise_periods[16] = {4,   8,   14,  30,  60,  88,   118,  148,
+                                                 188, 236, 354, 472, 708, 944,  1890, 3778};
 
-/* The DMC's periods in CPU cycles between output steps, by the rate index of $4010 (NTSC). */
-constexpr std::uint16_t dmc_periods[16] = {428, 380, 340, 320, 286, 254, 226, 214,
-                                           190, 160, 142, 128, 106, 84,  72,  54};
+/* The DMC's periods in CPU cycles between output steps, by the rate index of $4010 (the wiki's APU
+ * DMC page; it says the "Dendy" clones use the NTSC table, and that two of the 2A07's entries,
+ * $4 and $C, are off their intended pitch, which does not change what the chip does). */
+constexpr std::uint16_t ntsc_dmc_periods[16] = {428, 380, 340, 320, 286, 254, 226, 214,
+                                                190, 160, 142, 128, 106, 84,  72,  54};
+constexpr std::uint16_t pal_dmc_periods[16] = {398, 354, 316, 298, 276, 236, 210, 198,
+                                               176, 148, 132, 118, 98,  78,  66,  50};
 
 /* A load's halt comes on the third or fourth CPU cycle after the $4015 write (the wiki: the second
  * APU cycle after it); the Console picks the cycle of the right half-clock from this. */
@@ -224,7 +239,7 @@ void Noise::write(unsigned reg, std::uint8_t value) {
         break;
     case 2:
         short_mode_ = (value & 0x80U) != 0;
-        period_ = noise_periods[value & 0x0FU];
+        period_ = (region_ == Region::pal ? pal_noise_periods : ntsc_noise_periods)[value & 0x0FU];
         break;
     case 3:
         length_.load(value >> 3);
@@ -254,12 +269,15 @@ std::uint8_t Noise::output() const {
     return constant_volume_ ? volume_ : envelope_.decay();
 }
 
+Dmc::Dmc(Region region)
+    : region_(region), period_((region == Region::pal ? pal_dmc_periods : ntsc_dmc_periods)[0]) {}
+
 void Dmc::write(unsigned reg, std::uint8_t value) {
     switch (reg) {
     case 0:
         irq_enabled_ = (value & 0x80U) != 0;
         loop_ = (value & 0x40U) != 0;
-        period_ = dmc_periods[value & 0x0FU];
+        period_ = (region_ == Region::pal ? pal_dmc_periods : ntsc_dmc_periods)[value & 0x0FU];
         if (!irq_enabled_) {
             irq_ = false;
         }
@@ -389,7 +407,7 @@ void Resampler::add(float value) {
 
 void Apu::set_sample_rate(unsigned sample_hz) {
     sample_hz_ = sample_hz;
-    resampler_.set_rate(cpu_hz, sample_hz);
+    resampler_.set_rate(clock_hz(), sample_hz);
     filter_.set_rate(sample_hz);
 }
 
@@ -517,33 +535,30 @@ void Apu::clock_half_frame() {
 }
 
 void Apu::step_frame_counter() {
+    const FrameSteps& steps = frame_steps(region_);
+
     ++frame_cycle_;
-    switch (frame_cycle_) {
-    case quarter_1:
-    case quarter_2:
+    if (frame_cycle_ == steps.quarter_1 || frame_cycle_ == steps.quarter_2) {
         clock_quarter_frame();
-        break;
-    case half_1:
+    } else if (frame_cycle_ == steps.half_1) {
         clock_quarter_frame();
         clock_half_frame();
-        break;
-    default:
-        break;
     }
     if (!five_step_) {
-        if (frame_cycle_ >= irq_first && frame_cycle_ <= four_step_wrap && !irq_inhibit_) {
+        if (frame_cycle_ >= steps.irq_first && frame_cycle_ <= steps.four_step_wrap &&
+            !irq_inhibit_) {
             frame_irq_ = true;
         }
-        if (frame_cycle_ == four_step_clock) {
+        if (frame_cycle_ == steps.four_step_clock) {
             clock_quarter_frame();
             clock_half_frame();
-        } else if (frame_cycle_ == four_step_wrap) {
+        } else if (frame_cycle_ == steps.four_step_wrap) {
             frame_cycle_ = 0;
         }
-    } else if (frame_cycle_ == five_step_clock) {
+    } else if (frame_cycle_ == steps.five_step_clock) {
         clock_quarter_frame();
         clock_half_frame();
-    } else if (frame_cycle_ == five_step_wrap) {
+    } else if (frame_cycle_ == steps.five_step_wrap) {
         frame_cycle_ = 0;
     }
 }

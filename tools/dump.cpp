@@ -2,9 +2,11 @@
  * Runs a ROM for some frames and writes the last one as a binary PPM (P6), the first way to see
  * what the emulator draws.
  *
- *     qnes_dump rom.nes frames out.ppm
+ *     qnes_dump [--region ntsc|pal] rom.nes frames out.ppm
  *
- * A frame ends as the beam reaches line 240 (`Console::run_frame`). Exit status: 0 on success, 2 on bad input.
+ * A frame ends as the beam reaches line 240 (`Console::run_frame`). The region is the one the ROM's
+ * NES 2.0 header names (NTSC for an iNES one, and for "multiple"), unless given; a ROM of Dendy
+ * timing needs one. It is printed to the standard output. Exit status: 0 on success, 2 on bad input.
  */
 #include <console.h>
 #include <ines.h>
@@ -13,13 +15,29 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <vector>
 
 int main(int argc, char** argv) {
+    std::optional<qnes::Region> requested;
+
+    if (argc == 6 && std::strcmp(argv[1], "--region") == 0) {
+        if (std::strcmp(argv[2], "ntsc") == 0) {
+            requested = qnes::Region::ntsc;
+        } else if (std::strcmp(argv[2], "pal") == 0) {
+            requested = qnes::Region::pal;
+        } else {
+            std::fputs("the region is ntsc or pal\n", stderr);
+            return 2;
+        }
+        argc -= 2;
+        argv += 2;
+    }
     if (argc != 4) {
-        std::fputs("usage: qnes_dump rom.nes frames out.ppm\n", stderr);
+        std::fputs("usage: qnes_dump [--region ntsc|pal] rom.nes frames out.ppm\n", stderr);
         return 2;
     }
     char* end = nullptr;
@@ -38,6 +56,14 @@ int main(int argc, char** argv) {
         std::fputs("cannot read the ROM as an iNES image\n", stderr);
         return 2;
     }
+    const std::optional<qnes::Region> region =
+        requested.has_value() ? requested : qnes::region_of(cart.timing);
+
+    if (!region) {
+        std::fputs("the ROM has Dendy timing, which this does not run: give --region ntsc or pal\n",
+                   stderr);
+        return 2;
+    }
     const unsigned mapper = cart.mapper;
     auto board = qnes::make_mapper(std::move(cart));
 
@@ -47,7 +73,9 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    qnes::Console console(std::move(board));
+    qnes::Console console(std::move(board), *region);
+
+    std::printf("region %s\n", *region == qnes::Region::pal ? "pal" : "ntsc");
 
     for (unsigned long done = 0; done < frames; ++done) {
         console.run_frame();

@@ -2,6 +2,7 @@
 #define APU_H
 
 #include <irq_source.h>
+#include <region.h>
 
 #include <array>
 #include <cstdint>
@@ -148,6 +149,8 @@ private:
  */
 class Noise {
 public:
+    explicit Noise(Region region = Region::ntsc) : region_(region) {}
+
     /* A write to the channel's register reg (0-3; 1 is unused). */
     void write(unsigned reg, std::uint8_t value);
     void set_enabled(bool enabled) { length_.set_enabled(enabled); }
@@ -167,6 +170,7 @@ public:
     void state(StateIo& io);
 
 private:
+    Region region_;
     bool halt_ = false;  // also the envelope's loop flag
     bool constant_volume_ = false;
     std::uint8_t volume_ = 0;
@@ -187,6 +191,8 @@ private:
  */
 class Dmc {
 public:
+    explicit Dmc(Region region = Region::ntsc);
+
     /* Why a fetch is wanted: a load follows a $4015 write that starts a sample, a reload is the
      * output unit having emptied the buffer. They are halted on different halves of the APU
      * clock, and so differ in length by a cycle. */
@@ -220,10 +226,11 @@ private:
     void restart();
     void clock_output();
 
+    Region region_;
     bool irq_enabled_ = false;
     bool irq_ = false;
     bool loop_ = false;
-    std::uint16_t period_ = 428;  // CPU cycles per output step
+    std::uint16_t period_;  // CPU cycles per output step; the table's first entry at power-on
     std::uint16_t timer_ = 0;
 
     std::uint8_t address_register_ = 0;
@@ -298,6 +305,11 @@ public:
     static constexpr std::uint16_t status_register = 0x4015;
     static constexpr std::uint16_t frame_counter_register = 0x4017;
 
+    explicit Apu(Region region = Region::ntsc)
+        : region_(region), noise_(region), dmc_(region) {}
+
+    Region region() const { return region_; }
+
     /* A write to $4000-$4013, $4015 or $4017. */
     void write(std::uint16_t address, std::uint8_t value);
 
@@ -311,8 +323,12 @@ public:
     /* Runs one CPU cycle. */
     void tick();
 
-    /* The NTSC CPU's clock in Hz. */
+    /* The NTSC CPU's clock in Hz, and the PAL one's: 26.6017125 MHz by the wiki's definition,
+     * divided by 16 (https://www.nesdev.org/wiki/Cycle_reference_chart). */
     static constexpr double cpu_hz = 39375000.0 / 22.0;
+    static constexpr double pal_cpu_hz = 26601712.5 / 16.0;
+    /* This APU's CPU clock in Hz, which the resampler runs from. */
+    double clock_hz() const { return region_ == Region::pal ? pal_cpu_hz : cpu_hz; }
 
     /*
      * The mixer's output for channel levels (pulse 0-15 each, triangle and noise 0-15, DMC 0-127),
@@ -348,6 +364,7 @@ private:
     void clock_half_frame();
     void step_frame_counter();
 
+    Region region_;
     std::array<Pulse, 2> pulse_{Pulse(true), Pulse(false)};
     Triangle triangle_;
     Noise noise_;

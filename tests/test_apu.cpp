@@ -215,6 +215,64 @@ TEST(a_4017_write_with_bit_7_clocks_both_units_at_the_reset) {
 
 /* The pulse channels */
 
+/* PAL: the wiki's APU Frame Counter steps (4156, 8313, 12469, 16626 and 16627 APU cycles) in CPU cycles. */
+TEST(pal_four_step_quarter_and_half_clocks_fall_at_8313_16627_24939_and_33253) {
+    Apu apu(qnes::Region::pal);
+
+    start_pulse_1(apu);
+    tick(apu, 8312);
+    CHECK(apu.pulse(0).envelope_decay() == 0 && apu.pulse(0).length_counter() == 254);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).envelope_decay() == 15 && apu.pulse(0).length_counter() == 254);  // quarter
+    tick(apu, 16627 - 8313 - 1);
+    CHECK(apu.pulse(0).envelope_decay() == 15);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).envelope_decay() == 14 && apu.pulse(0).length_counter() == 253);  // both
+    tick(apu, 24939 - 16627 - 1);
+    CHECK(apu.pulse(0).envelope_decay() == 14);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).envelope_decay() == 13 && apu.pulse(0).length_counter() == 253);  // quarter
+    tick(apu, 33253 - 24939 - 1);
+    CHECK(apu.pulse(0).envelope_decay() == 13);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).envelope_decay() == 12 && apu.pulse(0).length_counter() == 252);  // both
+    return true;
+}
+
+/* The flag from 33252, and the sequence wraps at 33254: the wiki's "every 33254 CPU cycles". */
+TEST(the_pal_frame_interrupt_flag_is_set_at_33252_and_the_sequence_is_33254_cycles) {
+    Apu apu(qnes::Region::pal);
+
+    tick(apu, 33251);
+    CHECK(!apu.irq_asserted());
+    tick(apu, 1);
+    CHECK(apu.irq_asserted());
+    tick(apu, 2);
+    CHECK(apu.frame_cycle() == 0);
+    tick(apu, 33254);
+    CHECK(apu.frame_cycle() == 0);
+    return true;
+}
+
+TEST(the_pal_five_step_sequence_clocks_at_41565_and_wraps_at_41566_with_no_flag) {
+    Apu apu(qnes::Region::pal);
+
+    start_pulse_1(apu);
+    apu.write(0x4017, 0x80);
+    tick(apu, 3);  // the write's delay, and the clocks it makes at once
+    CHECK(apu.pulse(0).length_counter() == 253);
+    tick(apu, 33253);  // where the 4-step mode would clock: the first two half clocks come at 16627
+    CHECK(apu.pulse(0).length_counter() == 252 && !apu.irq_asserted());
+    tick(apu, 41565 - 33253 - 1);
+    CHECK(apu.pulse(0).length_counter() == 252);
+    tick(apu, 1);
+    CHECK(apu.pulse(0).length_counter() == 251);
+    CHECK(apu.frame_cycle() == 41565);
+    tick(apu, 1);
+    CHECK(apu.frame_cycle() == 0 && !apu.irq_asserted());
+    return true;
+}
+
 TEST(the_length_table_has_the_wikis_32_entries) {
     const std::uint8_t expected[32] = {10, 254, 20, 2,  40, 4,  80, 6,  160, 8,  60,
                                        10, 14,  12, 26, 14, 12, 16, 24, 18,  48, 20,
@@ -787,6 +845,27 @@ TEST(the_noise_period_table_gives_the_cycles_between_shifts) {
         CHECK(apu.noise().shift_register() != 1);
         const unsigned after_first = apu.noise().shift_register();
 
+        tick(apu, periods[index] - 1);
+        CHECK(apu.noise().shift_register() == after_first);
+        tick(apu, 1);
+        CHECK(apu.noise().shift_register() != after_first);
+    }
+    return true;
+}
+
+/* The wiki's PAL column of the APU Noise table. */
+TEST(the_pal_noise_period_table_gives_the_cycles_between_shifts) {
+    const unsigned periods[16] = {4,   8,   14,  30,  60,  88,   118,  148,
+                                  188, 236, 354, 472, 708, 944,  1890, 3778};
+
+    for (unsigned index = 0; index < 16; ++index) {
+        Apu apu(qnes::Region::pal);
+
+        apu.write(0x400E, static_cast<std::uint8_t>(index));
+        tick(apu, 1);
+        const unsigned after_first = apu.noise().shift_register();
+
+        CHECK(after_first != 1);
         tick(apu, periods[index] - 1);
         CHECK(apu.noise().shift_register() == after_first);
         tick(apu, 1);

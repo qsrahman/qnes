@@ -9,7 +9,7 @@ namespace qnes {
 
 namespace {
 
-constexpr std::uint32_t format_version = 1;
+constexpr std::uint32_t format_version = 3;
 constexpr std::array<std::uint8_t, 4> magic = {'Q', 'N', 'S', 'T'};
 constexpr std::size_t header_size = 16;  // magic, version, payload length, payload CRC-32
 

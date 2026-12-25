@@ -246,6 +246,48 @@ TEST(an_nes_2_0_size_has_a_high_nibble_of_units) {
     return true;
 }
 
+/* Byte 12's low two bits are the timing of an NES 2.0 header: the wiki's 0 to 3. */
+TEST(an_nes_2_0_header_gives_the_timing_from_byte_12) {
+    const qnes::Timing expected[4] = {qnes::Timing::ntsc, qnes::Timing::pal, qnes::Timing::multiple,
+                                      qnes::Timing::dendy};
+
+    for (std::uint8_t value = 0; value < 4; ++value) {
+        Cartridge cart;
+        ImageSpec spec;
+
+        spec.prg_units = 1;
+        spec.flags7 = 0x08;
+        spec.tail = {static_cast<std::uint8_t>(value | 0xFCU), 0, 0, 0};  // the other bits are not timing
+        CHECK(parse_ines(build(spec), cart) == InesError::ok);
+        CHECK(cart.timing == expected[value]);
+    }
+    return true;
+}
+
+/* iNES has no such field, and the bytes at 12 of an old header may hold anything: NTSC. */
+TEST(an_ines_header_is_ntsc_whatever_byte_12_holds) {
+    Cartridge cart;
+    ImageSpec spec;
+
+    spec.prg_units = 1;
+    spec.tail = {1, 0, 0, 0};
+    CHECK(parse_ines(build(spec), cart) == InesError::ok);
+    CHECK(cart.timing == qnes::Timing::ntsc);
+    return true;
+}
+
+/* NTSC and PAL run as themselves, "multiple" as NTSC, and Dendy has no region to run in. */
+TEST(a_timing_maps_to_the_region_the_console_has_for_it) {
+    using qnes::Region;
+    using qnes::Timing;
+
+    CHECK(qnes::region_of(Timing::ntsc) == Region::ntsc);
+    CHECK(qnes::region_of(Timing::pal) == Region::pal);
+    CHECK(qnes::region_of(Timing::multiple) == Region::ntsc);
+    CHECK(!qnes::region_of(Timing::dendy).has_value());
+    return true;
+}
+
 TEST(bad_images_are_rejected) {
     ImageSpec spec;
     spec.prg_units = 2;

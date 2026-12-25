@@ -2,6 +2,7 @@
 #define PPU_H
 
 #include <mapper.h>
+#include <region.h>
 
 #include <array>
 #include <cstddef>
@@ -12,7 +13,7 @@ namespace qnes {
 class StateIo;
 
 /*
- * The NTSC 2C02 so far: where the beam is, the odd-frame skipped dot, the vblank flag, the NMI pin,
+ * The 2C02 (and the PAL 2C07, which differs in its line count and has no skipped dot) so far: where the beam is, the odd-frame skipped dot, the vblank flag, the NMI pin,
  * the registers $2000-$2007, the OAM and address space behind them, and the background: the tile
  * fetches, the shifters and the steps of v (https://www.nesdev.org/wiki/PPU_rendering), and the
  * sprites: the evaluation of OAM into the secondary OAM on dots 65-256, the pattern fetches on
@@ -29,9 +30,21 @@ class StateIo;
 class Ppu {
 public:
     static constexpr unsigned dots_per_line = 341;
+    /* The NTSC frame's lines and its pre-render line; `frame_lines()` and the region give the
+     * console's own. */
     static constexpr unsigned lines_per_frame = 262;
     static constexpr unsigned vblank_line = 241;
     static constexpr unsigned pre_render_line = 261;
+    /*
+     * The PAL frame: the same 240 visible lines, one post-render line and the vblank flag set at
+     * line 241 as on NTSC, but 70 vblank lines instead of 20, so 312 lines and the pre-render line
+     * is 311; 341 * 312 = 106,392 dots, with no skipped dot on odd frames. The wiki's Cycle
+     * reference chart gives the totals and "PPU rendering" the 70 lines
+     * (https://www.nesdev.org/wiki/Cycle_reference_chart). That the flag falls at the start of
+     * the pre-render line, as on NTSC, is not confirmed for PAL: "PPU frame timing" lists it as a
+     * to-do.
+     */
+    static constexpr unsigned pal_lines_per_frame = 312;
     static constexpr unsigned nmi_rise_delay = 2;
     /* How many dots after a $2001 write the odd-frame skip sees the new mask. */
     static constexpr unsigned skip_mask_lag = 3;
@@ -43,7 +56,12 @@ public:
 
     /* The cartridge answers the pattern tables at $0000-$1FFF; it must outlive the PPU. A PPU
      * built without one has none: reads there are 0 and writes are lost. */
-    explicit Ppu(Mapper& mapper = no_cartridge()) : mapper_(&mapper) {}
+    explicit Ppu(Mapper& mapper = no_cartridge(), Region region = Region::ntsc)
+        : mapper_(&mapper), region_(region) {}
+
+    Region region() const { return region_; }
+    /* Lines in a frame: 262 for NTSC, 312 for PAL; the pre-render line is the last. */
+    unsigned frame_lines() const { return lines_per_frame_; }
 
     /* Runs one dot. */
     void tick();
@@ -91,8 +109,9 @@ public:
     /*
      * The picture so far, row by row: for each pixel drawn on its dot, so a line is complete after
      * dot 256 and the frame after line 239, the NES color (0-63, the palette's own number, ANDed
-     * with $30 if $2001 bit 0 was set) with the emphasis bits ($2001 bits 7-5) above it as bits
-     * 8-6, which is an entry of `rgb` (palette.h). Where the background is off the pixel is the
+     * with $30 if $2001 bit 0 was set) with the emphasis bits ($2001 bits 7-5: blue, green, red;
+     * on PAL red and green are bits 6 and 5, so they are exchanged) above it as bits 8-6 (blue,
+     * green, red), which is an entry of `rgb` (palette.h). Where the background is off the pixel is the
      * backdrop, palette entry 0.
      */
     const std::array<std::uint16_t, frame_width * frame_height>& frame() const { return frame_; }
@@ -146,7 +165,7 @@ private:
     /* Rendering is on and the beam is on a line that fetches (visible or pre-render), so the PPU
      * itself is using v and the OAM. */
     bool rendering_now() const {
-        return rendering_enabled() && (scanline_ < frame_height || scanline_ == pre_render_line);
+        return rendering_enabled() && (scanline_ < frame_height || scanline_ == pre_render_line_);
     }
     /* The mask as the odd-frame skip sees it: what it was skip_mask_lag dots ago. */
     std::uint8_t skip_mask() const {
@@ -158,6 +177,9 @@ private:
     static Mapper& no_cartridge();
 
     Mapper* mapper_;
+    Region region_;
+    unsigned lines_per_frame_ = region_ == Region::pal ? pal_lines_per_frame : lines_per_frame;
+    unsigned pre_render_line_ = lines_per_frame_ - 1;
     unsigned scanline_ = 0;
     unsigned dot_ = 0;
     std::uint64_t dots_ = 0;

@@ -21,7 +21,7 @@ ctest --test-dir build
 The mos65xx checkout is found at `../mos65xx`; point `-DQNES_M6502_DIR=<path>` elsewhere if it lives
 somewhere else. To also compare the CPU with nestest, configure with
 `-DQNES_NESTEST_ROM=<nestest.nes> -DQNES_NESTEST_LOG=<nestest.log>`; the test is skipped without
-them. `-DQNES_BLARGG_DIR=<dir>` adds one CTest test for each blargg `.nes` ROM in a directory. The
+them. `-DQNES_BLARGG_DIR=<dir>` adds one CTest test for each blargg `.nes` ROM in a directory, and `-DQNES_BLARGG_PAL_DIR=<dir>` the same for blargg's PAL builds, run as a PAL console. The
 default build needs no network and no libraries beyond a C and a C++ compiler (the CPU library is C).
 
 For strict warnings (as errors) and sanitizers, use a separate build tree. `M6502_SANITIZE` is the CPU
@@ -48,4 +48,9 @@ full screen. A game with battery RAM keeps a `.sav` beside the ROM.
 
 ```sh
 build/qnes_dump game.nes 120 out.ppm   # the picture after 120 frames, as a binary PPM
+build/qnes_dump --region pal game.nes 120 out.ppm   # as a PAL console (else the ROM's own timing)
 ```
+
+Without `--region` an NES 2.0 ROM runs in the region its header names (NTSC for an iNES one, and for
+"multiple-region"); a ROM of Dendy timing, which is not run, needs one. The window has the same
+choice under Machine > Region.

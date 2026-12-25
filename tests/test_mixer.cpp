@@ -289,4 +289,20 @@ TEST(a_frame_of_the_console_makes_its_share_of_samples) {
     return true;
 }
 
+/* PAL: a frame is 33247.5 CPU cycles (the Cycle reference chart) at the PAL clock, 26.6017125 MHz / 16. */
+TEST(a_pal_frame_of_the_console_makes_its_share_of_samples) {
+    Console console(board({0x4C, 0x00, 0x80}), qnes::Region::pal);
+
+    CHECK(console.bus().apu().clock_hz() == Apu::pal_cpu_hz);
+    CHECK(near(Apu::pal_cpu_hz, 1662607.0, 0.1));
+    console.run_frame();
+    console.bus().apu().set_sample_rate(48000);
+    console.run_frame();
+    const auto samples = console.bus().apu().take_samples();
+    const double expected = 33247.5 / (Apu::pal_cpu_hz / 48000.0);
+
+    CHECK(near(static_cast<double>(samples.size()), expected, 3.0));
+    return true;
+}
+
 }  // namespace

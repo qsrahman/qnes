@@ -5,9 +5,10 @@
  * below $80 is the result, 0 being a pass. Not a unit test: the ROMs are not part of this
  * repository and are given on the command line.
  *
- *     qnes_blargg rom.nes
+ *     qnes_blargg [--region pal] rom.nes
  *
- * Exit status: 0 when the ROM reports 0, 1 when it reports another result, 2 on bad input, 3 when
+ * The console is NTSC unless told PAL, whatever the ROM's header says (blargg's ROMs have iNES
+ * headers, which name no region). Exit status: 0 when the ROM reports 0, 1 when it reports another result, 2 on bad input, 3 when
  * it reports nothing within the cycle budget.
  */
 #include <console.h>
@@ -16,6 +17,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iterator>
 #include <string>
@@ -25,9 +27,9 @@ namespace {
 
 constexpr std::uint16_t status_address = 0x6000;
 constexpr std::uint16_t text_address = 0x6004;
-constexpr std::uint64_t cpu_hz = 1789773;
-constexpr std::uint64_t reset_delay = cpu_hz / 5;  // 200 ms, over the 100 the ROM asks for
-constexpr std::uint64_t budget = 60 * cpu_hz;      // a minute of console time
+/* The CPU's clock in Hz: a delay and a budget are time, and a PAL console has fewer cycles in it. */
+constexpr std::uint64_t ntsc_cpu_hz = 1789773;
+constexpr std::uint64_t pal_cpu_hz = 1662607;
 
 std::uint8_t peek(qnes::Console& console, std::uint16_t address) {
     return console.bus().peek(address);
@@ -56,10 +58,20 @@ std::string text(qnes::Console& console) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    qnes::Region region = qnes::Region::ntsc;
+
+    if (argc == 4 && std::strcmp(argv[1], "--region") == 0 && std::strcmp(argv[2], "pal") == 0) {
+        region = qnes::Region::pal;
+        argc -= 2;
+        argv += 2;
+    }
     if (argc != 2) {
-        std::fputs("usage: qnes_blargg rom.nes\n", stderr);
+        std::fputs("usage: qnes_blargg [--region pal] rom.nes\n", stderr);
         return 2;
     }
+    const std::uint64_t cpu_hz = region == qnes::Region::pal ? pal_cpu_hz : ntsc_cpu_hz;
+    const std::uint64_t reset_delay = cpu_hz / 5;  // 200 ms, over the 100 the ROM asks for
+    const std::uint64_t budget = 60 * cpu_hz;      // a minute of console time
     std::ifstream file(argv[1], std::ios::binary);
     const std::vector<std::uint8_t> image((std::istreambuf_iterator<char>(file)),
                                           std::istreambuf_iterator<char>());
@@ -75,7 +87,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    qnes::Console console(std::move(board));
+    qnes::Console console(std::move(board), region);
     std::uint64_t reset_at = 0;  // the cycle the pending reset is due, or 0 for none
 
     while (console.cpu_cycles() < budget) {

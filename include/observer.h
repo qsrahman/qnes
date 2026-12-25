@@ -25,7 +25,7 @@ struct BusAccess {
     Master master;
 };
 
-/* What one CPU cycle was, after its three PPU dots and the APU's tick. */
+/* What one CPU cycle was, after its PPU dots and the APU's tick. */
 struct CycleEvent {
     Tick tick;           // the CPU's bus cycle, held or not, and whether it ended an instruction
     unsigned scanline;   // where the PPU's beam is

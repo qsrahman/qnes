@@ -17,6 +17,21 @@ std::unique_ptr<Console> console_with(const std::vector<std::uint8_t>& program,
     return nrom ? std::make_unique<Console>(std::move(nrom)) : nullptr;
 }
 
+/* A console, and the PPU and APU in it, are NTSC unless built with a region. */
+TEST(the_region_defaults_to_ntsc_and_reaches_the_ppu_and_apu) {
+    auto ntsc = console_with({0xEA});
+    auto pal = std::make_unique<Console>(board({0xEA}), qnes::Region::pal);
+
+    CHECK(ntsc != nullptr && pal != nullptr);
+    CHECK(ntsc->region() == qnes::Region::ntsc);
+    CHECK(ntsc->ppu().region() == qnes::Region::ntsc);
+    CHECK(ntsc->bus().apu().region() == qnes::Region::ntsc);
+    CHECK(pal->region() == qnes::Region::pal);
+    CHECK(pal->ppu().region() == qnes::Region::pal);
+    CHECK(pal->bus().apu().region() == qnes::Region::pal);
+    return true;
+}
+
 /* The dots are three per CPU cycle: after every tick, whatever the CPU is doing. */
 TEST(every_cpu_cycle_brings_three_dots) {
     auto console = console_with({0xA9, 0x01, 0x8D, 0x00, 0x02, 0x4C, 0x05, 0x80});
@@ -31,6 +46,68 @@ TEST(every_cpu_cycle_brings_three_dots) {
         CHECK(tick.cycle.cycle == static_cast<std::uint64_t>(i));
         CHECK(console->cpu_cycles() == static_cast<std::uint64_t>(i));
         CHECK(console->ppu_dots() == 3 * static_cast<std::uint64_t>(i));
+    }
+    return true;
+}
+
+std::unique_ptr<Console> pal_console_with(const std::vector<std::uint8_t>& program,
+                                          const std::vector<std::uint8_t>& nmi_handler = {}) {
+    auto nrom = board(program, nmi_handler);
+
+    return nrom ? std::make_unique<Console>(std::move(nrom), qnes::Region::pal) : nullptr;
+}
+
+/* PAL: 3.2 dots a cycle, so 16 dots in every 5 cycles, as three, three, three, three and four. */
+TEST(a_pal_console_runs_16_dots_to_5_cycles) {
+    auto console = pal_console_with({0xA9, 0x01, 0x8D, 0x00, 0x02, 0x4C, 0x05, 0x80});
+
+    CHECK(console != nullptr);
+    console->reset();
+    std::uint64_t before = console->ppu_dots();
+
+    for (std::uint64_t i = 1; i <= 1000; ++i) {
+        (void)console->tick();
+        const std::uint64_t ran = console->ppu_dots() - before;
+
+        CHECK(ran == (i % 5 == 0 ? 4U : 3U));
+        before = console->ppu_dots();
+        CHECK(console->ppu_dots() == i * 16 / 5);
+    }
+    CHECK(console->ppu_dots() == 3200);
+    return true;
+}
+
+/* Held cycles keep the same ratio: a whole OAM DMA and the cycles around it never leave 16:5. */
+TEST(a_pal_oam_dma_keeps_the_dot_ratio) {
+    // LDA #$02; STA $4014; JMP *
+    auto console = pal_console_with({0xA9, 0x02, 0x8D, 0x14, 0x40, 0x4C, 0x05, 0x80});
+    bool held = false;
+
+    CHECK(console != nullptr);
+    for (int i = 0; i < 700; ++i) {
+        const qnes::Tick tick = console->tick();
+
+        held = held || tick.cycle.held;
+        CHECK(console->ppu_dots() == console->cpu_cycles() * 16 / 5);
+    }
+    CHECK(held);
+    return true;
+}
+
+/* A state keeps where in the five cycles the console is, so a loaded one runs the same dots. */
+TEST(a_pal_state_keeps_the_dot_phase) {
+    auto console = pal_console_with({0xEA});
+    auto other = pal_console_with({0xEA});
+
+    CHECK(console != nullptr && other != nullptr);
+    for (int i = 0; i < 12; ++i) {  // 12 cycles: 38 dots, two fifths of a dot left over
+        (void)console->tick();
+    }
+    CHECK(other->load_state(console->save_state()));
+    for (int i = 0; i < 30; ++i) {
+        (void)console->tick();
+        (void)other->tick();
+        CHECK(other->ppu_dots() == console->ppu_dots());
     }
     return true;
 }
@@ -297,6 +374,28 @@ TEST(enabling_nmi_in_vblank_gives_an_immediate_nmi) {
     console->bus().write(0x2000, 0x80, qnes::Access::data);
     run_to(*console, 27560, nmis);
     CHECK(nmis.completed.size() == 2);
+    return true;
+}
+
+/*
+ * The first frame's NMI on PAL, worked as the NTSC one below: the flag rises at line 241, dot 1,
+ * the pin 2 dots later, at the 82,184th dot. A PAL cycle c has run 16c/5 dots (rounded down), so
+ * cycle 25,683 runs dots 82,183-82,185 and the pin rises in it. The NOPs start on even cycles
+ * after the reset, so 25,683 ends one and the poll of the next, 25,684, takes the NMI; the entry's
+ * seven cycles are 25,686-25,692.
+ */
+TEST(the_pal_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give) {
+    auto console = pal_console_with({}, {rti});
+    Nmis nmis;
+
+    CHECK(console != nullptr);
+    console->reset();
+    console->bus().write(0x2000, 0x80, qnes::Access::data);
+    run_to(*console, 25680, nmis);
+    CHECK(nmis.completed.empty() && !console->ppu().nmi_line());
+    run_to(*console, 25692, nmis);
+    CHECK(nmis.completed.size() == 1);
+    CHECK(nmis.completed[0] == 25692);
     return true;
 }
 

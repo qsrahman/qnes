@@ -71,6 +71,7 @@ InesError parse_ines(const std::vector<std::uint8_t>& data, Cartridge& out) {
         cart.mapper = static_cast<std::uint16_t>((data[6] >> 4) | (data[7] & 0xF0U) |
                                                  ((data[8] & 0x0FU) << 8));
         cart.submapper = static_cast<std::uint8_t>(data[8] >> 4);
+        cart.timing = static_cast<Timing>(data[12] & 3U);
     } else {
         /* Old tools wrote text such as "DiskDude!" over bytes 7 to 15, which would corrupt the
          * upper mapper nibble, so it counts only when bytes 12 to 15 are clean. */

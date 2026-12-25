@@ -9,6 +9,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 |---|---|
 | `.github/workflows/ci.yml` | The CI jobs: a strict Release build and the unit tests on four compilers, the same under ASan and UBSan, and the window on a Mac |
 | `include/cpu.h` | Names `Cpu<Bus>`, `Access` and `Tick` from `m6502.hpp`, the C++ wrapper that ships with the CPU library |
+| `include/region.h` | `Region` (`ntsc`, `pal`), which `Console`, `Ppu` and `Apu` are built with; only `Ppu` reads it so far |
 | `include/palette.h`, `src/palette.cpp` | `rgb(entry)`: the 512-entry RGB table (color number and emphasis), made from the NTSC signal |
 | `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM, address space, background and sprites |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
@@ -59,7 +60,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
 | `frontend/audio.h`, `frontend/audio.cpp` | `AudioOutput`: plays the APU's samples through miniaudio; the only file that includes it |
 | `frontend/third_party/` | `miniaudio.h` (v0.11.25, public domain or MIT-0) and `miniaudio-LICENSE.txt` |
-| `tools/dump.cpp` | `qnes_dump rom.nes frames out.ppm`, the image dump executable (always built) |
+| `tools/dump.cpp` | `qnes_dump [--region ntsc|pal] rom.nes frames out.ppm`, the image dump executable (always built) |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
 | `tests/blargg.cpp` | The optional runner for blargg's test ROMs, its own executable |
 | `tests/test_common.h` | The `CHECK` macro, the `board()` helper that builds an NROM board around a program, and the `TEST` macro and the registry |
@@ -98,7 +99,7 @@ ROM are ignored. Bits `$0C` of byte 7 equal to `$08` mark an NES 2.0 header, whi
 things: the mapper's top four bits and the submapper come from byte 8; a ROM size is a count of units
 whose top four bits are in byte 9, or, when those are `$F`, `2^E * (2M + 1)` bytes from the size
 byte as `EEEEEEMM` (`nes2_size`, which caps `E` so that the sizes cannot wrap); and the junk-bytes
-rule below does not apply. The RAM sizes, timing and console type of an NES 2.0 header are not read. The output is written only on success, by moving a finished `Cartridge` into it.
+rule below does not apply. Byte 12's low two bits are the `timing` of an NES 2.0 header (`Timing::ntsc`, `pal`, `multiple`, `dendy`; iNES has none and is NTSC), and `region_of(timing)` gives the `Region` a console should be built with: NTSC and PAL as they are, NTSC for `multiple`, and nothing for `dendy`, which the console does not have. The RAM sizes and console type of an NES 2.0 header are not read. The output is written only on success, by moving a finished `Cartridge` into it.
 
 Two header details are easy to miss. A CHR size of 0 means the board has CHR RAM: `chr_ram` is set and
 `chr` is empty (so for NES 2.0 too: a declared CHR RAM size is not read). In an iNES header the
@@ -149,6 +150,8 @@ So far the frame's timing and three registers. `tick` runs one dot and moves the
 261) and a `dot` (0 to 340), numbered as on the wiki. Lines 0-239 are visible, 240 is idle, 241-260
 are vblank and 261 is the pre-render line. The `vblank` flag is set by the tick that reaches line
 241, dot 1 and cleared by the one that reaches line 261, dot 1, 6820 dots later.
+
+The `Ppu` takes a `Region`. NTSC is as above. PAL (`Region::pal`) has 312 lines, `frame_lines()`, so the pre-render line is 311 and the flag falls there 70 lines (23,870 dots) after it rose, and the frame is 106,392 dots with no odd-frame skipped dot (the skip is NTSC only; `odd_frame_` still toggles). The static `lines_per_frame` and `pre_render_line` stay the NTSC values. That the flag falls at dot 1 of the pre-render line, 311, on PAL is from the wiki's "PAL video" page. The pixel's emphasis bits are exchanged on PAL (`store_pixel`: the mask's bit 5 is green, bit 6 red), so `frame()` entries mean the same in both regions; `rgb` itself is the NTSC table for both.
 
 The odd-frame skip: when the frame the beam is about to enter is odd and rendering is on, the tick at
 line 261, dot 339 lands on line 0, dot 0, so dot 340 of the pre-render line is never run and the
@@ -220,7 +223,7 @@ its luma column (low and high), a hue that is high for 6 of 12 samples at the ph
 and V (levels normalized between `$0F`'s voltage and `$20`'s, chroma times 2) and converted with the
 page's YUV-to-RGB constants. Emphasis swaps the samples where the wave of `$C` (red bit), `$4`
 (green) or `$8` (blue) is high to the page's attenuated levels. No gamma, and the same table for
-every `$2001` bit order: PAL's swap of red and green is not done. The whole of it is one profile
+every region: PAL's swap of red and green is done before it, in `Ppu::store_pixel`, and the 2C07's own colors are not generated. The whole of it is one profile
 (the page's own example code, which other palettes' black levels and saturations differ from).
 
 Sprites (`evaluate_sprites`, `fetch_sprite` and `draw_pixel`; the wiki's sprite evaluation page).
@@ -292,7 +295,7 @@ With rendering on, on each visible line:
 ### `Apu` (`src/apu.cpp`)
 
 `CpuBus` owns one (`CpuBus::apu()`) and `run_dots`, once per CPU cycle after the bus access, calls
-`Apu::tick`. Registers: `write(address, value)` takes `$4000`-`$4013`, `$4015` and `$4017`; only
+`Apu::tick`. The `Apu`, `Noise` and `Dmc` take a `Region` (default NTSC): it picks the noise and DMC period tables, the frame counter's steps (`FrameSteps`: `ntsc_steps`, 4-step wrap at 29,830 cycles, or `pal_steps`, at 33,254; 5-step 37,282 or 41,566) and `clock_hz()`, the CPU clock the resampler runs from (`cpu_hz`, or `pal_cpu_hz` = 26.6017125 MHz / 16). The DMC's power-on period is its table's first entry. Not modeled for PAL: the 2A07's DMC DMA halting on an instruction's first cycle (the wiki's APU DMC page). Registers: `write(address, value)` takes `$4000`-`$4013`, `$4015` and `$4017`; only
 `$4000`-`$4013` and the five channel enables are used. `read_status` is `$4015` (bits 0-3 the length
 counters of pulse 1, pulse 2, the triangle and the noise channel, bit 4 the DMC having bytes left,
 bit 6 the frame flag, which it clears, and bit 7 the DMC's flag); `peek_status` does not clear.
@@ -321,12 +324,12 @@ the linear counter (reload if the flag is set, else count down; the flag clears 
 `clock_half_frame` the length counter, whose halt flag is the control bit. A `$400B` write sets the
 reload flag.
 
-`Noise` (`$400C`-`$400F`): `clock_timer` shifts the 15-bit register every `noise_periods[index]` CPU
+`Noise` (`$400C`-`$400F`): `clock_timer` shifts the 15-bit register every `ntsc_noise_periods[index]` (`pal_noise_periods` on PAL) CPU
 cycles, feedback bit 0 xor bit 1 (bit 6 in short mode) into bit 14. `output()` is 0 if bit 0 is set
 or the length counter is 0, else the constant volume or the envelope.
 
 `Dmc` (`$4010`-`$4013`): the memory reader (`address_`, `bytes_remaining_`, a one-byte buffer) and the
-output unit (a timer of `period_` CPU cycles from `dmc_periods`, an 8-bit shift register, a 7-bit
+output unit (a timer of `period_` CPU cycles from `ntsc_dmc_periods` or `pal_dmc_periods`, an 8-bit shift register, a 7-bit
 `level_`). `clock_output` steps the level by 2 up or down with the register's low bit (not while
 `silent_`, and not past 127 or below 0), shifts, and after 8 bits takes the buffer, if it is full,
 into the register, and then asks for a reload fetch if bytes remain. `set_enabled(true)` restarts
@@ -358,9 +361,12 @@ since the last call, each through the `OutputFilter`: a one-pole high-pass at 90
 The machine so far: it owns the cartridge (a `Mapper` it is given), the `Ppu`, the `CpuBus` that
 refers to both, a private `CycleBus`, and the `Cpu<CycleBus>`, declared in that order so that they are
 built in that order. It cannot be copied. The constructor schedules the CPU's reset, as power-on is
-one, so a new console starts at the reset vector. `CycleBus` is the bus the CPU sees: it forwards each
-access to the `CpuBus` and then runs `run_dots`, the cycle's three PPU dots (NTSC: the master clock
-divided by 12 for the CPU and by 4 for the PPU), handing the CPU the PPU's NMI pin after each dot.
+one, so a new console starts at the reset vector. It is built with a `Region` (default `ntsc`), which it hands to the `Ppu`
+and, through `CpuBus`, to the `Apu`; `region()` returns it. The `Ppu`'s frame timing, the dots per cycle and the `Apu`'s tables and clock follow it; the palette and the frontends do not yet (PLAN, step 10). `CycleBus` is the bus the CPU sees: it forwards each
+access to the `CpuBus` and then runs `run_dots`, the cycle's PPU dots (NTSC: three, the master clock
+divided by 12 for the CPU and by 4 for the PPU; PAL: 3.2, divided by 16 and by 5, kept as `dot_fifths_per_cycle_` (15 or 16)
+and `dot_fifths_left_`, so five cycles run 3, 3, 3, 3 and 4 dots, the fourth on the fifth cycle from power-on: the wiki gives the
+ratio and not which cycle, so that is a choice), handing the CPU the PPU's NMI pin after each dot.
 `tick` is the CPU's tick plus the DMA bookkeeping below; `ppu_dots` is the PPU's own count. `run_frame` ticks until the
 beam goes from line 239 to 240, which leaves a complete picture in the PPU's `frame()`. `step_instruction` ticks until
 the CPU reports the end of an instruction, an interrupt entry or the reset, and returns that result.
@@ -369,7 +375,7 @@ button does not stop the PPU.
 
 IRQ: a device that can raise the CPU's IRQ implements `IrqSource::irq_asserted` (a level, held until
 the program acknowledges the device) and is registered with `Console::add_irq_source`; the cartridge
-is, always (`Mapper` is an `IrqSource`, false unless it overrides), and so is the `Apu` (its frame interrupt). `run_dots`, after the three dots, gives the CPU's IRQ line the OR of all sources as it stood at the
+is, always (`Mapper` is an `IrqSource`, false unless it overrides), and so is the `Apu` (its frame interrupt). `run_dots`, after the dots, gives the CPU's IRQ line the OR of all sources as it stood at the
 end of the previous cycle (`irq_before_`), so the CPU polls an IRQ one cycle after a source raises it
 (NMI has no such delay). blargg's `cpu_interrupts_v2` 3, 4 and 5 need it.
 
@@ -426,10 +432,10 @@ either: the buttons the host holds (the host sets them again), the IRQ sources a
 sound being made: after a load `Apu::state` starts the resampler and filters over at the rate they
 had, so the samples waiting are gone and the sound has a seam there.
 
-`save_state` frames the payload with the magic `QNST`, the format version (1), the payload's length
+`save_state` frames the payload with the magic `QNST`, the format version (3), the payload's length
 and its CRC-32 (`frame_state`, a hand-written bit loop, as the standard library has none and the
 project has no zlib). `load_state` checks the frame first (`unframe_state`: a cut, lengthened,
-altered or other-version file is refused before anything is touched), then saves the console's own
+altered or other-version file is refused before anything is touched; the payload then starts with the console's `Region`, which a console of the other region refuses), then saves the console's own
 state, reads the new one straight into the console, and if that fails part-way (a state of another
 cartridge fails at the board, the last thing read) reads the saved one back, so a refused load leaves
 the console as it was. About 146 KB, a few milliseconds each way (the picture, `frame_`, is most
@@ -578,7 +584,7 @@ otherwise; `QNES_BUILD_FRONTEND=OFF` skips it too). The classes live in `namespa
 a panel that keeps an RGB byte buffer, `show` converts the `copy_rgb` pixels into it, and on paint
 it wraps the bytes in a `wxImage`, scales it with nearest-neighbor by the largest whole number that
 fits and draws it centered on black (see View, below). `Frame` owns the `Console` (null until a ROM is opened) and a
-`wxTimer` of 8 ms; on each tick `run` asks a `wxStopWatch` how many frames are due at 60.0988 a
+`wxTimer` of 8 ms; on each tick `run` asks a `wxStopWatch` how many frames are due at `frames_per_second_` (60.0988 for NTSC, 50.0070 for PAL, the Cycle reference chart's; set when the console is built) a
 second, runs them with `Console::run_frame` (at most 4, dropping the rest if behind) and shows the
 last. `open` reads the file (`SaveFiles::read`), parses it as iNES, makes the board with `make_mapper` and
 a new `Console`, and shows an error box if any of that fails. File > Open and a ROM path on the command line both
@@ -650,7 +656,7 @@ dark translucent box at the bottom left (`set_toast`, cleared with the status ba
 followed from `toggle_fullscreen` and each tick). File > Save Screenshot (F12, `screenshot`) writes `Screen::snapshot`, the picture at its own
 256 x 240 whatever the window's scale, as `game-20261224-141502.png` in the Pictures folder's `qnes`
 folder (made if missing), and names the file in the status bar. Machine > Pause in the background (off by default, kept in the settings) works through `follow_activation`, called from `wxEVT_ACTIVATE`: it pauses a running game when
-the window is left and resumes it on return; `auto_paused_` marks a pause it made, so a pause the user made with Pause is never undone. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they
+the window is left and resumes it on return; `auto_paused_` marks a pause it made, so a pause the user made with Pause is never undone. Machine > Region (Automatic, NTSC, PAL; kept in the settings as `/Machine/Region`) is `region_choice_`: Automatic is `region_of` the header's timing (NTSC for iNES and "multiple"), and a Dendy ROM on Automatic is refused with a message that names the menu; a change builds the open game again in the new region (`open` on the same path), so it starts over unless a resume state of that region exists, and the status bar's idle text ends with the region. Not checked by a test or by looking at the window: the frontend was built and its menu code reviewed, not run. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they
 are pushed, so they act at once and the core does not know of them.
 
 View (the old Size menu): 1x to 4x set the client size to that multiple of 256 x 240 (stretched by
@@ -663,16 +669,16 @@ back in the constructor.
 
 ## The image dump (`tools/dump.cpp`)
 
-`qnes_dump rom.nes frames out.ppm` builds a `Console` from an image of any board `make_mapper` knows and ticks it until the beam
+`qnes_dump [--region ntsc|pal] rom.nes frames out.ppm` builds a `Console` from an image of any board `make_mapper` knows and ticks it until the beam
 has left the visible lines `frames` times (the scanline goes from below 240 to 240 or more), then
 writes `copy_rgb` of the PPU's frame as a binary PPM (`P6`, 256 x 240). No controller yet, so it
 shows what a game draws by itself. Exit status 0, or 2 for bad input. Not covered by a CTest test:
-it is checked by looking at the image of a ROM.
+it is checked by looking at the image of a ROM. The region is `--region`, else `region_of(cart.timing)` (NTSC for iNES and for "multiple"); a ROM of Dendy timing with no `--region` is refused with exit 2. It prints `region ntsc` or `region pal` to the standard output before it runs. Checked by hand on 16 KB ROMs made for the purpose: a PAL ROM that writes `$40` to `$2001` draws the same picture as an NTSC one that writes `$20`, as the emphasis bits are exchanged.
 
 ## The blargg runner (`tests/blargg.cpp`)
 
-An executable, `qnes_blargg ROM`, built only when `QNES_BLARGG_DIR` names a directory, and registered
-with CTest once per `*.nes` file in it (`blargg_<name>`). It builds a `Console` from the ROM with
+An executable, `qnes_blargg [--region pal] ROM`, built only when `QNES_BLARGG_DIR` or `QNES_BLARGG_PAL_DIR` names a directory, and registered
+with CTest once per `*.nes` file in the first (`blargg_<name>`) and, run as a PAL console with `--region pal`, in the second (`blargg_pal_<name>`; its ROMs are the PAL builds, as an iNES header names no region). It only reads ROMs that use the `$6000` protocol: blargg's older `pal_apu_tests` report on the screen, so they end as "no result" here and are read with `qnes_dump --region pal` instead. The CPU clock the reset delay and the budget are counted in is the region's (1,789,773 or 1,662,607 Hz). It builds a `Console` from the ROM with
 `make_mapper` (so the MMC1 multi-ROMs of `instr_test-v5` run too) and runs
 instruction by instruction, peeking at `$6000`: once `$DE $B0 $61` stand at `$6001` the ROM is
 using the protocol, where `$80` means running, `$81` that it wants the reset button after 100 ms (the
@@ -731,6 +737,11 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_cartridge_gets_exactly_the_space_from_4020` | With a test mapper that answers everywhere: `$401F` is not the cartridge's and `$4020` is; writes reach it only from `$4020` |
 | `the_cpu_sees_the_map_through_its_accesses` | A program on the CPU: a store through a RAM mirror, a load back, and `LDX $5000` reading the high address byte |
 | `every_cpu_cycle_brings_three_dots` | After each of 500 ticks, the cycle number is `i` and the dots are `3 * i` |
+| `the_region_defaults_to_ntsc_and_reaches_the_ppu_and_apu` | `region()` of the console, its `Ppu` and its `Apu`: NTSC by default, PAL when built so |
+| `a_pal_console_runs_16_dots_to_5_cycles` | Each tick runs 3 dots, and 4 on every fifth; after `i` ticks the dots are `16 * i / 5` |
+| `a_pal_oam_dma_keeps_the_dot_ratio` | Through an OAM DMA's held cycles the dots stay `16 * cycles / 5` |
+| `a_pal_state_keeps_the_dot_phase` | A state saved 2/5 of a dot into a cycle group loads into a console that then runs the same dots |
+| `the_pal_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give` | The first frame's NMI on PAL: the pin rises in cycle 25,683, the poll is 25,684, the entry ends on 25,692 |
 | `a_program_drives_the_ppu_registers` | `STA $2001` sets the mask; a `LDA $2002` loop sees the flag within a loop of line 241, dot 1, and the read clears it; reset clears the mask |
 | `the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give` | NMI on from the start: the entry ends on cycle 27,404, the handler's `RTI` returns, and it does not repeat |
 | `with_nmi_disabled_no_nmi_comes` | Three frames, no entry |
@@ -773,6 +784,10 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_noise_short_mode_taps_bit_6` | 100 shifts against a reference step |
 | `the_noise_long_sequence_has_32767_steps` | The reference step returns to 1 after 32767 |
 | `the_noise_period_table_gives_the_cycles_between_shifts` | All 16 entries: the first shift at once, the next after the period |
+| `the_pal_noise_period_table_gives_the_cycles_between_shifts` | The same for the PAL column of the wiki's table |
+| `pal_four_step_quarter_and_half_clocks_fall_at_8313_16627_24939_and_33253` | PAL: the envelope's and the length counter's clocks at those cycles |
+| `the_pal_frame_interrupt_flag_is_set_at_33252_and_the_sequence_is_33254_cycles` | PAL: clear at 33251, set at 33252, `frame_cycle` wraps at 33254 |
+| `the_pal_five_step_sequence_clocks_at_41565_and_wraps_at_41566_with_no_flag` | PAL 5-step: the extra clock at 41565, the wrap at 41566, never a flag |
 | `the_noise_output_is_zero_when_bit_0_is_set_or_the_length_is_zero` | Constant volume 15 on every cycle; length emptied through `$4015` |
 | `the_noise_envelope_works_like_the_pulses` | Start, a step, restart by `$400F`, and the decay level as output |
 | `the_noise_halt_flag_stops_its_length_counter_and_loops_its_envelope` | The length counter holds with halt |
@@ -791,6 +806,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `zero_bits_step_down_and_the_level_stops_at_the_ends` | 3 stops at 1; 125 goes to 127 and stays |
 | `a_4011_write_loads_seven_bits_of_the_level` | `$FF` gives 127 |
 | `every_rate_index_gives_its_period_in_cpu_cycles` | All 16 entries |
+| `every_pal_rate_index_gives_its_period_in_cpu_cycles` | The same for the PAL column of the wiki's table |
 | `a_4015_write_that_ends_the_sample_cancels_a_load_that_is_wanted` | `dma_request` back to none |
 | `the_levels_stop_at_126_and_0_and_step_by_two` | 126 does not step up; 2 steps down to 0 |
 | `the_shift_register_gives_its_bits_low_first` | `$55` alternates up and down |
@@ -821,6 +837,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_tone_well_inside_the_band_passes_nearly_whole` | 1 kHz at 44.1 kHz keeps its amplitude |
 | `the_apu_makes_no_samples_until_asked_and_then_one_per_period` | None before `set_sample_rate`; a second of cycles gives 44,100; the triangle's DC is filtered out; a step in the DMC level is heard; 0 stops it |
 | `a_frame_of_the_console_makes_its_share_of_samples` | A second frame at 48 kHz gives about 799 samples |
+| `a_pal_frame_of_the_console_makes_its_share_of_samples` | A PAL console's frame (33,247.5 cycles at `pal_cpu_hz`) at 48 kHz, and `clock_hz()` is the PAL clock |
 | `the_halt_flag_stops_the_length_counter` | 40,000 cycles with it, then without |
 | `the_length_counter_stops_at_zero` | A load of 2, three frames |
 | `constant_volume_is_the_output_and_the_envelope_decays_otherwise` | `output()` for each, and the divider period V+1 |
@@ -857,6 +874,8 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `vblank_rises_at_241_1_and_falls_at_261_1` | The dot of each vblank event over two frames, 6820 dots apart, one frame between repeats |
 | `without_rendering_no_frame_is_short` | Five frames, each 89,342 dots, with rendering off |
 | `with_rendering_every_other_frame_is_one_dot_short` | The 89,341 and 89,342 alternation, and (339,261) followed by (0,0) |
+| `a_pal_frame_is_312_lines_with_vblank_70_lines_long` | PAL: 106,392-dot frames, vblank rises at (241,1) and falls at (311,1), 70 lines later; an NTSC `Ppu` still has 262 lines |
+| `a_pal_frame_has_no_skipped_dot_with_rendering_on` | PAL with rendering on: four full frames, and (339,311) is followed by (340,311) |
 | `the_skip_sees_a_rendering_switch_three_dots_late` | A switch on or off at dot 337 of the pre-render line is seen by the skip, one at dot 338 is not; one at dot 340 does nothing |
 | `rendering_is_on_with_background_or_sprites` | Mask bits 3 and 4 turn rendering on; the other six bits do not |
 | `control_and_mask_keep_what_was_written` | `$2000` and `$2001` hold their bytes independently |
@@ -933,6 +952,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `each_emphasis_bit_raises_its_own_color_over_the_others` | The tinted grey leads in the bit's color |
 | `greyscale_keeps_the_column_of_the_color_and_leaves_the_palette` | Frame pixel `$2A` becomes `$20`, `$16` `$10`, `$0F` `$00` |
 | `emphasis_bits_go_with_the_pixel_above_the_color` | `$2001` bits 5-7 land in frame bits 6-8 |
+| `pal_exchanges_the_red_and_green_emphasis_bits` | On a PAL `Ppu` mask bit 5 lands in frame bit 7 (green) and bit 6 in frame bit 6 (red), blue as before; the same RGB as NTSC's for the same color |
 | `copy_rgb_fills_the_callers_buffer_from_the_frame` | A whole frame of one emphasized backdrop color |
 | `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
 | `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
@@ -952,6 +972,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `an_nes_2_0_header_keeps_the_flags_and_the_data_layout_of_ines` | Mirroring, battery, trainer, PRG and CHR placement, CHR RAM when CHR is 0 |
 | `an_nes_2_0_size_can_be_an_exponent_and_a_multiplier` | The `$F` form for PRG, CHR or both, `M` = 3, and two 2^63 sizes that would wrap to 0 |
 | `an_nes_2_0_size_has_a_high_nibble_of_units` | The high nibbles of byte 9 count, and a zero PRG is `no_prg` |
+| `an_nes_2_0_header_gives_the_timing_from_byte_12` | The low two bits of byte 12 are NTSC, PAL, multiple and Dendy; the other bits do not matter |
+| `an_ines_header_is_ntsc_whatever_byte_12_holds` | An iNES header with a nonzero byte 12 is `Timing::ntsc` |
+| `a_timing_maps_to_the_region_the_console_has_for_it` | `region_of`: NTSC, PAL, NTSC for multiple, none for Dendy |
 | `bad_images_are_rejected` | Short files, bad magic and no PRG, each leaving the output untouched |
 | `truncated_images_are_rejected` | A file one byte short of its CHR, of its PRG, header only, and short once the trainer counts |
 | `prg_32k_is_mapped_straight` | `$8000` and `$FFFF` read the first and last PRG byte, `$C000` the middle one |
@@ -1050,6 +1073,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `sound_after_a_load_is_the_same_each_time_and_the_rate_is_kept` | Two loads of one state give the same samples, and a frame still gives about 800 at 48 kHz |
 | `a_state_saved_twice_in_a_row_is_the_same_bytes` | Saving changes nothing |
 | `a_refused_state_leaves_the_console_as_it_was` | Empty, a wrong magic or version, a byte missing or added, a flipped payload bit: refused, and the console saves as before |
+| `a_state_of_another_region_is_refused_and_undone` | A PAL state into an NTSC console and the reverse fail and leave it as it was; each loads into its own region |
 | `a_state_of_another_cartridge_is_refused_and_undone` | A state of a console whose PRG differs by one byte is read into everything but the board, refused there, and the console put back |
 | `every_board_gives_back_its_registers_and_ram` | For NROM, MMC1, UxROM, CNROM, MMC3, AxROM and GxROM: registers, PRG RAM and CHR RAM set one way, saved, set another way, loaded: the same bytes and the same view of the board (including MMC1's half-made register and one-cycle write rule, and MMC3's A12 filter and counter) |
 | `the_clones_chr_ram_comes_back` | A byte of the CHR RAM of mappers 74 and 191 through a save and a load |
