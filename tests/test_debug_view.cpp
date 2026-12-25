@@ -237,6 +237,15 @@ TEST(a_trace_has_one_line_per_instruction_not_per_cycle) {
     return true;
 }
 
+TEST(a_trace_as_text_is_its_lines_oldest_first_each_ended_by_a_newline) {
+    auto console = console_with_program();
+    const TraceLog log = traced(*console, 16, 3);
+
+    CHECK(log.text() == log.line(0) + "\n" + log.line(1) + "\n" + log.line(2) + "\n");
+    CHECK(TraceLog(4).text().empty());
+    return true;
+}
+
 TEST(clearing_a_trace_empties_it) {
     auto console = console_with_program();
     TraceLog log = traced(*console, 8, 2);

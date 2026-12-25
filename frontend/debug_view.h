@@ -328,6 +328,16 @@ public:
         return text;
     }
 
+    /* Every line kept, oldest first, each ended by a newline: the form saved to a file. */
+    std::string text() const {
+        std::string all;
+
+        for (std::size_t i = 0; i < count_; ++i) {
+            all += line(i) + "\n";
+        }
+        return all;
+    }
+
     void clear() {
         first_ = 0;
         count_ = 0;

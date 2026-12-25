@@ -1,6 +1,7 @@
 #ifndef QNES_FRONTEND_DEBUG_PANE_H
 #define QNES_FRONTEND_DEBUG_PANE_H
 
+#include <wx/ffile.h>
 #include <wx/listctrl.h>
 #include <wx/notebook.h>
 #include <wx/vlbox.h>
@@ -520,9 +521,14 @@ private:
         record_->Bind(wxEVT_CHECKBOX,
                       [this](wxCommandEvent& event) { actions_.record_trace(event.IsChecked()); });
         trace_count_ = new wxStaticText(page, wxID_ANY, "");
+        save_trace_ = new wxButton(page, wxID_ANY, "Save...");
+        save_trace_->SetToolTip("Writes the kept instructions to a text file");
+        save_trace_->Enable(false);
+        save_trace_->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { save_trace(); });
         header->Add(record_, wxSizerFlags().Center());
         header->AddStretchSpacer();
-        header->Add(trace_count_, wxSizerFlags().Center());
+        header->Add(trace_count_, wxSizerFlags().Center().Border(wxRIGHT, 8));
+        header->Add(save_trace_, wxSizerFlags().Center());
         column->Add(header, wxSizerFlags().Expand().Border(wxALL, 8));
         trace_view_ = new wxTextCtrl(page, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
                                      wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
@@ -580,16 +586,32 @@ private:
         list_->Thaw();
     }
 
+    /* The kept instructions as they are shown, in the form of a nestest log, to a file the user
+     * picks; a failed write is said, not dropped. */
+    void save_trace() {
+        /* The suggested name has no extension and there is no type filter: the macOS panel adds an
+         * extension of its own to a name that already has one (qnes-trace.log became .log.log). */
+        wxFileDialog dialog(this, "Save trace", "", "qnes-trace", wxFileSelectorDefaultWildcardStr,
+                            wxFD_SAVE | wxFD_OVERWRITE_PROMPT);
+
+        if (dialog.ShowModal() != wxID_OK) {
+            return;
+        }
+        wxFFile file(dialog.GetPath(), "wb");
+
+        if (!file.IsOpened() || !file.Write(trace_text_.data(), trace_text_.size())) {
+            wxMessageBox("The trace could not be written to " + dialog.GetPath() + ".", "Save trace",
+                         wxOK | wxICON_ERROR, this);
+        }
+    }
+
     void show_trace(const DebugState& state) {
         if (state.trace == nullptr) {
             return;
         }
-        wxString text;
-
-        for (std::size_t i = 0; i < state.trace->size(); ++i) {
-            text += state.trace->line(i) + "\n";
-        }
-        trace_view_->ChangeValue(text);
+        trace_text_ = state.trace->text();
+        save_trace_->Enable(!trace_text_.empty());
+        trace_view_->ChangeValue(wxString::FromUTF8(trace_text_));
         trace_view_->ShowPosition(trace_view_->GetLastPosition());  // the newest, at the end
         trace_count_->SetLabel(wxString::Format("%zu instructions", state.trace->size()));
     }
@@ -672,6 +694,8 @@ private:
     wxCheckBox* record_;
     wxStaticText* trace_count_;
     wxTextCtrl* trace_view_;
+    wxButton* save_trace_;
+    std::string trace_text_;  // what the Trace tab shows, which Save... writes
 };
 
 }  // namespace qnes

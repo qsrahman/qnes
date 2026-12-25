@@ -11,7 +11,7 @@ mappers. PAL is step 10. Out of scope until the end: Dendy, Famicom Disk System,
 
 ## Status
 
-Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (452 tests) build with strict warnings
+Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (453 tests) build with strict warnings
 and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM` and `_LOG`,
 `QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
 cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU
@@ -249,7 +249,7 @@ the rest; the numbers stay as they are.
     was its last cycle (a store's is).
   - [x] **9.7.2 — Trace:** A cycle or instruction trace (the library has `m6502_format_trace`) shown
     in the pane or written to a file; which is for that turn to settle, with a bounded buffer.
-    Done (2026-12-25), shown in the pane, not written to a file: `TraceLog` in `debug_view.h` keeps
+    Done (2026-12-25), shown in the pane (a Save... button later writes the kept lines to a file): `TraceLog` in `debug_view.h` keeps
     the last 2000 instructions (the nestest log's form: PC, bytes, text, registers, PPU position,
     cycle) from `Debugger::set_trace`, and the pane's Trace tab shows them, newest last, with a
     "Record trace" box. The library's `m6502_get_trace` was not usable (it needs the raw CPU, which

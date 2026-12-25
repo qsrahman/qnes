@@ -536,8 +536,9 @@ log's form, disassembling from the stored bytes (the library's `m6502_get_trace`
 which `Cpu` keeps private). It is lazy because formatting every line as it was made slowed the
 window to about 45 frames a second. The pane's "Record trace" box turns it on (`Frame::tracing_`,
 `install_trace`; ticking it clears the buffer, and a new ROM clears it); the Trace tab shows it,
-newest last. The buffer lives in the `Frame`, and recording happens only while the pane shows, as
-the `Debugger` does. Not done: writing it to a file, a cycle-level trace, setting registers.
+newest last, and Save... writes `TraceLog::text()` (the kept lines, oldest first) to a file the user picks
+(`DebugPane::save_trace`; the suggested name has no extension because the macOS panel doubles one). The buffer lives in the `Frame`, and recording happens only while the pane shows, as
+the `Debugger` does. Not done: writing as it runs (only what the buffer kept is saved), a cycle-level trace, setting registers.
 
 ## Mappers
 
@@ -878,6 +879,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_trace_line_is_the_state_before_each_instruction_in_the_nestest_form` | Reset, `LDA`, `STA`, `JMP`: exact lines with bytes, text, registers, PPU position and cycle |
 | `a_full_trace_drops_its_oldest_lines_and_stays_in_order` | Capacity 2 over 3 instructions keeps the last two, oldest first |
 | `a_trace_has_one_line_per_instruction_not_per_cycle` | 30 ticks make fewer than 30 lines, the first at `$8000` |
+| `a_trace_as_text_is_its_lines_oldest_first_each_ended_by_a_newline` | `text()` joins the lines in order with newlines; an empty trace is empty |
 | `clearing_a_trace_empties_it` | `clear` leaves none |
 | `the_cpu_is_between_instructions_only_at_a_boundary` | After reset and a step, yes; one tick into `LDA #$12`, no; asking changes no register |
 | `the_disassembly_lists_instructions_from_the_address_with_their_lengths` | `LDA #$12`, `STA $0200,X`, `JMP ($8010)`, `NOP` with addresses and lengths |
