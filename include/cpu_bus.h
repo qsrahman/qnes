@@ -43,6 +43,11 @@ public:
      * test that watches memory; it reads the cartridge through Mapper::cpu_read. */
     std::uint8_t peek(std::uint16_t address);
 
+    /* Sets a byte of the internal RAM ($0000-$1FFF, through its mirrors) with no effect on the
+     * data bus or anything else, for a debugger. Returns false, and writes nothing, for any other
+     * address: a write to a register or the cartridge has effects that are not a poke. */
+    bool poke(std::uint16_t address, std::uint8_t value);
+
     /* The controllers in ports 1 and 2 (`$4016` and `$4017`); the caller sets their buttons. */
     Controller& controller(unsigned port) { return controllers_[port]; }
 

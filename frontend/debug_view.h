@@ -211,6 +211,13 @@ inline SpaceExtent space_extent(MemorySpace space) {
     return {0x0000, 0x100};
 }
 
+/* Whether the Memory tab may set the byte: the CPU's internal RAM, the nametables and sprite memory
+ * have no effect beyond the value, while a write to a register or the cartridge is a write, not a
+ * poke (`CpuBus::poke`, `Ppu::poke_nametable`, `Ppu::poke_oam`). */
+inline bool memory_editable(MemorySpace space, std::uint16_t address) {
+    return space != MemorySpace::cpu || address < 0x2000;
+}
+
 /* Where each part of a `format_hex_row` line is, in characters from its start, so that a pane can
  * draw a byte or a character on its own (to mark it): the two hex digits of byte i begin at
  * `byte[i]`, and the character of byte i is at `ascii + i`. */

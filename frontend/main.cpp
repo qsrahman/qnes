@@ -1285,6 +1285,22 @@ private:
             }
             refresh_debugger();
         };
+        actions.poke = [this](qnes::MemorySpace space, std::uint16_t address, std::uint8_t value) {
+            if (!console_ || !qnes::memory_editable(space, address)) {
+                return false;
+            }
+            switch (space) {
+            case qnes::MemorySpace::cpu:
+                return console_->bus().poke(address, value);
+            case qnes::MemorySpace::nametables:
+                console_->ppu().poke_nametable(address, value);
+                return true;
+            case qnes::MemorySpace::oam:
+                break;
+            }
+            console_->ppu().poke_oam(static_cast<std::uint8_t>(address), value);
+            return true;
+        };
         actions.record_trace = [this](bool on) {
             tracing_ = on;
             trace_.clear();

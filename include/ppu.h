@@ -120,6 +120,13 @@ public:
      * get it, with no side effect: for a test runner and a debugger. */
     std::uint8_t peek_nametable(std::uint16_t address) const { return vram_[nametable_index(address)]; }
 
+    /* Sets a byte of a nametable as `peek_nametable` reads it, or of sprite memory, with no side
+     * effect: for a debugger. */
+    void poke_nametable(std::uint16_t address, std::uint8_t value) {
+        vram_[nametable_index(address)] = value;
+    }
+    void poke_oam(std::uint8_t index, std::uint8_t value) { oam_[index] = value; }
+
     /* The picture as 0x00RRGGBB pixels, into the caller's buffer of frame_width * frame_height. */
     void copy_rgb(std::uint32_t* out) const;
 

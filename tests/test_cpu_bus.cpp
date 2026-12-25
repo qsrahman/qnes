@@ -44,6 +44,25 @@ TEST(ram_is_repeated_every_800) {
     return true;
 }
 
+TEST(a_poke_sets_ram_through_its_mirrors_and_does_nothing_else) {
+    auto nrom = board({});
+    Ppu ppu;
+    CpuBus bus(*nrom, ppu);
+
+    bus.write(0x0000, 0x5A, kind);  // the data bus now holds $5A
+    CHECK(bus.poke(0x0010, 0x11));
+    CHECK(bus.poke(0x1810, 0x22));  // the same byte, through a mirror
+    CHECK(bus.peek(0x0010) == 0x22);
+    CHECK(bus.data_bus() == 0x5A);
+    CHECK(bus.poke(0x1FFF, 0x33) && bus.peek(0x07FF) == 0x33);
+    /* Not RAM: refused, and nothing is written (the register and the cartridge are not touched). */
+    CHECK(!bus.poke(0x2000, 0xFF));
+    CHECK(!bus.poke(0x4016, 0xFF));
+    CHECK(!bus.poke(0x8000, 0xFF));
+    CHECK(ppu.ctrl() == 0);
+    return true;
+}
+
 /*
  * Whether address holds a value: write one, read the cartridge's different byte, then read address
  * again. RAM still has the value; anything that drives nothing returns the byte just read instead.

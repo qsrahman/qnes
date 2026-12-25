@@ -11,6 +11,7 @@
 #include <array>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <utility>
@@ -44,6 +45,12 @@ struct DebugState {
  * so it never calls `peek` as it scrolls and a refresh at the same stop keeps its marks; a
  * refresh while the game runs marks what changed since the one before. Rows are drawn only when
  * seen, so the 4096 rows of the CPU's memory cost nothing until scrolled to.
+ *
+ * It is also a small hex editor: a click puts the cursor (an outline) on a byte, two hex digits
+ * set it (the first is shown at the cursor, the second sets the byte, and the cursor moves on),
+ * the arrows move the cursor, Esc drops a first digit. Only bytes `memory_editable` allows can be
+ * set, and the setting is done by the function the pane gives (`set_editor`), which returns
+ * whether it was.
  */
 class MemoryList : public wxVListBox {
 public:
@@ -54,6 +61,9 @@ public:
           font_(font),
           layout_(hex_row_layout(row_bytes)) {
         SetFont(font);
+        Bind(wxEVT_LEFT_DOWN, &MemoryList::on_click, this);
+        Bind(wxEVT_KEY_DOWN, &MemoryList::on_key, this);
+        Bind(wxEVT_CHAR, &MemoryList::on_char, this);
         wxClientDC dc(this);
 
         dc.SetFont(font_);
@@ -74,6 +84,9 @@ public:
                 bytes[i] = peek(space, static_cast<std::uint16_t>(extent.first + i));
             }
         }
+        if (space != space_) {
+            cursor_ = -1;
+        }
         if (space != space_ || bytes.size() != now_.size() || cycles < cycles_) {
             before_ = bytes;  // another memory, a game or a reset: nothing to compare with
         } else if (cycles != cycles_) {
@@ -91,6 +104,13 @@ public:
     }
 
     MemorySpace space() const { return space_; }
+    std::uint64_t cycles() const { return cycles_; }
+
+    /* Sets what changes a byte: it gets the memory, the address and the value, and says whether it
+     * was set. */
+    void set_editor(std::function<bool(MemorySpace, std::uint16_t, std::uint8_t)> editor) {
+        editor_ = std::move(editor);
+    }
 
     /* The row an address is on, or -1 if the memory does not have it. */
     static long row_of(MemorySpace space, std::uint16_t address) {
@@ -142,9 +162,135 @@ protected:
             text[1] = '\0';
             dc.DrawText(text, at(layout_.ascii + i), top);
         }
+        if (cursor_ >= static_cast<long>(first) && cursor_ < static_cast<long>(first + row_bytes)) {
+            const auto i = static_cast<unsigned>(cursor_ - static_cast<long>(first));
+            const bool editable =
+                memory_editable(space_, static_cast<std::uint16_t>(extent.first + cursor_));
+
+            dc.SetPen(wxPen(wxSystemSettings::GetColour(editable ? wxSYS_COLOUR_HIGHLIGHT
+                                                                  : wxSYS_COLOUR_GRAYTEXT),
+                            1, editable ? wxPENSTYLE_SOLID : wxPENSTYLE_DOT));
+            dc.SetBrush(*wxTRANSPARENT_BRUSH);
+            dc.DrawRectangle(at(layout_.byte[i]) - 2, rect.y + 1, 2 * char_width_ + 4,
+                             row_height_ - 2);
+            if (pending_ >= 0) {  // the first digit, over the byte's own, with a blank for the second
+                const wxColour edit = wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHT);
+
+                dc.SetBrush(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOW)));
+                dc.SetPen(*wxTRANSPARENT_PEN);
+                dc.DrawRectangle(at(layout_.byte[i]), rect.y + 2, 2 * char_width_, row_height_ - 4);
+                std::snprintf(text, sizeof text, "%X_", static_cast<unsigned>(pending_));
+                dc.SetTextForeground(edit);
+                dc.DrawText(text, at(layout_.byte[i]), top);
+            }
+        }
     }
 
 private:
+    /* The byte under the pointer: the cursor goes there, whether it hit the hex or the characters. */
+    void on_click(wxMouseEvent& event) {
+        /* The rows are all one height: HitTest gave another row on a scrolled or fresh list. */
+        const long row = static_cast<long>(GetVisibleRowsBegin()) + event.GetY() / row_height_;
+
+        SetFocus();
+        if (row < static_cast<long>(GetItemCount())) {
+            const int x = event.GetX() - 6;
+            const int hex_left = static_cast<int>(layout_.byte[0] - 1) * char_width_;
+            const int hex_right = static_cast<int>(layout_.byte[row_bytes - 1] + 3) * char_width_;
+            const int ascii_left = static_cast<int>(layout_.ascii) * char_width_;
+            const int ascii_right = static_cast<int>(layout_.ascii + row_bytes) * char_width_;
+            long column = -1;
+
+            if (x >= hex_left && x < hex_right) {
+                int best = 1 << 30;
+
+                for (unsigned i = 0; i < row_bytes; ++i) {  // the nearest byte, so a gap picks a side
+                    const int centre = static_cast<int>(layout_.byte[i] + 1) * char_width_;
+
+                    if (std::abs(x - centre) < best) {
+                        best = std::abs(x - centre);
+                        column = i;
+                    }
+                }
+            } else if (x >= ascii_left && x < ascii_right) {
+                column = (x - ascii_left) / char_width_;
+            }
+            if (column >= 0) {
+                move_cursor_to(row * row_bytes + column);
+            }
+        }
+        /* Not Skipped: the base class would select the whole row, which is for Go to and PC. */
+    }
+
+    void on_key(wxKeyEvent& event) {
+        long delta = 0;
+
+        switch (event.GetKeyCode()) {
+        case WXK_LEFT: delta = -1; break;
+        case WXK_RIGHT: delta = 1; break;
+        case WXK_UP: delta = -static_cast<long>(row_bytes); break;
+        case WXK_DOWN: delta = static_cast<long>(row_bytes); break;
+        case WXK_ESCAPE:
+            pending_ = -1;
+            Refresh();
+            return;
+        default:
+            event.Skip();
+            return;
+        }
+        if (cursor_ >= 0) {
+            move_cursor_to(cursor_ + delta);
+        }
+    }
+
+    void on_char(wxKeyEvent& event) {
+        const int key = event.GetUnicodeKey();
+        const int digit = key >= '0' && key <= '9'   ? key - '0'
+                          : key >= 'a' && key <= 'f' ? key - 'a' + 10
+                          : key >= 'A' && key <= 'F' ? key - 'A' + 10
+                                                     : -1;
+
+        if (digit < 0 || event.ControlDown() || event.AltDown() || event.RawControlDown() ||
+            cursor_ < 0) {
+            event.Skip();
+            return;
+        }
+        const SpaceExtent extent = space_extent(space_);
+        const auto address = static_cast<std::uint16_t>(extent.first + cursor_);
+
+        if (!editor_ || !memory_editable(space_, address)) {
+            return;
+        }
+        if (pending_ < 0) {
+            pending_ = digit;
+            Refresh();
+            return;
+        }
+        const auto value = static_cast<std::uint8_t>(pending_ << 4 | digit);
+
+        pending_ = -1;
+        if (editor_(space_, address, value)) {
+            move_cursor_to(cursor_ + 1);
+        }
+    }
+
+    /* Puts the cursor on a byte (a first digit not yet completed is dropped) and scrolls to it. */
+    void move_cursor_to(long index) {
+        if (index < 0 || index >= static_cast<long>(now_.size())) {
+            return;
+        }
+        const auto row = static_cast<std::size_t>(index / row_bytes);
+
+        cursor_ = index;
+        pending_ = -1;
+        if (row < GetVisibleRowsBegin()) {
+            ScrollRows(-static_cast<int>(GetVisibleRowsBegin() - row));
+        } else if (row + 2 > GetVisibleRowsEnd() && GetVisibleRowsEnd() < GetItemCount()) {
+            ScrollRows(static_cast<int>(row + 2 - GetVisibleRowsEnd()));
+        }
+        Refresh();
+    }
+
     wxFont font_;
     HexRowLayout layout_;
     int row_height_ = 16;
@@ -153,6 +299,9 @@ private:
     std::uint64_t cycles_ = 0;
     std::vector<std::uint8_t> now_;
     std::vector<std::uint8_t> before_;
+    long cursor_ = -1;   // the byte (an index into the memory) a click or arrow chose, or -1
+    int pending_ = -1;   // the first hex digit typed at the cursor, or -1
+    std::function<bool(MemorySpace, std::uint16_t, std::uint8_t)> editor_;
 };
 
 /*
@@ -175,6 +324,7 @@ public:
         std::function<void(const Watchpoint&)> add_watchpoint;
         std::function<void(const Watchpoint&)> remove_watchpoint;
         std::function<void(bool)> record_trace;
+        std::function<bool(MemorySpace, std::uint16_t, std::uint8_t)> poke;  // sets a byte
         std::function<void()> closed;
     };
 
@@ -410,6 +560,19 @@ private:
         column->Add(form, wxSizerFlags().Expand().Border(wxALL, 8));
         memory_ = new MemoryList(page, wxFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE)));
         column->Add(memory_, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
+        auto* hint = new wxStaticText(page, wxID_ANY,
+                                      "Click a byte, then type two hex digits to change it. Only RAM, "
+                                      "nametables and sprites can be changed.");
+        hint->SetForegroundColour(secondary_text());
+        hint->SetFont(hint->GetFont().Smaller());
+        column->Add(hint, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
+        memory_->set_editor([this](MemorySpace space, std::uint16_t address, std::uint8_t value) {
+            if (!actions_.poke || !actions_.poke(space, address, value)) {
+                return false;
+            }
+            memory_->show(space, peek_, memory_->cycles());  // the byte, marked as changed
+            return true;
+        });
         page->SetSizer(column);
         space_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
             memory_->show(chosen_space(), peek_, shown_.cycles);

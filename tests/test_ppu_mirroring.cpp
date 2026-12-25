@@ -86,6 +86,35 @@ TEST(each_arrangement_shares_the_tables_it_should) {
     return true;
 }
 
+/* `poke_nametable` stores where the board's arrangement says and moves no register. */
+TEST(poking_a_nametable_lands_where_the_arrangement_says_and_changes_nothing) {
+    MirrorBoard board;
+    Ppu ppu(board);
+
+    board.mode = qnes::Mirroring::vertical;  // $2000 and $2800 are one table, $2400 and $2C00 the other
+    set_address(ppu, 0x2155);
+    const std::uint16_t v = ppu.v();
+
+    ppu.poke_nametable(0x2155, 0x41);
+    ppu.poke_nametable(0x2D55, 0x42);
+    CHECK(ppu.peek_nametable(0x2955) == 0x41);  // the first table again
+    CHECK(ppu.peek_nametable(0x2555) == 0x42);
+    CHECK(ppu.v() == v);
+    return true;
+}
+
+TEST(poking_sprite_memory_sets_the_byte_as_stored) {
+    MirrorBoard board;
+    Ppu ppu(board);
+
+    ppu.poke_oam(0xFF, 0x7E);
+    ppu.poke_oam(0x02, 0xFF);  // an attribute byte keeps bits 2-4 in what is stored
+    CHECK(ppu.oam()[0xFF] == 0x7E);
+    CHECK(ppu.oam()[0x02] == 0xFF);
+    CHECK(ppu.oam_addr() == 0);
+    return true;
+}
+
 /* `peek_nametable` gives what $2007 reads in every arrangement, and touches nothing: not the
  * address, not the read buffer. */
 TEST(peeking_at_a_nametable_reads_as_the_port_does_and_changes_nothing) {

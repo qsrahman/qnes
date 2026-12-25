@@ -510,7 +510,15 @@ hex and in the characters (`hex_row_layout` says where each is in a `format_hex_
 runs `Frame::update_status` calls `DebugPane::refresh_memory` every 200 ms (`memory_refresh_milliseconds`),
 which refreshes this tab alone and only while it is the one showing, marking what changed since the last
 refresh; at a stop the marks are what the Step or Step frame changed, and stay however often the pane is
-refreshed there. A Release build at 60 fps showed 59.8 with the tab live, and no sound gaps. *Breakpoints* is one form (a choice of Execute, Write, Read or Read or
+refreshed there. A Release build at 60 fps showed 59.8 with the tab live, and no sound gaps. The list is also a small hex editor: a click puts an outline
+on a byte (the row is computed from the click, since `HitTest` gave the wrong row; the base class's row selection is left to Go to
+and PC), two hex digits set it (the first shows as `A_`, the second sets the byte and moves on), the arrows move the outline and Esc
+drops a first digit. Only what has no effect beyond its value can be set (`memory_editable`): the internal RAM
+`$0000-$1FFF` (`CpuBus::poke`, which leaves the data bus alone and refuses any other address), the nametables
+(`Ppu::poke_nametable`, by the board's arrangement) and sprite memory (`Ppu::poke_oam`, stored as given); the rest of CPU memory
+(registers, the cartridge) has effects a poke would hide, so its outline is dotted and typing does nothing. The pane's `Actions::poke`
+(set by the `Frame`, which calls the core) does it and the list reloads, so the byte shows as changed; it works while the game
+runs. *Breakpoints* is one form (a choice of Execute, Write, Read or Read or
 write; an address, or a range for the watch kinds; Add, or Return in the field) over one list of
 breakpoints and watchpoints, with Remove selected (also Delete) and Remove all. *Trace* has the
 Record trace box, a count, and the trace. The pane keeps no emulation state: `show_state` takes a
@@ -844,6 +852,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_cpu_runs_a_program_on_a_flat_bus` | A small program on 64 KB of RAM: registers, status, result and the 20-tick cycle count |
 | `the_2a03_ignores_decimal_mode` | The same program on a default CPU ends with the BCD result, so the option matters |
 | `the_2a03_lxa_loads_the_operand_into_a_and_x` | `LDA #$0F; LXA #$F3` leaves A and X at `$F3` (magic `$FF`) |
+| `a_poke_sets_ram_through_its_mirrors_and_does_nothing_else` | `CpuBus::poke` sets one RAM through its mirrors, leaves the data bus, and refuses `$2000`, `$4016` and `$8000` |
 | `ram_is_repeated_every_800` | RAM at `$0000`, `$0800`, `$1000` and `$1800` is one RAM, and neighbours stay apart |
 | `the_map_has_its_boundaries_where_it_should` | Which of 17 addresses around each boundary hold a value (none of the cartridge's, NROM having no RAM), by writing, reading elsewhere and reading back |
 | `unmapped_reads_return_the_last_value_on_the_bus` | Open-bus reads return and keep the latch; driven reads replace it |
@@ -868,6 +877,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
 | `a_snapshot_has_the_registers_and_where_the_beam_is` | After the reset sequence: PC, registers, `P` `$24`, 7 cycles, scanline 0 dot 21 |
 | `a_hex_row_has_the_address_the_bytes_in_two_halves_and_the_characters` | `format_hex_row`'s layout, at 16 and 8 bytes |
+| `only_memory_with_no_side_effect_is_editable` | `memory_editable`: RAM below `$2000`, any nametable or sprite byte; not registers or the cartridge |
 | `the_hex_row_layout_says_where_each_byte_and_character_is` | `hex_row_layout`'s columns match `format_hex_row`, in both halves and the characters |
 | `a_hex_row_wraps_at_the_top_of_the_address_space` | a row that runs past $FFFF reads from 0 |
 | `each_memory_space_has_its_first_address_and_size` | `space_extent` of the CPU, nametable and sprite memories |
@@ -1122,6 +1132,8 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `pal_exchanges_the_red_and_green_emphasis_bits` | On a PAL `Ppu` mask bit 5 lands in frame bit 7 (green) and bit 6 in frame bit 6 (red), blue as before; the same RGB as NTSC's for the same color |
 | `copy_rgb_fills_the_callers_buffer_from_the_frame` | A whole frame of one emphasized backdrop color |
 | `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
+| `poking_a_nametable_lands_where_the_arrangement_says_and_changes_nothing` | `poke_nametable` stores through the mirroring and leaves `v` alone |
+| `poking_sprite_memory_sets_the_byte_as_stored` | `poke_oam` sets any byte, attribute bits 2-4 included, and leaves `oam_addr` |
 | `peeking_at_a_nametable_reads_as_the_port_does_and_changes_nothing` | `peek_nametable` equals the `$2007` read on all five arrangements; a peek between two reads leaves `v` and the buffer alone |
 | `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
 | `the_single_screen_boards_use_different_tables` | Low and high are separate tables; each shows all four addresses |

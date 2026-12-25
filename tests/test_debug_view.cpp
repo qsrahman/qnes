@@ -47,6 +47,17 @@ TEST(a_hex_row_has_the_address_the_bytes_in_two_halves_and_the_characters) {
     return true;
 }
 
+TEST(only_memory_with_no_side_effect_is_editable) {
+    CHECK(qnes::memory_editable(qnes::MemorySpace::cpu, 0x0000));
+    CHECK(qnes::memory_editable(qnes::MemorySpace::cpu, 0x1FFF));
+    CHECK(!qnes::memory_editable(qnes::MemorySpace::cpu, 0x2000));
+    CHECK(!qnes::memory_editable(qnes::MemorySpace::cpu, 0x6000));
+    CHECK(!qnes::memory_editable(qnes::MemorySpace::cpu, 0xFFFF));
+    CHECK(qnes::memory_editable(qnes::MemorySpace::nametables, 0x2000));
+    CHECK(qnes::memory_editable(qnes::MemorySpace::oam, 0xFF));
+    return true;
+}
+
 TEST(the_hex_row_layout_says_where_each_byte_and_character_is) {
     const auto peek = [](std::uint16_t address) -> std::uint8_t {
         return static_cast<std::uint8_t>(address == 0xC003 ? 'Z' : 0xA0 + (address & 0x0F));

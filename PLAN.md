@@ -11,7 +11,7 @@ mappers. PAL is step 10. Out of scope until the end: Dendy, Famicom Disk System,
 
 ## Status
 
-Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (453 tests) build with strict warnings
+Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (457 tests) build with strict warnings
 and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM` and `_LOG`,
 `QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
 cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU

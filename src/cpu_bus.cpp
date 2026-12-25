@@ -55,6 +55,14 @@ std::uint8_t CpuBus::peek(std::uint16_t address) {
     return data_bus_;
 }
 
+bool CpuBus::poke(std::uint16_t address, std::uint8_t value) {
+    if (address > ram_end) {
+        return false;
+    }
+    ram_[address & ram_mask] = value;
+    return true;
+}
+
 void CpuBus::write(std::uint16_t address, std::uint8_t value, Access) {
     data_bus_ = value;
     if (address <= ram_end) {
