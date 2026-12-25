@@ -77,14 +77,15 @@ void LengthCounter::set_enabled(bool enabled) {
 }
 
 void LengthCounter::load(unsigned index) {
-    if (enabled_) {
+    if (enabled_ && !load_blocked_) {
         value_ = length_table[index];
     }
 }
 
-void LengthCounter::clock(bool halt) {
+void LengthCounter::clock(bool halt, bool early) {
     if (!halt && value_ != 0) {
         --value_;
+        load_blocked_ = early;
     }
 }
 
@@ -161,8 +162,16 @@ bool Pulse::muted() const {
     return period_ < 8 || target_period() > 0x7FF;
 }
 
+void Pulse::clock_length(bool early) {
+    length_.clock(halt_, early);
+}
+
 void Pulse::clock_half_frame() {
-    length_.clock(halt_);
+    clock_length();
+    clock_sweep();
+}
+
+void Pulse::clock_sweep() {
     if (sweep_divider_ == 0 && sweep_enabled_ && sweep_shift_ != 0 && !muted()) {
         period_ = static_cast<std::uint16_t>(target_period());
     }
@@ -222,8 +231,8 @@ void Triangle::clock_quarter_frame() {
     }
 }
 
-void Triangle::clock_half_frame() {
-    length_.clock(control_);
+void Triangle::clock_length(bool early) {
+    length_.clock(control_, early);
 }
 
 std::uint8_t Triangle::output() const {
@@ -470,6 +479,18 @@ float Apu::mix() const {
 }
 
 void Apu::write(std::uint16_t address, std::uint8_t value) {
+    /* The halt flag (register 0) and the length load (register 3) of a channel, written in the
+     * cycle in which the frame counter clocks the lengths, take effect after that clock; a load is
+     * ignored if the clock changed the counter. The bus runs ahead of this tick, so the clock is
+     * made now and the tick leaves the lengths alone. Evidence: blargg's pal_apu_tests
+     * 10.len_halt_timing and 11.len_reload_timing, whose readme says the same. The wiki's APU
+     * Length Counter page does not describe the cycle; the other registers of the cycle (the
+     * envelope restart, the timer) are not ordered here, as nothing documents them. */
+    if (address >= 0x4000 && address <= 0x400F && ((address & 3U) == 0 || (address & 3U) == 3) &&
+        !lengths_clocked_ && half_frame_next()) {
+        clock_lengths(true);
+        lengths_clocked_ = true;
+    }
     if (address >= 0x4000 && address <= 0x4007) {
         pulse_[(address >> 2) & 1U].write(address & 3U, value);
     } else if (address >= 0x4008 && address <= 0x400B) {
@@ -526,22 +547,44 @@ void Apu::clock_quarter_frame() {
     noise_.clock_quarter_frame();
 }
 
-void Apu::clock_half_frame() {
+void Apu::clock_lengths(bool early) {
     for (Pulse& pulse : pulse_) {
-        pulse.clock_half_frame();
+        pulse.clock_length(early);
     }
-    triangle_.clock_half_frame();
-    noise_.clock_half_frame();
+    triangle_.clock_length(early);
+    noise_.clock_length(early);
+}
+
+void Apu::clock_half_frame() {
+    if (!lengths_clocked_) {
+        clock_lengths(false);
+    }
+    for (Pulse& pulse : pulse_) {
+        pulse.clock_sweep();
+    }
+}
+
+bool Apu::half_frame_at(std::uint32_t cycle) const {
+    const FrameSteps& steps = frame_steps(region_);
+
+    return cycle == steps.half_1 ||
+           cycle == (five_step_ ? steps.five_step_clock : steps.four_step_clock);
+}
+
+bool Apu::half_frame_next() const {
+    /* The tick that completes a $4017 reset does not step the counter. */
+    return reset_delay_ != 1 && half_frame_at(frame_cycle_ + 1);
 }
 
 void Apu::step_frame_counter() {
     const FrameSteps& steps = frame_steps(region_);
 
     ++frame_cycle_;
-    if (frame_cycle_ == steps.quarter_1 || frame_cycle_ == steps.quarter_2) {
+    const bool half = half_frame_at(frame_cycle_);
+    if (half || frame_cycle_ == steps.quarter_1 || frame_cycle_ == steps.quarter_2) {
         clock_quarter_frame();
-    } else if (frame_cycle_ == steps.half_1) {
-        clock_quarter_frame();
+    }
+    if (half) {
         clock_half_frame();
     }
     if (!five_step_) {
@@ -549,15 +592,9 @@ void Apu::step_frame_counter() {
             !irq_inhibit_) {
             frame_irq_ = true;
         }
-        if (frame_cycle_ == steps.four_step_clock) {
-            clock_quarter_frame();
-            clock_half_frame();
-        } else if (frame_cycle_ == steps.four_step_wrap) {
+        if (frame_cycle_ == steps.four_step_wrap) {
             frame_cycle_ = 0;
         }
-    } else if (frame_cycle_ == steps.five_step_clock) {
-        clock_quarter_frame();
-        clock_half_frame();
     } else if (frame_cycle_ == steps.five_step_wrap) {
         frame_cycle_ = 0;
     }
@@ -587,6 +624,14 @@ void Apu::tick() {
         return;
     }
     step_frame_counter();
+    if (lengths_clocked_) {
+        lengths_clocked_ = false;
+        for (Pulse& pulse : pulse_) {
+            pulse.end_cycle();
+        }
+        triangle_.end_cycle();
+        noise_.end_cycle();
+    }
 }
 
 void LengthCounter::state(StateIo& io) {

@@ -295,7 +295,7 @@ With rendering on, on each visible line:
 ### `Apu` (`src/apu.cpp`)
 
 `CpuBus` owns one (`CpuBus::apu()`) and `run_dots`, once per CPU cycle after the bus access, calls
-`Apu::tick`. The `Apu`, `Noise` and `Dmc` take a `Region` (default NTSC): it picks the noise and DMC period tables, the frame counter's steps (`FrameSteps`: `ntsc_steps`, 4-step wrap at 29,830 cycles, or `pal_steps`, at 33,254; 5-step 37,282 or 41,566) and `clock_hz()`, the CPU clock the resampler runs from (`cpu_hz`, or `pal_cpu_hz` = 26.6017125 MHz / 16). The DMC's power-on period is its table's first entry. Not modeled for PAL: the 2A07's DMC DMA halting on an instruction's first cycle (the wiki's APU DMC page). Registers: `write(address, value)` takes `$4000`-`$4013`, `$4015` and `$4017`; only
+`Apu::tick`. The `Apu`, `Noise` and `Dmc` take a `Region` (default NTSC): it picks the noise and DMC period tables, the frame counter's steps (`FrameSteps`: `ntsc_steps`, 4-step wrap at 29,830 cycles, or `pal_steps`, at 33,254; 5-step 37,282 or 41,566) and `clock_hz()`, the CPU clock the resampler runs from (`cpu_hz`, or `pal_cpu_hz` = 26.6017125 MHz / 16). The DMC's power-on period is its table's first entry. Not modeled for PAL: the 2A07's DMC DMA halting on an instruction's first cycle (the wiki's APU DMC page). The bus access of a cycle comes before the APU's tick, but a halt flag or length load (register 0 or 3 of a channel) written in the cycle in which the frame counter clocks the lengths must come after that clock, and a load is then ignored if the clock changed the counter (blargg's `pal_apu_tests` 10 and 11): `Apu::write` sees it with `half_frame_next()`, clocks the lengths at once (`clock_lengths(true)`, an early `LengthCounter::clock`, which blocks a load until `end_cycle`) and sets `lengths_clocked_`, which makes the tick's half-frame clock skip them; `Apu::tick` clears it. Nothing of this outlives a cycle, so it is not in the state. The other registers of that cycle are not ordered. Registers: `write(address, value)` takes `$4000`-`$4013`, `$4015` and `$4017`; only
 `$4000`-`$4013` and the five channel enables are used. `read_status` is `$4015` (bits 0-3 the length
 counters of pulse 1, pulse 2, the triangle and the noise channel, bit 4 the DMC having bytes left,
 bit 6 the frame flag, which it clears, and bit 7 the DMC's flag); `peek_status` does not clear.
@@ -313,7 +313,7 @@ timer high bits (which also loads the length counter if enabled, restarts the en
 sequencer step to 0). `clock_timer` is called every other CPU cycle; the timer counts `period_`
 down and steps the sequencer through the duty table from 7 to 0. `clock_quarter_frame` runs the
 envelope (`Envelope`, shared with the noise channel); `clock_half_frame` the length counter
-(`LengthCounter`, shared by all channels but the DMC: enable, load by index, clock with halt) and then the sweep, whose target is the period
+(`LengthCounter`, shared by all channels but the DMC: enable, load by index, clock with halt) and then the sweep (`clock_length` and `clock_sweep` are its two halves), whose target is the period
 shifted, added or negated (pulse 1's negate is one more, a one's complement). `output()` is 0 when
 the duty bit is low, the length counter is 0, or the channel is muted (period under 8, or target over
 `$7FF`), else the constant volume or the envelope's decay, 0-15. 
@@ -838,6 +838,10 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_apu_makes_no_samples_until_asked_and_then_one_per_period` | None before `set_sample_rate`; a second of cycles gives 44,100; the triangle's DC is filtered out; a step in the DMC level is heard; 0 stops it |
 | `a_frame_of_the_console_makes_its_share_of_samples` | A second frame at 48 kHz gives about 799 samples |
 | `a_pal_frame_of_the_console_makes_its_share_of_samples` | A PAL console's frame (33,247.5 cycles at `pal_cpu_hz`) at 48 kHz, and `clock_hz()` is the PAL clock |
+| `a_halt_written_before_the_length_clock_stops_it_and_one_written_in_or_after_its_cycle_does_not` | NTSC and PAL, all four length channels: a halt set (and one cleared) one cycle before, in, and one cycle after the half-frame clock |
+| `a_length_load_in_the_cycle_of_the_clock_is_ignored_if_the_clock_changed_the_counter` | The same grid for a load, onto counter 6 (before: clocked; in the cycle: ignored; after: stands) and onto 0 (taken in the cycle) |
+| `a_write_in_a_length_clocks_cycle_does_not_block_the_next_cycles_load` | The block ends with the cycle |
+| `the_five_step_sequences_length_clock_orders_writes_the_same_way` | A load in the 5-step sequence's last clock is ignored |
 | `the_halt_flag_stops_the_length_counter` | 40,000 cycles with it, then without |
 | `the_length_counter_stops_at_zero` | A load of 2, three frames |
 | `constant_volume_is_the_output_and_the_envelope_decays_otherwise` | `output()` for each, and the divider period V+1 |

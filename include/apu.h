@@ -20,8 +20,11 @@ public:
     void set_enabled(bool enabled);
     /* A write of the length index (bits 7-3 of the channel's last register). */
     void load(unsigned index);
-    /* A half-frame clock; halt is the channel's halt flag. */
-    void clock(bool halt);
+    /* A half-frame clock; halt is the channel's halt flag. An early clock is one made before a
+     * register write of its own cycle (the write comes after the clock): until `end_cycle` a load
+     * is then ignored if the clock changed the counter. */
+    void clock(bool halt, bool early = false);
+    void end_cycle() { load_blocked_ = false; }
     std::uint8_t value() const { return value_; }
 
     /* Saves or loads the state (state.h). */
@@ -30,6 +33,7 @@ public:
 private:
     bool enabled_ = false;
     std::uint8_t value_ = 0;
+    bool load_blocked_ = false;  // within one cycle, so not part of the state
 };
 
 /* The envelope of the pulse and noise channels (https://www.nesdev.org/wiki/APU_Envelope). */
@@ -69,7 +73,10 @@ public:
     /* The timer runs at half the CPU's rate: call once per APU cycle. */
     void clock_timer();
     void clock_quarter_frame();  // the envelope
-    void clock_half_frame();     // the length counter and the sweep
+    void clock_length(bool early = false);
+    void clock_sweep();
+    void clock_half_frame();  // both
+    void end_cycle() { length_.end_cycle(); }
 
     bool length_active() const { return length_.value() != 0; }
     std::uint8_t output() const;
@@ -120,7 +127,8 @@ public:
     /* The timer runs at the CPU's rate: call once per CPU cycle. */
     void clock_timer();
     void clock_quarter_frame();  // the linear counter
-    void clock_half_frame();     // the length counter
+    void clock_length(bool early = false);  // a half-frame clock
+    void end_cycle() { length_.end_cycle(); }
 
     bool length_active() const { return length_.value() != 0; }
     /* 0-15: the waveform at its current step, which holds while the channel is stopped. */
@@ -158,7 +166,8 @@ public:
     /* The timer runs at the CPU's rate: call once per CPU cycle. */
     void clock_timer();
     void clock_quarter_frame() { envelope_.clock(volume_, halt_); }
-    void clock_half_frame() { length_.clock(halt_); }
+    void clock_length(bool early = false) { length_.clock(halt_, early); }
+    void end_cycle() { length_.end_cycle(); }
 
     bool length_active() const { return length_.value() != 0; }
     std::uint8_t output() const;
@@ -362,7 +371,13 @@ public:
 private:
     void clock_quarter_frame();
     void clock_half_frame();
+    /* The length counters' half of a half-frame clock, and what makes the rest of it skip them. */
+    void clock_lengths(bool early);
     void step_frame_counter();
+    /* Whether the frame counter's cycle `cycle` clocks the half-frame units, and whether the next
+     * tick does. */
+    bool half_frame_at(std::uint32_t cycle) const;
+    bool half_frame_next() const;
 
     Region region_;
     std::array<Pulse, 2> pulse_{Pulse(true), Pulse(false)};
@@ -381,6 +396,8 @@ private:
     unsigned reset_delay_ = 0;
     unsigned sample_hz_ = 0;  // as set_sample_rate was last given
     bool pending_five_step_ = false;
+    /* The length counters were clocked by a write's cycle ahead of this tick (see Apu::write). */
+    bool lengths_clocked_ = false;
 };
 
 }  // namespace qnes

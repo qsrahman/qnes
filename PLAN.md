@@ -311,7 +311,7 @@ other.
   03.irq_flag, 04.clock_jitter (also its jitter checks), 05.len_timing_mode0, 06.len_timing_mode1,
   07.irq_flag_timing and 08.irq_timing PASS. **10.len_halt_timing fails #3** ("length should be
   clocked when halted at 16629") and **11.len_reload_timing fails #4** ("reload during length clock
-  when ctr = 0 should work normally"). Not tuned around. **Cause found, not fixed:** a `$4000`-`$400F` write
+  when ctr = 0 should work normally"). Not tuned around. **Cause found, fixed in 10.8:** a `$4000`-`$400F` write
   (halt, bit 5 of register 0, or the length load, register 3) that lands in the same cycle as a
   half-frame clock must take effect *after* the clock, and a load there is ignored if the clock
   changed the counter (the ROMs' readme and `11.len_reload_timing`). Here the bus write runs before
@@ -320,29 +320,31 @@ other.
   the step at 16627. A scratch copy (not in the repository) that defers such a write to after the
   tick's clock, and ignores a load when that clock decremented the counter, passes both ROMs, keeps
   01, 04, 05 and 06 byte-identical and the 406 unit tests green. The same order is in the NTSC
-  path, so it is not PAL-specific; the NTSC builds (`apu_test`, not local) would confirm. A fix
-  wants its own step and cycle tests. **The gate is not
-  met** (8 of 10 pass), and the runner cannot run these ROMs: they report on the screen and by
+  path, so it is not PAL-specific; the NTSC builds (`apu_test`, not local) would confirm. 10.8 is that fix.
+  **With it all ten pass** by the screen. **10.7 stays open:** the runner cannot run these ROMs: they report on the screen and by
   beeps, not at `$6000`, so `qnes_blargg` ends them with "no result" (exit 3) after a minute of
   console time and `QNES_BLARGG_PAL_DIR` would register 10 failing tests. Reading the result needs
   the runner to read the screen (the picture's text), which is not written.
-- [ ] **10.8 — Length writes in a half-frame clock's cycle:** A write to a channel's first register
+- [x] **10.8 — Length writes in a half-frame clock's cycle:** A write to a channel's first register
   (the halt flag) or its fourth (the length load) in `$4000`-`$400F`, in the cycle in which the frame
   counter clocks the length counters, takes effect after the clock, and a load there is ignored if
-  the clock changed the counter. Region-independent (see 10.7's note: the cause, the trace and a
-  scratch prototype). Settle first where the order lives: a deferral inside `Apu` (as the prototype
-  does: the write is held until after the tick's frame-counter step) or the APU's tick ahead of the
-  bus access for that one case; choose the one that leaves `Console::run_dots`' order (CPU access,
-  dots, APU) unchanged, and wire it as the one place, not a special case per channel. Covers the
-  pulse, triangle and noise channels (the DMC has no length counter) and both frame-counter modes;
-  the reset-time clock in mode 1 (`$4017` bit 7) is a cycle of its own and is left as it is unless a
-  test shows otherwise. A save state taken in that cycle must keep the held write (state version 4).
-  **Gate:** cycle tests in `test_apu.cpp` for NTSC and PAL, each channel's halt (held one cycle before
-  the clock still clocks; one cycle after does not) and load (in the clock's cycle with a nonzero
-  counter is ignored, with zero is taken; one cycle either side is normal); a state round trip with
-  the write held; `10.len_halt_timing` and `11.len_reload_timing` pass as PAL by `qnes_dump`, and
-  01, 04, 05, 06 stay as before; the full suite and the NTSC ROM suites (`blargg_*`, nestest) still
-  pass. If an NTSC `apu_test` is fetched (needs permission) it is run and its result recorded.
+  the clock changed the counter. Region-independent (see 10.7's note: the cause and the trace).
+  Done in `Apu::write`: when `half_frame_next()` says the tick will clock the half-frame units, the
+  lengths (only the lengths; the sweep and the envelope are left to the tick, as nothing documents
+  their order against these writes) are clocked first as an early clock, which blocks a load for the
+  cycle if it changed the counter, and the tick skips them. `Console::run_dots`' order (CPU access,
+  dots, APU) is unchanged. The pulse, triangle and noise channels and both frame-counter modes; the
+  reset-time clock in mode 1 (`$4017` bit 7) is a cycle of its own and is left as it is. The state
+  holds nothing new: the flag lives within one cycle, so there is no state version 4 (the draft
+  expected one). `step_frame_counter` now asks `half_frame_at()` for the half clocks, so the check
+  and the clock are one condition. **Gate, met:** cycle tests in `test_apu.cpp` for NTSC and PAL
+  (halt set and cleared, load onto a counter of 6 and of 0, each of the four channels, one cycle
+  before, in and after the clock; the block ends with the cycle; the 5-step clock); `10.len_halt_timing`
+  and `11.len_reload_timing` pass as PAL by `qnes_dump`, and 01-08 render as before byte for byte;
+  410 tests, 0 failed; the NTSC `qnes_blargg` ROMs (`cpu_interrupts_v2`, `instr_timing`, `oam_*`,
+  `ppu_open_bus`, `ppu_vbl_nmi`) all report `$00`, and `cpu_dummy_reads` ends as it did before this
+  step (no `$6000` result; it reports on screen, see 9.1). nestest and an NTSC `apu_test` are not
+  local, so they were not run.
 
 Each sub-step also updates `ONBOARDING.md`.
 

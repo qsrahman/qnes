@@ -332,6 +332,151 @@ TEST(the_halt_flag_stops_the_length_counter) {
     return true;
 }
 
+/* A write of a channel's halt flag or length load in the cycle in which the frame counter clocks
+ * the lengths takes effect after the clock (blargg's pal_apu_tests 10.len_halt_timing and
+ * 11.len_reload_timing). `offset` is the write's cycle relative to the clock's: the clock is made
+ * by the tick that brings the counter to `clock_at`, which the write one cycle ahead of it (offset
+ * 0) comes before. */
+struct LengthChannel {
+    std::uint16_t base;
+    std::uint8_t halt_bit;
+    unsigned enable_bit;
+};
+
+constexpr LengthChannel length_channels[] = {
+    {0x4000, 0x20, 0x01}, {0x4004, 0x20, 0x02}, {0x4008, 0x80, 0x04}, {0x400C, 0x20, 0x08}};
+
+unsigned length_of(const Apu& apu, unsigned channel) {
+    switch (channel) {
+    case 0:
+        return apu.pulse(0).length_counter();
+    case 1:
+        return apu.pulse(1).length_counter();
+    case 2:
+        return apu.triangle().length_counter();
+    default:
+        return apu.noise().length_counter();
+    }
+}
+
+void tick_to(Apu& apu, std::uint32_t frame_cycle) {
+    while (apu.frame_cycle() != frame_cycle) {
+        apu.tick();
+    }
+}
+
+/* Runs to the cycle `offset` cycles from the write that comes just before the clock at
+ * `clock_at`, writes, and runs past the clock. */
+template <typename Write>
+void write_around_clock(Apu& apu, std::uint32_t clock_at, int offset, Write write) {
+    tick_to(apu, static_cast<std::uint32_t>(static_cast<int>(clock_at) - 1 + offset));
+    write();
+    tick(apu, static_cast<unsigned>(2 - offset));  // to two cycles past the clock
+}
+
+struct ClockedFrame {
+    qnes::Region region;
+    std::uint32_t clock_at;  // the half-frame clock of the four-step sequence
+    std::uint32_t five_step_clock_at;
+};
+
+constexpr ClockedFrame clocked_frames[] = {
+    {qnes::Region::ntsc, 14913, 37281}, {qnes::Region::pal, 16627, 41565}};
+
+TEST(a_halt_written_before_the_length_clock_stops_it_and_one_written_in_or_after_its_cycle_does_not) {
+    for (const ClockedFrame& frame : clocked_frames) {
+        for (unsigned channel = 0; channel < 4; ++channel) {
+            const LengthChannel& c = length_channels[channel];
+            const int offsets[] = {-1, 0, 1};
+            const unsigned halted_lengths[] = {6, 5, 5};  // a clock takes 6 to 5
+            for (unsigned i = 0; i < 3; ++i) {
+                Apu apu(frame.region);
+                apu.write(0x4015, 0x0F);
+                apu.write(static_cast<std::uint16_t>(c.base + 3), 0x38);  // index 7: 6
+                write_around_clock(apu, frame.clock_at, offsets[i], [&] {
+                    apu.write(c.base, c.halt_bit);
+                });
+                CHECK(length_of(apu, channel) == halted_lengths[i]);
+            }
+            /* A halt cleared in the cycle of the clock does not let it through; one cleared before
+             * it does. */
+            const unsigned freed_lengths[] = {5, 6, 6};
+            for (unsigned i = 0; i < 3; ++i) {
+                Apu apu(frame.region);
+                apu.write(0x4015, 0x0F);
+                apu.write(c.base, c.halt_bit);
+                apu.write(static_cast<std::uint16_t>(c.base + 3), 0x38);
+                write_around_clock(apu, frame.clock_at, offsets[i], [&] {
+                    apu.write(c.base, 0x00);
+                });
+                CHECK(length_of(apu, channel) == freed_lengths[i]);
+            }
+        }
+    }
+    return true;
+}
+
+TEST(a_length_load_in_the_cycle_of_the_clock_is_ignored_if_the_clock_changed_the_counter) {
+    for (const ClockedFrame& frame : clocked_frames) {
+        for (unsigned channel = 0; channel < 4; ++channel) {
+            const LengthChannel& c = length_channels[channel];
+            const std::uint16_t reg3 = static_cast<std::uint16_t>(c.base + 3);
+            const int offsets[] = {-1, 0, 1};
+            /* Counter 6 and a load of 2: before the clock the load is clocked (1), in its cycle it
+             * is ignored (the counter is just clocked: 5), after it it stands (2). */
+            const unsigned loaded[] = {1, 5, 2};
+            /* Counter 0: the clock changes nothing, so a load in its cycle is taken (2); before it,
+             * the load is clocked (1). */
+            const unsigned loaded_from_zero[] = {1, 2, 2};
+            for (unsigned i = 0; i < 3; ++i) {
+                Apu apu(frame.region);
+                apu.write(0x4015, 0x0F);
+                apu.write(reg3, 0x38);
+                write_around_clock(apu, frame.clock_at, offsets[i], [&] {
+                    apu.write(reg3, 0x18);  // index 3: 2
+                });
+                CHECK(length_of(apu, channel) == loaded[i]);
+
+                Apu from_zero(frame.region);
+                from_zero.write(0x4015, 0x0F);
+                write_around_clock(from_zero, frame.clock_at, offsets[i], [&] {
+                    from_zero.write(reg3, 0x18);
+                });
+                CHECK(length_of(from_zero, channel) == loaded_from_zero[i]);
+            }
+        }
+    }
+    return true;
+}
+
+TEST(a_write_in_a_length_clocks_cycle_does_not_block_the_next_cycles_load) {
+    for (const ClockedFrame& frame : clocked_frames) {
+        Apu apu(frame.region);
+        apu.write(0x4015, 0x01);
+        apu.write(0x4003, 0x38);
+        write_around_clock(apu, frame.clock_at, 0, [&] { apu.write(0x4003, 0x18); });
+        CHECK(apu.pulse(0).length_counter() == 5);
+        apu.write(0x4003, 0x18);
+        CHECK(apu.pulse(0).length_counter() == 2);
+    }
+    return true;
+}
+
+TEST(the_five_step_sequences_length_clock_orders_writes_the_same_way) {
+    for (const ClockedFrame& frame : clocked_frames) {
+        Apu apu(frame.region);
+        apu.write(0x4015, 0x01);
+        apu.write(0x4017, 0x80);
+        tick(apu, 5);  // past the reset, which clocks once
+        apu.write(0x4003, 0x38);
+        /* The counter is clocked at the sequence's second step (6 to 5) and again at its last
+         * (4); the load in that cycle is ignored. */
+        write_around_clock(apu, frame.five_step_clock_at, 0, [&] { apu.write(0x4003, 0x18); });
+        CHECK(apu.pulse(0).length_counter() == 4);
+    }
+    return true;
+}
+
 TEST(the_length_counter_stops_at_zero) {
     Apu apu;
 
