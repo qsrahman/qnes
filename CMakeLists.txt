@@ -56,7 +56,7 @@ target_compile_features(qnes_core PUBLIC cxx_std_17)
 target_include_directories(qnes_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_compile_definitions(qnes_core PRIVATE VERSION="${PROJECT_VERSION}")
 target_compile_options(qnes_core PRIVATE ${QNES_WARNING_FLAGS})
-target_link_libraries(qnes_core PUBLIC m6502)
+target_link_libraries(qnes_core PUBLIC m6502_cpp)
 
 if(PROJECT_IS_TOP_LEVEL)
     add_executable(qnes_dump tools/dump.cpp)
@@ -72,7 +72,6 @@ endif()
 if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     add_executable(qnes_tests
         tests/test_main.cpp
-        tests/test_cpu.cpp
         tests/test_cpu_bus.cpp
         tests/test_controller.cpp
         tests/test_keypad.cpp

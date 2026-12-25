@@ -8,7 +8,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | File | What it holds |
 |---|---|
 | `.github/workflows/ci.yml` | The CI jobs: a strict Release build and the unit tests on four compilers, the same under ASan and UBSan, and the window on a Mac |
-| `include/cpu.h` | `Cpu<Bus>`, the C++ wrapper around the C CPU library |
+| `include/cpu.h` | Names `Cpu<Bus>`, `Access` and `Tick` from `m6502.hpp`, the C++ wrapper that ships with the CPU library |
 | `include/palette.h`, `src/palette.cpp` | `rgb(entry)`: the 512-entry RGB table (color number and emphasis), made from the NTSC signal |
 | `include/ppu.h`, `src/ppu.cpp` | `Ppu`, the 2C02's frame timing, registers `$2000`-`$2007`, NMI pin, OAM, address space, background and sprites |
 | `include/console.h`, `src/console.cpp` | `Console`, the master clock that owns and advances the machine |
@@ -28,7 +28,6 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter, and mappers 74 and 191, which are it with 2 KB of CHR RAM in some bank numbers |
 | `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3, 7 and 66 (`Uxrom`, `Cnrom`, `Axrom`, `Gxrom`) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
-| `tests/test_cpu.cpp` | The `Cpu` wrapper's tests |
 | `tests/test_controller.cpp` | The controller and its ports |
 | `tests/test_cpu_bus.cpp` | The memory map's tests |
 | `tests/test_console.cpp` | The console clock's tests |
@@ -73,21 +72,7 @@ Nothing else is built yet.
 
 ### `Cpu<Bus>` (`include/cpu.h`)
 
-A header-only wrapper around `m6502_t`, the C library's CPU. `Bus` is any type with
-`read(address, Access)` and `write(address, value, Access)`, and optionally `peek(address)`; its
-presence is detected at compile time (`detail::has_peek`, a `std::void_t` test) and only then is the
-C library's peek callback set. The three C callbacks are static member functions that cast the
-`void*` context back to the `Bus` and forward, converting the access kind to the `Access` enum class,
-whose values are the C library's. The CPU does one bus access per tick through them, so the bus is
-where the console's memory map will sit. The callbacks are `noexcept`: a bus that throws ends the
-program instead of unwinding through C code. The bus is held by reference.
-
-The member functions mirror the C API one to one: `reset`, `tick` (returns the cycle and the result
-as a `Tick`), `step_instruction`, `run`, the four line setters, `registers`, `set_registers`,
-`cycle_count`, `jammed`, `snapshot` and `restore`. Errors the caller cannot cause are asserted. The
-two it can cause return `false` and change nothing: `set_registers` in the middle of an instruction,
-and `restore` of a snapshot that cannot be a CPU's state. Anything else is reachable through `raw()`,
-the underlying `m6502_t`.
+`cpu.h` only brings `mos65xx::Cpu`, `Access` and `Tick` into `namespace qnes`; the wrapper itself, and its tests, are `include/m6502.hpp` in the `mos65xx` checkout (see its `ONBOARDING.md`). `Bus` is any type with `read(address, Access)` and `write(address, value, Access)`, and optionally `peek(address)`. The CPU does one bus access per tick through them, so the bus is where the console's memory map sits. The bus is held by reference, and must not throw.
 
 ### `ricoh_2a03_config` (`src/qnes.cpp`)
 
@@ -709,13 +694,6 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_cpu_runs_a_program_on_a_flat_bus` | A small program on 64 KB of RAM: registers, status, result and the 20-tick cycle count |
 | `the_2a03_ignores_decimal_mode` | The same program on a default CPU ends with the BCD result, so the option matters |
 | `the_2a03_lxa_loads_the_operand_into_a_and_x` | `LDA #$0F; LXA #$F3` leaves A and X at `$F3` (magic `$FF`) |
-| `the_bus_sees_each_access_with_its_kind` | The reset sequence's kinds, then opcode and operand fetches, and a write with its address and value |
-| `tick_step_and_run_count_cycles` | `step_instruction` takes 2 cycles for CLC, `run(10)` runs exactly 10, and the count follows |
-| `registers_can_be_set_only_between_instructions` | `set_registers` works at a boundary and returns false, changing nothing, after a fetch |
-| `a_snapshot_restores_the_same_run` | A mid-instruction snapshot, restored, gives the same registers and count; an impossible one is refused |
-| `the_input_lines_reach_the_cpu` | IRQ with I clear enters the handler; RDY low repeats a read and holds the program counter |
-| `a_bus_without_peek_still_works` | The disassembler refuses with no peek |
-| `peek_reaches_the_disassembler_and_causes_no_access` | `LDA #$42` is disassembled through peek and the bus sees no access |
 | `ram_is_repeated_every_800` | RAM at `$0000`, `$0800`, `$1000` and `$1800` is one RAM, and neighbours stay apart |
 | `the_map_has_its_boundaries_where_it_should` | Which of 17 addresses around each boundary hold a value, by writing, reading elsewhere and reading back |
 | `unmapped_reads_return_the_last_value_on_the_bus` | Open-bus reads return and keep the latch; driven reads replace it |
