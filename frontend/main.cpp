@@ -34,6 +34,7 @@
 #include "debug_pane.h"
 #include "keypad.h"
 #include "save_files.h"
+#include "status_strip.h"
 
 namespace qnes {
 
@@ -327,15 +328,21 @@ public:
     Frame()
         : wxFrame(nullptr, wxID_ANY, "qnes"),
           screen_(new Screen(this)),
+          strip_(new StatusStrip(this)),
           timer_(this),
           keypad_(bindings()),
           history_(recent_roms) {
         load_settings();
         build_menus();
         bind_events();
+        auto* layout = new wxBoxSizer(wxVERTICAL);
+
+        layout->Add(screen_, 1, wxEXPAND);
+        layout->Add(strip_, 0, wxEXPAND);
+        SetSizer(layout);
         screen_->set_options(options_);
-        SetClientSize(Screen::size_for(scale_, options_));
-        SetMinClientSize(wxSize(width, height));
+        fit_picture(Screen::size_for(scale_, options_));
+        SetMinClientSize(wxSize(width, height + StatusStrip::height));
         show_welcome();
         update_state_field();
         screen_->SetFocus();
@@ -398,9 +405,10 @@ public:
             clock_.Pause();
         }
         update_slot_labels();
-        idle_text_ = wxString::Format("%s - %s (mapper %d) - %s", name,
-                                      qnes::board_name(static_cast<unsigned>(mapper)), mapper,
-                                      *region == qnes::Region::pal ? "PAL" : "NTSC");
+        strip_->set_game(name, wxString::Format("%s (mapper %d) \u00B7 %s",
+                                                qnes::board_name(static_cast<unsigned>(mapper)),
+                                                mapper,
+                                                *region == qnes::Region::pal ? "PAL" : "NTSC"));
         SetTitle("qnes - " + name);
         history_.AddFileToHistory(to_wx(saves_.rom()));
         restart_measurements();
@@ -524,10 +532,6 @@ private:
         bar->Append(help, "&Help");
         SetMenuBar(bar);
 
-        CreateStatusBar(4);
-        const int widths[] = {-1, 80, 90, 190};
-
-        SetStatusWidths(4, widths);
     }
 
     void bind_events() {
@@ -656,7 +660,7 @@ private:
         refresh_debugger();
         saves_.clear();
         update_slot_labels();
-        idle_text_.clear();
+        strip_->set_game("", "");
         SetTitle("qnes");
         show_welcome();
         update_state_field();
@@ -875,7 +879,7 @@ private:
     void set_scale(int scale) {
         if (!IsFullScreen()) {
             scale_ = scale;
-            SetClientSize(Screen::size_for(scale, options_));
+            fit_picture(Screen::size_for(scale, options_));
         }
         screen_->SetFocus();
     }
@@ -887,34 +891,47 @@ private:
         options_.smooth = smooth_item_->IsChecked();
         screen_->set_options(options_);
         if (!IsFullScreen() && !options_.fit) {
-            SetClientSize(Screen::size_for(scale_, options_));
+            fit_picture(Screen::size_for(scale_, options_));
         }
         screen_->SetFocus();
     }
 
+    /* The client size that leaves the picture this size above the status strip. */
+    void fit_picture(const wxSize& picture) {
+        SetClientSize(picture.x, picture.y + (strip_->IsShown() ? StatusStrip::height : 0));
+    }
+
     void toggle_fullscreen() {
-        ShowFullScreen(!IsFullScreen());
+        const bool entering = !IsFullScreen();
+
+        strip_->Show(!entering);  // the on-screen messages take its place
+        ShowFullScreen(entering);
+        Layout();
         fullscreen_item_->Check(IsFullScreen());
         screen_->set_overlay(IsFullScreen());
         screen_->SetFocus();
     }
 
-    /* A line in the status bar's first field, for a few seconds. */
+    /* A line in the status strip, in place of the game's name, for a few seconds. */
     void say(const wxString& message) {
-        SetStatusText(message, 0);
+        strip_->set_message(message);
         screen_->set_toast(message);
         message_until_ = ui_clock_.Time() + message_milliseconds;
     }
 
+    /* What the game is doing, for the strip: red when the debugger stopped it. */
     void update_state_field() {
-        SetStatusText(!console_ ? "No ROM" : paused_ ? "Paused" : "Running", 1);
+        const bool stopped =
+            debugger_ && debugger_->stop().reason != qnes::StopInfo::Reason::none;
+
+        strip_->set_state(!console_ ? StatusStrip::State::none
+                          : !paused_ ? StatusStrip::State::running
+                          : stopped  ? StatusStrip::State::stopped
+                                     : StatusStrip::State::paused);
         if (!console_ || paused_) {
-            SetStatusText("", 2);
-            SetStatusText(audio_.ok() ? wxString() : wxString("No sound device"), 3);
+            strip_->set_fps(-1);
         }
-        if (message_until_ == 0) {
-            SetStatusText(console_ ? idle_text_ : wxString("No ROM loaded"), 0);
-        }
+        update_sound();
     }
 
     /* Once a timer tick: lets a message go, and every second shows the frame rate. */
@@ -924,15 +941,13 @@ private:
         if (message_until_ != 0 && now >= message_until_) {
             message_until_ = 0;
             screen_->set_toast("");
-            update_state_field();
+            strip_->set_message("");
         }
         fullscreen_item_->Check(IsFullScreen());  // the system's own button can change it too
         screen_->set_overlay(IsFullScreen());
         if (console_ && !paused_ && fps_clock_.Time() >= 1000) {
-            SetStatusText(wxString::Format("%.1f fps", fps_frames_ * 1000.0 /
-                                                           static_cast<double>(fps_clock_.Time())),
-                          2);
-            SetStatusText(audio_text(), 3);
+            strip_->set_fps(fps_frames_ * 1000.0 / static_cast<double>(fps_clock_.Time()));
+            update_sound();
             fps_frames_ = 0;
             fps_clock_.Start(0);
         }
@@ -949,15 +964,20 @@ private:
 
     /* How the sound has run since then: the times the device ran dry (a gap) and the samples that
      * did not fit (lost), which the emulation running behind or ahead of the device makes. */
-    wxString audio_text() const {
+    void update_sound() {
         if (!audio_.ok()) {
-            return "No sound device";
+            strip_->set_sound(StatusStrip::Sound::none, "");
+            return;
         }
         const unsigned gaps = audio_.underruns() - audio_underruns_base_;
         const unsigned lost = audio_.dropped_samples() - audio_dropped_base_;
 
-        return gaps == 0 && lost == 0 ? wxString("Audio ok")
-                                      : wxString::Format("Audio: %u gaps, %u lost", gaps, lost);
+        if (gaps == 0 && lost == 0) {
+            strip_->set_sound(StatusStrip::Sound::ok, "");
+        } else {
+            strip_->set_sound(StatusStrip::Sound::trouble,
+                              wxString::Format("Sound: %u gaps, %u lost", gaps, lost));
+        }
     }
 
     void show_frame() {
@@ -1182,6 +1202,7 @@ private:
     }
 
     void refresh_debugger() {
+        update_state_field();  // a stop by the debugger shows in the strip
         if (!pane_ || !pane_->IsShown()) {
             return;
         }
@@ -1275,6 +1296,7 @@ private:
     enum : int { region_auto, region_ntsc, region_pal };
 
     Screen* screen_;
+    StatusStrip* strip_;
     wxTimer timer_;
     Keypad keypad_;
     wxFileHistory history_;
@@ -1317,7 +1339,6 @@ private:
     int region_choice_ = region_auto;  // Machine > Region; kept between runs
     double frames_per_second_ = ntsc_frames_per_second;  // of the open console's region
     SaveFiles saves_;  // the files beside the open ROM, which it names; none without a ROM
-    wxString idle_text_;  // what the status bar says when it has no message
     unsigned frames_since_save_ = 0;
     static constexpr unsigned save_every_frames = 3600;  // a minute
 };

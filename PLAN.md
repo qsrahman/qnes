@@ -395,7 +395,7 @@ other.
     one, the region printed) and Machine > Region in the window (Automatic, NTSC, PAL; kept in the
     settings; a change builds the open game again). The window's frame rate is 60.0988 or 50.0070
     Hz by region (the chart's 1,662,607 / 33,247.5), the sound and the state slots follow the
-    console, and the status bar's idle text ends with the region. The window has no command-line
+    console, and the status strip's detail text ends with the region. The window has no command-line
     region option (the menu is its option). Checked: `qnes_dump` by hand on made-up 16 KB ROMs (PAL,
     NTSC, iNES, multiple and Dendy headers; a PAL ROM with mask `$40` gives the NTSC `$20` ROM's
     picture); the window was built and started with a PAL ROM and ran 6 seconds without output, but

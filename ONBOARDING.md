@@ -45,6 +45,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches; the CHR RAM of mappers 74 and 191 |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
+| `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
 | `frontend/debug_view.h` | `format_cpu`, `format_position`, `format_registers`, `disassemble`, `between_instructions`, `TraceLog` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
@@ -746,7 +747,7 @@ file, `game.state1` to `game.state10` beside the ROM (`SaveFiles::state`; the sl
 State slot or by F6 for the next, shown in the menu as "Slot 3 - 24 Dec 14:02" or "empty" from the
 file's time by `update_slot_labels` each time a menu opens, and kept in the settings), through `Console::save_state` and `load_state` (written the same way as the
 battery RAM); a refused state says so and leaves the game as it was. Every such
-action, pause, reset and load puts a line in the status bar's first field with `say`, which a
+action, pause, reset and load puts a line in the status strip (in place of the game's name) with `say`, which a
 timer tick (`update_status`) takes down after 4 seconds, back to the game's name, board and mapper.
 The second field says No ROM, Running or Paused and the third the frames a second measured over the
 last second. The fourth is `audio_text`: Audio ok, or the gaps (the device ran dry) and lost samples
@@ -754,15 +755,15 @@ last second. The fourth is `audio_text`: Audio ok, or the gaps (the device ran d
 or No sound device when `AudioOutput` could not open one. Machine > Resume where you left off (on by default, kept in the settings): when a game is left
 (window closed, Close ROM, another ROM opened) `save_resume` writes `game.resume` beside the ROM, a
 state like the slots', and `open` runs `resume` after the battery RAM is read, which loads it
-and says so in the status bar; a file that does not fit (the ROM was replaced, a damaged file) is
+and says so in the status strip; a file that does not fit (the ROM was replaced, a damaged file) is
 ignored and the game starts at power-on, and Machine > Reset always starts over. A crash leaves the
-older file. While the window is full screen, where there is no status bar, `Screen` draws `say`'s message in a
-dark translucent box at the bottom left (`set_toast`, cleared with the status bar's message) and a
+older file. While the window is full screen, where the strip is hidden, `Screen` draws `say`'s message in a
+dark translucent box at the bottom left (`set_toast`, cleared with the strip's message) and a
 "Paused" badge at the top right while paused, through a `wxGCDC` for the alpha (`set_overlay`,
 followed from `toggle_fullscreen` and each tick). File > Save Screenshot (F12, `screenshot`) writes `Screen::snapshot`, the picture at its own
 256 x 240 whatever the window's scale, as `game-20261224-141502.png` in the Pictures folder's `qnes`
-folder (made if missing), and names the file in the status bar. Machine > Pause in the background (off by default, kept in the settings) works through `follow_activation`, called from `wxEVT_ACTIVATE`: it pauses a running game when
-the window is left and resumes it on return; `auto_paused_` marks a pause it made, so a pause the user made with Pause is never undone. Machine > Region (Automatic, NTSC, PAL; kept in the settings as `/Machine/Region`) is `region_choice_`: Automatic is `region_of` the header's timing (NTSC for iNES and "multiple"), and a Dendy ROM on Automatic is refused with a message that names the menu; a change builds the open game again in the new region (`open` on the same path), so it starts over unless a resume state of that region exists, and the status bar's idle text ends with the region. Not checked by a test or by looking at the window: the frontend was built and its menu code reviewed, not run. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they
+folder (made if missing), and names the file in the status strip. Machine > Pause in the background (off by default, kept in the settings) works through `follow_activation`, called from `wxEVT_ACTIVATE`: it pauses a running game when
+the window is left and resumes it on return; `auto_paused_` marks a pause it made, so a pause the user made with Pause is never undone. Machine > Region (Automatic, NTSC, PAL; kept in the settings as `/Machine/Region`) is `region_choice_`: Automatic is `region_of` the header's timing (NTSC for iNES and "multiple"), and a Dendy ROM on Automatic is refused with a message that names the menu; a change builds the open game again in the new region (`open` on the same path), so it starts over unless a resume state of that region exists, and the strip's detail text ends with the region. Not checked by a test or by looking at the window: the frontend was built and its menu code reviewed, not run. Machine > Mute and Volume (100, 75, 50, 25 %) scale the samples in `run` before they
 are pushed, so they act at once and the core does not know of them.
 
 View (the old Size menu): 1x to 4x set the client size to that multiple of 256 x 240 (stretched by
