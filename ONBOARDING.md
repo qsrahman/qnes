@@ -49,7 +49,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/toolbar_icons.h` | `make_icon`: the toolbar's pictures, drawn as vectors with `wxGraphicsContext` on a transparent bitmap in the system's text color (no image files) |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `format_cpu`, `format_position`, `format_registers`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `space_extent` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
+| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `space_extent` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -476,10 +476,10 @@ console until `resume`. `set_trace` takes a function called at the end of every 
 `Debugger` itself knows breakpoints and watchpoints; the console knows only the observer and the
 stop request. The window uses it through its debugger pane (below).
 
-`frontend/debug_view.h` is the text for a pane, without wxWidgets. `format_registers(console)` gives
-`PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc CYC:7 PPU:0,21` (the flags N V - D I Z C, upper case when
-set; B is not a flag of the register, U shows as `-`; CYC is `cpu_cycles()`, PPU the scanline and
-dot). `disassemble(bus, from, count)` lists instructions with their address and length through the
+`frontend/debug_view.h` is the text for a pane, without wxWidgets. `cpu_snapshot(console)` gives a
+`CpuSnapshot` (PC, A, X, Y, SP, P as the library keeps it with bit 5 set and B clear, `cpu_cycles()`, and
+the beam's scanline and dot), and `cpu_flags` names the six flags the pane shows (N V D I Z C, with their
+bits). `disassemble(bus, from, count)` lists instructions with their address and length through the
 library's `m6502_disassemble`, which needs a CPU with a `peek` callback: it makes a CPU of its own over
 `CpuBus::peek` that never ticks, so the console is untouched and no register read has a side effect;
 an address past `$FFFF` wraps. Disassembling goes forward only (a listing before PC is ambiguous on a
@@ -489,8 +489,12 @@ something only then.
 
 The window: `DebugPane` (`frontend/debug_pane.h`) is a separate, resizable `wxFrame`, top to bottom: a
 bold status line; Pause or Continue (one button, named for what it will do), Step and Step frame,
-with F8, F10 and F11 as keys; a CPU box with the registers on one line and the cycle and beam
-position on the next (`format_cpu`, `format_position`); and four tabs. *Code* is a `wxListCtrl` of
+with F8, F10 and F11 as keys; a CPU box (`make_cpu_box`, `show_cpu`) with the
+registers as cells, a small label over a bold value, the six flags as letters (bold when set, dim when clear,
+the flag's name in a tooltip) with P in hex beside them, and the cycle, scanline and dot under them. A
+value that differs from the state before the last change of time (`before_`, moved on only when the cycle
+count has moved, so a refresh at the same stop keeps the marks) is amber, so a Step shows what it changed;
+the first look at a game, and a reset, mark nothing. Then four tabs. *Code* is a `wxListCtrl` of
 the listing from PC: `▶` and bold at PC, `●` and red at a breakpoint, and a double-click on a line
 toggles a breakpoint there. *Memory* is a hex dump (`MemoryList`, a virtual `wxListCtrl`, so a row is
 made by `format_hex_row` only when it is drawn) over a choice of CPU memory ($0000-$FFFF through
@@ -853,12 +857,12 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_file_that_is_not_there_or_not_a_file_cannot_be_read` | A missing file and a folder |
 | `a_write_that_fails_leaves_no_temporary_and_the_target_alone` | A folder in the target's place, and a missing directory |
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
-| `the_registers_line_shows_the_cpu_and_where_the_beam_is` | After the reset sequence: PC, registers, `P:24`, 7 cycles, scanline 0 dot 21 |
+| `a_snapshot_has_the_registers_and_where_the_beam_is` | After the reset sequence: PC, registers, `P` `$24`, 7 cycles, scanline 0 dot 21 |
 | `a_hex_row_has_the_address_the_bytes_in_two_halves_and_the_characters` | `format_hex_row`'s layout, at 16 and 8 bytes |
 | `a_hex_row_wraps_at_the_top_of_the_address_space` | a row that runs past $FFFF reads from 0 |
 | `each_memory_space_has_its_first_address_and_size` | `space_extent` of the CPU, nametable and sprite memories |
-| `the_registers_line_is_the_cpu_part_and_the_position_part` | `format_cpu` and `format_position` give the two halves and `format_registers` joins them |
-| `the_flags_are_upper_case_when_set` | `P` of `$FF` (kept as `$EF`) shows `NV-DIZC` |
+| `the_flag_table_names_the_status_bits_the_pane_shows` | `cpu_flags` is N V D I Z C and covers every bit but 5 and 4 |
+| `a_snapshot_keeps_the_unused_bit_set_and_b_clear` | `P` of `$FF` is kept as `$EF` |
 | `an_address_is_hex_with_or_without_a_prefix` | `C000`, `$c000`, `0x2002`, spaces; refuses empty, `$`, past 16 bits, non-hex, a range |
 | `a_range_is_one_address_or_two_joined_by_a_dash` | One address is a range of one; backwards, a lone dash and three parts are refused |
 | `a_watchpoint_reads_as_its_kind_and_range` | `R $2002`, `W $2000-$2007`, `RW $0000-$00FF` |

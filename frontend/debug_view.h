@@ -27,44 +27,44 @@ struct DisassembledLine {
 };
 
 /*
- * The text of the debugger pane, with no wxWidgets. `format_cpu` is the registers, as
- * "PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc": the flags are N V - D I Z C, upper case when set
- * (bit 4, B, is no flag of the register; U is shown as '-').
+ * The CPU's registers and where the console is in time, as numbers, for the pane to lay out and to
+ * compare with the last time it looked. `p` is the library's status byte (bit 5 set, bit 4, B,
+ * clear: B is no flag of the register); `cycles` is those run, and the beam is at `scanline`
+ * and `dot`.
  */
-inline std::string format_cpu(Console& console) {
+struct CpuSnapshot {
+    std::uint16_t pc = 0;
+    std::uint8_t a = 0;
+    std::uint8_t x = 0;
+    std::uint8_t y = 0;
+    std::uint8_t sp = 0;
+    std::uint8_t p = 0;
+    std::uint64_t cycles = 0;
+    unsigned scanline = 0;
+    unsigned dot = 0;
+};
+
+inline CpuSnapshot cpu_snapshot(Console& console) {
     const m6502_registers_t regs = console.cpu().registers();
-    static constexpr char letters[] = "NV-DIZC";
-    static constexpr unsigned bits[] = {7, 6, 5, 3, 2, 1, 0};  // B (bit 4) is not a flag
-    char flags[sizeof letters];
 
-    for (unsigned i = 0; i < 7; ++i) {
-        const bool set = ((regs.p >> bits[i]) & 1U) != 0;
-        const char letter = letters[i];
-
-        flags[i] = letter == '-' || set ? letter : static_cast<char>(letter + ('a' - 'A'));
-    }
-    flags[7] = '\0';
-    char line[64];
-
-    std::snprintf(line, sizeof line, "PC:%04X A:%02X X:%02X Y:%02X SP:%02X P:%02X %s", regs.pc,
-                  regs.a, regs.x, regs.y, regs.sp, regs.p, flags);
-    return line;
+    return {regs.pc, regs.a, regs.x, regs.y, regs.sp, regs.p,
+            console.cpu_cycles(), console.ppu().scanline(), console.ppu().dot()};
 }
 
-/* "CYC:7 PPU:0,21": the cycles run, and the beam's scanline and dot. */
-inline std::string format_position(Console& console) {
-    char line[48];
+/* The status register's flags the pane shows, left to right as the register is written: bit 5 (always
+ * set) and bit 4 (B) are no flags, and D is there though the 2A03 ignores it. */
+struct FlagInfo {
+    char letter;
+    unsigned bit;
+    const char* name;
+};
 
-    std::snprintf(line, sizeof line, "CYC:%llu PPU:%u,%u",
-                  static_cast<unsigned long long>(console.cpu_cycles()), console.ppu().scanline(),
-                  console.ppu().dot());
-    return line;
-}
-
-/* Both, in one line: "PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc CYC:7 PPU:0,21". */
-inline std::string format_registers(Console& console) {
-    return format_cpu(console) + " " + format_position(console);
-}
+inline constexpr FlagInfo cpu_flags[] = {{'N', 7, "Negative"},
+                                         {'V', 6, "Overflow"},
+                                         {'D', 3, "Decimal (has no effect on the 2A03)"},
+                                         {'I', 2, "Interrupt disable"},
+                                         {'Z', 1, "Zero"},
+                                         {'C', 0, "Carry"}};
 
 namespace detail {
 inline std::string_view trim(std::string_view text) {

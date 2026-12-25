@@ -1369,8 +1369,7 @@ private:
             state.has_game = true;
             state.running = !paused_;
             state.status = paused_ ? stop_text() : wxString("Running: Pause to look at it");
-            state.cpu = qnes::format_cpu(*console_);
-            state.position = qnes::format_position(*console_);
+            state.cpu = qnes::cpu_snapshot(*console_);
             state.pc = console_->cpu().registers().pc;
             state.lines = qnes::disassemble(console_->bus(), state.pc, 24);
             state.peek = [this](qnes::MemorySpace space, std::uint16_t address) -> std::uint8_t {

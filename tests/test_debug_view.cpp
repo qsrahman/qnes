@@ -24,12 +24,15 @@ std::unique_ptr<Console> console_with_program() {
     return nrom ? std::make_unique<Console>(std::move(nrom)) : nullptr;
 }
 
-TEST(the_registers_line_shows_the_cpu_and_where_the_beam_is) {
+TEST(a_snapshot_has_the_registers_and_where_the_beam_is) {
     auto console = console_with_program();
 
     console->step_instruction();  // the reset sequence: 7 cycles, 21 dots
-    CHECK(qnes::format_registers(*console) ==
-          "PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc CYC:7 PPU:0,21");
+    const qnes::CpuSnapshot snapshot = qnes::cpu_snapshot(*console);
+
+    CHECK(snapshot.pc == 0x8000 && snapshot.a == 0 && snapshot.x == 0 && snapshot.y == 0);
+    CHECK(snapshot.sp == 0xFD && snapshot.p == 0x24);
+    CHECK(snapshot.cycles == 7 && snapshot.scanline == 0 && snapshot.dot == 21);
     return true;
 }
 
@@ -61,28 +64,28 @@ TEST(each_memory_space_has_its_first_address_and_size) {
     return true;
 }
 
-TEST(the_registers_line_is_the_cpu_part_and_the_position_part) {
-    auto console = console_with_program();
+TEST(the_flag_table_names_the_status_bits_the_pane_shows) {
+    std::string letters;
+    unsigned mask = 0;
 
-    console->step_instruction();
-    CHECK(qnes::format_cpu(*console) == "PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc");
-    CHECK(qnes::format_position(*console) == "CYC:7 PPU:0,21");
-    CHECK(qnes::format_registers(*console) ==
-          qnes::format_cpu(*console) + " " + qnes::format_position(*console));
+    for (const qnes::FlagInfo& flag : qnes::cpu_flags) {
+        letters += flag.letter;
+        mask |= 1U << flag.bit;
+    }
+    CHECK(letters == "NVDIZC");
+    CHECK(mask == 0xCF);  // everything but bits 5 and 4
     return true;
 }
 
-TEST(the_flags_are_upper_case_when_set) {
+TEST(a_snapshot_keeps_the_unused_bit_set_and_b_clear) {
     auto console = console_with_program();
 
     console->step_instruction();
     m6502_registers_t regs = console->cpu().registers();
 
-    regs.p = 0xFF;  // the snapshot keeps U set and B clear
+    regs.p = 0xFF;
     CHECK(console->cpu().set_registers(regs));
-    const std::string line = qnes::format_registers(*console);
-
-    CHECK(line.find("NV-DIZC") != std::string::npos);
+    CHECK(qnes::cpu_snapshot(*console).p == 0xEF);
     return true;
 }
 

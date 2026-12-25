@@ -6,6 +6,7 @@
 #include <wx/wx.h>
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -21,8 +22,7 @@ struct DebugState {
     bool has_game = false;
     bool running = false;  // the game is running, so the first button pauses it
     wxString status;       // "Paused", "Stopped at the breakpoint $FEC3", ...
-    std::string cpu;       // format_cpu
-    std::string position;  // format_position
+    CpuSnapshot cpu;
     std::vector<DisassembledLine> lines;  // the listing, from PC
     std::uint16_t pc = 0;
     std::vector<std::uint16_t> breakpoints;
@@ -136,12 +136,7 @@ public:
 
         auto* cpu_box = new wxStaticBoxSizer(wxVERTICAL, panel, "CPU");
 
-        cpu_ = new wxStaticText(cpu_box->GetStaticBox(), wxID_ANY, "");
-        position_ = new wxStaticText(cpu_box->GetStaticBox(), wxID_ANY, "");
-        cpu_->SetFont(mono);
-        position_->SetFont(mono);
-        cpu_box->Add(cpu_, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, 6));
-        cpu_box->Add(position_, wxSizerFlags().Border(wxALL, 6));
+        make_cpu_box(cpu_box, mono);
         column->Add(cpu_box, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
 
         auto* pages = new wxNotebook(panel, wxID_ANY);
@@ -181,8 +176,7 @@ public:
         run_->Enable(state.has_game);
         step_->Enable(state.has_game);
         frame_->Enable(state.has_game);
-        cpu_->SetLabel(state.cpu);
-        position_->SetLabel(state.position);
+        show_cpu(state);
         show_code(state);
         show_memory(state);
         show_breakpoints(state);
@@ -201,6 +195,95 @@ private:
     };
 
     void toggle_run() { (running_ ? actions_.pause : actions_.resume)(); }
+
+    /* The registers as cells (a small label over a value), the flags as letters that are bold when set
+     * and dim when clear, and the position in time under them. */
+    void make_cpu_box(wxStaticBoxSizer* box, const wxFont& mono) {
+        wxWindow* in = box->GetStaticBox();
+        const wxFont value_font = wxFont(wxFontInfo(15).Family(wxFONTFAMILY_TELETYPE).Bold());
+        auto* cells = new wxBoxSizer(wxHORIZONTAL);
+        static constexpr const char* names[] = {"PC", "A", "X", "Y", "SP"};
+
+        for (std::size_t i = 0; i < register_count; ++i) {
+            auto* cell = new wxBoxSizer(wxVERTICAL);
+            auto* label = new wxStaticText(in, wxID_ANY, names[i]);
+            auto* value = new wxStaticText(in, wxID_ANY, "--");
+
+            label->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+            value->SetFont(value_font);
+            cell->Add(label, wxSizerFlags().CenterHorizontal());
+            cell->Add(value, wxSizerFlags().CenterHorizontal());
+            cells->Add(cell, wxSizerFlags(i == 0 ? 2 : 1).Expand());
+            values_[i] = value;
+        }
+        box->Add(cells, wxSizerFlags().Expand().Border(wxALL, 8));
+
+        auto* flags = new wxBoxSizer(wxHORIZONTAL);
+
+        for (std::size_t i = 0; i < flag_count; ++i) {
+            auto* flag = new wxStaticText(in, wxID_ANY, std::string(1, cpu_flags[i].letter));
+
+            flag->SetFont(value_font);
+            flag->SetToolTip(cpu_flags[i].name);
+            flags->Add(flag, wxSizerFlags(1).CenterVertical());
+            flags_[i] = flag;
+        }
+        flags_value_ = new wxStaticText(in, wxID_ANY, "");
+        flags_value_->SetFont(mono);
+        flags->Add(flags_value_, wxSizerFlags(2).CenterVertical());
+        box->Add(flags, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, 8));
+        time_ = new wxStaticText(in, wxID_ANY, "");
+        time_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+        box->Add(time_, wxSizerFlags().Border(wxALL, 8));
+    }
+
+    /* What is shown is compared with the state before the last change of time, so the registers a
+     * Step changed stay marked however often the pane is refreshed at that stop. */
+    void show_cpu(const DebugState& state) {
+        const CpuSnapshot& now = state.cpu;
+
+        if (!state.has_game || !have_shown_ || now.cycles < shown_.cycles) {
+            before_ = now;  // nothing before it to compare with: no game, the first look, a reset
+        } else if (now.cycles != shown_.cycles) {
+            before_ = shown_;
+        }
+        shown_ = now;
+        have_shown_ = state.has_game;
+        const wxColour changed(255, 159, 10);
+        const wxColour plain = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
+        const wxColour dim = wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
+        const std::array<unsigned, register_count> now_values = {now.pc, now.a, now.x, now.y, now.sp};
+        const std::array<unsigned, register_count> was = {before_.pc, before_.a, before_.x,
+                                                          before_.y, before_.sp};
+
+        for (std::size_t i = 0; i < register_count; ++i) {
+            values_[i]->SetLabel(state.has_game ? wxString::Format(i == 0 ? "%04X" : "%02X",
+                                                                   now_values[i])
+                                                : wxString("--"));
+            values_[i]->SetForegroundColour(state.has_game && now_values[i] != was[i] ? changed
+                                                                                        : plain);
+        }
+        for (std::size_t i = 0; i < flag_count; ++i) {
+            const unsigned bit = cpu_flags[i].bit;
+            const bool set = state.has_game && ((now.p >> bit) & 1U) != 0;
+            const bool flipped = state.has_game && set != (((before_.p >> bit) & 1U) != 0);
+
+            flags_[i]->SetForegroundColour(flipped ? changed : set ? plain : dim);
+            flags_[i]->SetFont(set ? flags_[i]->GetFont().Bold() : flags_[i]->GetFont().GetBaseFont());
+        }
+        flags_value_->SetLabel(state.has_game ? wxString::Format("P %02X", now.p) : wxString());
+        time_->SetLabel(state.has_game
+                            ? wxString::Format("Cycle %llu   Scanline %u   Dot %u",
+                                               static_cast<unsigned long long>(now.cycles),
+                                               now.scanline, now.dot)
+                            : wxString());
+        for (wxStaticText* text : values_) {
+            text->Refresh();
+        }
+        for (wxStaticText* text : flags_) {
+            text->Refresh();
+        }
+    }
 
     wxWindow* make_code_page(wxWindow* parent, const wxFont& mono) {
         code_ = new wxListCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
@@ -482,8 +565,15 @@ private:
     wxButton* run_;
     wxButton* step_;
     wxButton* frame_;
-    wxStaticText* cpu_;
-    wxStaticText* position_;
+    static constexpr std::size_t register_count = 5;
+    static constexpr std::size_t flag_count = sizeof cpu_flags / sizeof cpu_flags[0];
+    std::array<wxStaticText*, register_count> values_{};
+    std::array<wxStaticText*, flag_count> flags_{};
+    wxStaticText* flags_value_;
+    wxStaticText* time_;
+    CpuSnapshot shown_;   // what the CPU box says now
+    bool have_shown_ = false;
+    CpuSnapshot before_;  // the state before the last change of time, which it is compared with
     wxListCtrl* code_;
     wxChoice* space_;
     wxTextCtrl* go_;
