@@ -53,7 +53,7 @@ void Uxrom::ppu_write(std::uint16_t address, std::uint8_t value) {
 
 std::unique_ptr<Cnrom> Cnrom::create(Cartridge cart) {
     if (cart.mapper != 3 || (cart.prg.size() != prg_16k && cart.prg.size() != prg_32k) ||
-        cart.chr_ram || cart.chr.empty()) {
+        cart.chr_ram || cart.chr.empty() || cart.chr.size() % chr_8k != 0) {
         return nullptr;
     }
     return std::unique_ptr<Cnrom>(new Cnrom(std::move(cart)));

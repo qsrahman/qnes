@@ -148,6 +148,9 @@ TEST(cnrom_refuses_other_images) {
     CHECK(qnes::Cnrom::create(cartridge(0, 2, 16384, 4)) == nullptr);
     CHECK(qnes::Cnrom::create(cartridge(3, 4, 16384, 4)) == nullptr);  // 64 KB of PRG
     CHECK(qnes::Cnrom::create(cartridge(3, 2, 16384, 0)) == nullptr);  // CHR RAM
+    Cartridge small_chr = cartridge(3, 2, 16384, 1);
+    small_chr.chr.resize(2048);  // under one bank: a bank number would index past it
+    CHECK(qnes::Cnrom::create(small_chr) == nullptr);
     return true;
 }
 

@@ -18,7 +18,8 @@ constexpr std::size_t prg_512k = 524288;
 
 std::unique_ptr<Mmc1> Mmc1::create(Cartridge cart) {
     if (cart.mapper != 1 || cart.prg.size() < 2 * prg_16k || cart.prg.size() > prg_512k ||
-        (cart.chr_ram ? !cart.chr.empty() : cart.chr.empty())) {
+        cart.prg.size() % prg_16k != 0 ||
+        (cart.chr_ram ? !cart.chr.empty() : cart.chr.empty() || cart.chr.size() % chr_8k != 0)) {
         return nullptr;
     }
     return std::unique_ptr<Mmc1>(new Mmc1(std::move(cart)));

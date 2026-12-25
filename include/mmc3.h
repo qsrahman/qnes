@@ -14,7 +14,7 @@ namespace qnes {
  * 0 within each 8 KB of $8000-$FFFF:
  *   $8000 bank select: bits 0-2 name the bank register R0-R7 the next $8001 loads, bit 6 the PRG
  *         mode, bit 7 the CHR inversion.  $8001 bank data.
- *   $A000 mirroring (bit 0: 0 horizontal, 1 vertical; none with four-screen).  $A001 PRG RAM:
+ *   $A000 mirroring (bit 0: 0 vertical, 1 horizontal; none with four-screen).  $A001 PRG RAM:
  *         bit 7 chip enable, bit 6 write protect.
  *   $C000 IRQ latch.  $C001 IRQ reload.  $E000 IRQ disable and acknowledge.  $E001 IRQ enable.
  * R0 and R1 are 2 KB CHR banks (the low bit is ignored), R2-R5 1 KB ones; R6 and R7 are 8 KB PRG

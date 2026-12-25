@@ -404,6 +404,13 @@ TEST(mmc1_refuses_other_images) {
     CHECK(qnes::Mmc1::create(cartridge(1, 0)) == nullptr);   // 16 KB of PRG
     CHECK(qnes::Mmc1::create(cartridge(64, 0)) == nullptr);  // 1 MB
     CHECK(qnes::Mmc1::create(cartridge(2, 2)) != nullptr);
+
+    Cartridge small_chr = cartridge(2, 1);  // 4 KB of CHR: fewer banks than the board indexes
+    small_chr.chr.resize(2048);
+    CHECK(qnes::Mmc1::create(small_chr) == nullptr);
+    Cartridge odd_prg = cartridge(2, 2);  // 40000 bytes: not 16 KB banks
+    odd_prg.prg.resize(40000);
+    CHECK(qnes::Mmc1::create(odd_prg) == nullptr);
     return true;
 }
 

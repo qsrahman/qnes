@@ -556,7 +556,7 @@ number past the ROM wraps with `%`, and every board starts on bank 0; neither is
 - `Uxrom`: `bank_` (16 KB) shows at `$8000`-`$BFFF`; `$C000`-`$FFFF` is always the last bank. CHR is
   8 KB of RAM, or of ROM if the image has exactly 8 KB.
 - `Cnrom`: PRG is read as NROM's is (16 KB repeats). `bank_` (8 KB) picks the CHR ROM at `$0000`;
-  CHR writes are ignored.
+  CHR writes are ignored. `create` refuses a CHR ROM that is not a whole number of 8 KB banks.
 - `Axrom`: bits 0-2 pick a 32 KB bank over all of `$8000`-`$FFFF`; bit 4 makes `mirroring()` return
   `single_high` instead of `single_low`, and the PPU follows it at once. CHR is 8 KB of RAM.
 - `Gxrom` (mapper 66, GNROM and MHROM): the register is `xxPP xxCC`, bits 4-5 a 32 KB PRG bank and
