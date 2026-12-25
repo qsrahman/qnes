@@ -11,7 +11,7 @@ mappers. PAL is step 10. Out of scope until the end: Dendy, Famicom Disk System,
 
 ## Status
 
-Every step is done (2026-12-24) but 9.6.2, the debugger pane's window (added 2026-12-25). `qnes_core` and `qnes_tests` (439 tests) build with strict warnings
+Every step is done (2026-12-25), the debugger pane's window (9.6) included. `qnes_core` and `qnes_tests` (440 tests) build with strict warnings
 and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM` and `_LOG`,
 `QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
 cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU
@@ -211,11 +211,21 @@ the rest; the numbers stay as they are.
     `CpuBus::peek`, so a read has no side effect). **Gate:** `tests/test_debug_view.cpp`: the
     registers line after reset, the flags, a listing with lengths, no change to the console, the
     wrap at `$FFFF`.
-  - [ ] **9.6.2 — The window:** A Debug menu and a pane (registers, disassembly from PC, breakpoint
+  - [x] **9.6.2 — The window:** A Debug menu and a pane (registers, disassembly from PC, breakpoint
     list with add and remove by hex address) over a `Debugger`; Break, Continue, Step instruction
     and Step frame. A stop pauses the emulation without pushing audio; watchpoints and a trace
     are a later piece. **Gate:** builds, and the window is run and driven by hand or by
     the computer-use tools, which this plan has not done for the window before.
+    Done (2026-12-25): `frontend/debug_pane.h` (`DebugPane`, a separate window, Machine >
+    Debugger, Ctrl/Cmd+D) and the `Frame`'s wiring in `main.cpp`. Driven in the real window on Mega
+    Man 3 with the computer-use tools: Stop paused it, Step ran one `INX` (2 cycles), Step frame
+    29,780 cycles (one NTSC frame), a breakpoint typed as `$FEC3` stopped Continue there with the
+    status naming it, Remove let Continue run on, closing the window left the game running and
+    reopening it worked. Not driven: a watchpoint (there is no way to add one in the window), a
+    PAL game, a jammed CPU, and the keyboard shortcut. A game paused at a frame's end or on a
+    watchpoint is usually mid-instruction, so the listing from PC is wrong until a Step; the status
+    says so (`between_instructions`, which asks the library to set the registers to themselves).
+    The registers are shown as of a stop, not live while running.
 
 ### 10. PAL
 

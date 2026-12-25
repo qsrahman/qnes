@@ -47,6 +47,14 @@ inline std::string format_registers(Console& console) {
     return line;
 }
 
+/* Whether the CPU is at the start of an instruction, where PC is the address of one: a game that
+ * stops at the end of a frame or on a watchpoint usually is not, and a listing from PC is then
+ * not what runs next. The library lets the registers be set only between instructions, which this
+ * asks of it with the values they have. */
+inline bool between_instructions(Console& console) {
+    return console.cpu().set_registers(console.cpu().registers());
+}
+
 namespace detail {
 
 inline std::uint8_t peek_thunk(void* context, std::uint16_t address) {

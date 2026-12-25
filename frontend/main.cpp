@@ -6,6 +6,7 @@
  */
 #include <console.h>
 #include <controller.h>
+#include <debugger.h>
 #include <ines.h>
 #include <mapper.h>
 #include <qnes.h>
@@ -30,6 +31,7 @@
 #include <vector>
 
 #include "audio.h"
+#include "debug_pane.h"
 #include "keypad.h"
 #include "save_files.h"
 
@@ -381,6 +383,7 @@ public:
         }
         save_resume();  // of the game being left
         save_battery();
+        detach_debugger();  // it must go before the console it is attached to
         console_ = std::make_unique<qnes::Console>(std::move(board), *region);
         frames_per_second_ =
             *region == qnes::Region::pal ? pal_frames_per_second : ntsc_frames_per_second;
@@ -399,6 +402,7 @@ public:
         SetTitle("qnes - " + name);
         history_.AddFileToHistory(to_wx(saves_.rom()));
         restart_measurements();
+        attach_debugger();
         screen_->show(blank());
         update_state_field();
         say(resume() ? "Resumed where you left off (Machine > Reset starts over)"
@@ -483,6 +487,8 @@ private:
         region->AppendRadioItem(id_region_1 + region_pal, "&PAL");
         region->Check(id_region_1 + region_choice_, true);
         machine->AppendSubMenu(region, "R&egion");
+        machine->AppendSeparator();
+        machine->Append(id_debugger, "&Debugger\tCtrl+D");
 
         auto* view = new wxMenu;
 
@@ -562,6 +568,7 @@ private:
                  }
              },
              id_region_1, id_region_1 + region_pal);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { toggle_debugger(); }, id_debugger);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { reset(); }, id_reset);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { save_state(); }, id_save_state);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { load_state(); }, id_load_state);
@@ -642,7 +649,9 @@ private:
         }
         save_resume();
         save_battery();
+        detach_debugger();
         console_.reset();
+        refresh_debugger();
         saves_.clear();
         update_slot_labels();
         idle_text_.clear();
@@ -826,6 +835,9 @@ private:
         if (paused) {
             clock_.Pause();
         } else {
+            if (debugger_) {
+                debugger_->resume();  // a stop that is still standing would end every frame
+            }
             clock_.Resume();
             restart_measurements();
         }
@@ -965,6 +977,7 @@ private:
         const double due = static_cast<double>(clock_.Time()) * frames_per_second_ / 1000.0;
         const float gain = muted_ ? 0.0F : static_cast<float>(volumes[volume_]) / 100.0F;
         int count = 0;
+        bool stopped = false;  // by the debugger
 
         while (audio_.ok() ? audio_.queued() < audio_lead_samples
                            : static_cast<double>(frames_done_) + 1 <= due) {
@@ -976,6 +989,11 @@ private:
                 sample *= gain;
             }
             audio_.push(samples);
+            if (debugger_ && debugger_->stop().reason != qnes::StopInfo::Reason::none) {
+                ++count;
+                stopped = true;
+                break;
+            }
             if (++count == max_frames_per_tick) {
                 frames_done_ = static_cast<std::uint64_t>(due);  // give up the frames not run
                 break;
@@ -990,6 +1008,147 @@ private:
         if (count != 0) {
             show_frame();
         }
+        if (stopped) {
+            set_paused(true);
+            refresh_debugger();  // its status says why; set_paused's message is overwritten
+            say(stop_text());
+        }
+    }
+
+    /* The debugger: the window is made when first asked for, and a `qnes::Debugger` is attached to
+     * the console only while it is showing, so a game pays for it only then. The breakpoints are
+     * kept here, so they outlast a console and a closed window. */
+    void toggle_debugger() {
+        if (pane_ && pane_->IsShown()) {
+            pane_->Close();
+            return;
+        }
+        if (!pane_) {
+            pane_ = new DebugPane(this, debug_actions());
+        }
+        pane_->Show();
+        attach_debugger();
+        refresh_debugger();
+    }
+
+    DebugPane::Actions debug_actions() {
+        DebugPane::Actions actions;
+
+        actions.stop = [this] {
+            if (console_ && !paused_) {
+                set_paused(true);
+            }
+            refresh_debugger();
+        };
+        actions.resume = [this] {
+            if (console_ && paused_) {
+                set_paused(false);  // which lets go of a stop
+            }
+            refresh_debugger();
+        };
+        actions.step = [this] { debug_step(false); };
+        actions.step_frame = [this] { debug_step(true); };
+        actions.add_breakpoint = [this](std::uint16_t address) {
+            if (std::find(breakpoints_.begin(), breakpoints_.end(), address) == breakpoints_.end()) {
+                breakpoints_.push_back(address);
+            }
+            if (debugger_) {
+                debugger_->add_breakpoint(address);
+            }
+            refresh_debugger();
+        };
+        actions.remove_breakpoint = [this](std::uint16_t address) {
+            breakpoints_.erase(std::remove(breakpoints_.begin(), breakpoints_.end(), address),
+                               breakpoints_.end());
+            if (debugger_) {
+                debugger_->remove_breakpoint(address);
+            }
+            refresh_debugger();
+        };
+        actions.closed = [this] { detach_debugger(); };
+        return actions;
+    }
+
+    void attach_debugger() {
+        detach_debugger();
+        if (console_ && pane_ && pane_->IsShown()) {
+            debugger_ = std::make_unique<qnes::Debugger>(*console_);
+            for (const std::uint16_t address : breakpoints_) {
+                debugger_->add_breakpoint(address);
+            }
+        }
+    }
+
+    /* The console keeps a stop request after its debugger goes, and would run no frame. */
+    void detach_debugger() {
+        debugger_.reset();
+        if (console_) {
+            console_->clear_stop();
+        }
+    }
+
+    /* Why the debugger stopped the console, for the status bar and the window. */
+    wxString stop_text() const {
+        if (!debugger_ || !console_) {
+            return "Paused";
+        }
+        const qnes::StopInfo& stop = debugger_->stop();
+
+        switch (stop.reason) {
+        case qnes::StopInfo::Reason::breakpoint:
+            return wxString::Format("Stopped at the breakpoint $%04X", stop.address);
+        case qnes::StopInfo::Reason::watchpoint:
+            return wxString::Format("Stopped: %s of $%04X", stop.access.write ? "write" : "read",
+                                    stop.address);
+        default:
+            break;
+        }
+        if (!paused_) {
+            return "Running";
+        }
+        return qnes::between_instructions(*console_)
+                   ? wxString("Paused")
+                   : wxString("Paused mid-instruction (PC is not an instruction start; Step finishes it)");
+    }
+
+    void refresh_debugger() {
+        if (!pane_ || !pane_->IsShown()) {
+            return;
+        }
+        if (!console_) {
+            pane_->show_state("No ROM", "", {}, 0, breakpoints_);
+            return;
+        }
+        const std::uint16_t pc = console_->cpu().registers().pc;
+
+        pane_->show_state(paused_ ? stop_text() : wxString("Running (Stop to look)"),
+                          qnes::format_registers(*console_),
+                          qnes::disassemble(console_->bus(), pc, 20), pc, breakpoints_);
+    }
+
+    /* One instruction or one frame, with the game paused (this pauses it): the samples it makes
+     * are dropped, and a stop is cleared first so the step runs. */
+    void debug_step(bool whole_frame) {
+        if (!console_ || !debugger_) {
+            return;
+        }
+        if (console_->cpu().jammed()) {
+            say("The CPU is jammed: only Reset helps");
+            return;
+        }
+        if (!paused_) {
+            set_paused(true);
+        }
+        debugger_->resume();
+        console_->controller(0).set_buttons(keypad_.sample());
+        if (whole_frame) {
+            console_->run_frame();
+        } else {
+            (void)console_->step_instruction();
+        }
+        (void)console_->bus().apu().take_samples();
+        show_frame();
+        refresh_debugger();
     }
 
     void save_settings() {
@@ -1030,6 +1189,7 @@ private:
         id_scale_1 = id_volume_1 + volume_count,
         id_slot_1 = id_scale_1 + max_scale,
         id_next_slot = id_slot_1 + state_slots,
+        id_debugger,
         id_region_1
     };
 
@@ -1069,6 +1229,9 @@ private:
     unsigned audio_dropped_base_ = 0;
     AudioOutput audio_;
     std::unique_ptr<qnes::Console> console_;
+    std::unique_ptr<qnes::Debugger> debugger_;  // after console_: it goes first
+    DebugPane* pane_ = nullptr;                // a child of this window
+    std::vector<std::uint16_t> breakpoints_;
     std::uint64_t frames_done_ = 0;
     int region_choice_ = region_auto;  // Machine > Region; kept between runs
     double frames_per_second_ = ntsc_frames_per_second;  // of the open console's region

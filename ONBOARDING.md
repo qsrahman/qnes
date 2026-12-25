@@ -45,6 +45,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches; the CHR RAM of mappers 74 and 191 |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
+| `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
 | `frontend/debug_view.h` | `format_registers` and `disassemble`: the text of the debugger pane, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
@@ -470,7 +471,7 @@ early after the cycle and runs nothing while the request stands, `Debugger::resu
 `tick` and `step_instruction` do not look at it. `stop()` keeps the first thing that stopped the
 console until `resume`. `set_trace` takes a function called at the end of every cycle. Only
 `Debugger` itself knows breakpoints and watchpoints; the console knows only the observer and the
-stop request. The window does not use any of it yet.
+stop request. The window uses it through its debugger pane (below).
 
 `frontend/debug_view.h` is the text for a pane, without wxWidgets. `format_registers(console)` gives
 `PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc CYC:7 PPU:0,21` (the flags N V - D I Z C, upper case when
@@ -479,7 +480,24 @@ dot). `disassemble(bus, from, count)` lists instructions with their address and 
 library's `m6502_disassemble`, which needs a CPU with a `peek` callback: it makes a CPU of its own over
 `CpuBus::peek` that never ticks, so the console is untouched and no register read has a side effect;
 an address past `$FFFF` wraps. Disassembling goes forward only (a listing before PC is ambiguous on a
-6502). Not shown yet: the window (9.6.2).
+6502). `between_instructions(console)` says whether the CPU is at an instruction start (the library allows
+setting registers only there, so it sets them to what they are), because a listing from PC means
+something only then.
+
+The window: `DebugPane` (`frontend/debug_pane.h`) is a separate `wxFrame` with the status, the
+registers line, a read-only listing (`>` at PC, `*` at a breakpoint), Stop, Continue, Step, Step
+frame, an address field (hex, `$` or `0x` allowed) with Add and Remove, and the breakpoints. It keeps
+no emulation state: `show_state` takes text, and its `Actions` are `std::function`s the `Frame`
+sets. Closing only hides it. The `Frame` (Machine > Debugger) makes it on first use and keeps
+`breakpoints_` itself, so they outlast a ROM and a closed window; a `qnes::Debugger` is attached to the
+console only while the pane shows (`attach_debugger`, `detach_debugger`), and `open` and `close_rom`
+detach it before the console goes. `run` stops the frame loop when `debugger_->stop()` has a reason,
+pauses (`set_paused(true)`) and says why; `set_paused(false)` calls `Debugger::resume`, so Continue,
+Pause and a menu resume all let go of a stop. Step and Step frame (`debug_step`) pause, resume the
+debugger, run one `step_instruction` or `run_frame`, drop the audio made, redraw and refresh; a
+jammed CPU is refused (a step would never reach a boundary). The pane is refreshed at each of
+those and not while the game runs. Not done: watchpoints and a trace in the window, setting
+registers.
 
 ## Mappers
 
@@ -794,6 +812,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
 | `the_registers_line_shows_the_cpu_and_where_the_beam_is` | After the reset sequence: PC, registers, `P:24`, 7 cycles, scanline 0 dot 21 |
 | `the_flags_are_upper_case_when_set` | `P` of `$FF` (kept as `$EF`) shows `NV-DIZC` |
+| `the_cpu_is_between_instructions_only_at_a_boundary` | After reset and a step, yes; one tick into `LDA #$12`, no; asking changes no register |
 | `the_disassembly_lists_instructions_from_the_address_with_their_lengths` | `LDA #$12`, `STA $0200,X`, `JMP ($8010)`, `NOP` with addresses and lengths |
 | `disassembling_reads_without_side_effects_and_does_not_move_the_console` | Over `$2002`: no cycle, no dot |
 | `an_instruction_at_the_end_of_memory_wraps_to_zero` | From `$FFFF` the next line is at `$FFFF` plus its length, mod 64 KB |

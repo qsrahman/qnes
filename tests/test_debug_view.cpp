@@ -44,6 +44,19 @@ TEST(the_flags_are_upper_case_when_set) {
     return true;
 }
 
+TEST(the_cpu_is_between_instructions_only_at_a_boundary) {
+    auto console = console_with_program();
+
+    console->step_instruction();
+    CHECK(qnes::between_instructions(*console));
+    console->tick();  // the first cycle of LDA #$12
+    CHECK(!qnes::between_instructions(*console));
+    console->step_instruction();
+    CHECK(qnes::between_instructions(*console));
+    CHECK(console->cpu().registers().a == 0x12);  // asking changed nothing
+    return true;
+}
+
 TEST(the_disassembly_lists_instructions_from_the_address_with_their_lengths) {
     auto console = console_with_program();
     const std::vector<DisassembledLine> lines = qnes::disassemble(console->bus(), 0x8000, 4);
