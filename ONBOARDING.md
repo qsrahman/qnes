@@ -46,7 +46,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `format_registers` and `disassemble`: the text of the debugger pane, with no wxWidgets in it |
+| `frontend/debug_view.h` | `format_registers`, `disassemble`, `between_instructions`, `TraceLog` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -496,8 +496,23 @@ pauses (`set_paused(true)`) and says why; `set_paused(false)` calls `Debugger::r
 Pause and a menu resume all let go of a stop. Step and Step frame (`debug_step`) pause, resume the
 debugger, run one `step_instruction` or `run_frame`, drop the audio made, redraw and refresh; a
 jammed CPU is refused (a step would never reach a boundary). The pane is refreshed at each of
-those and not while the game runs. Not done: watchpoints and a trace in the window, setting
-registers.
+those and not while the game runs. Watchpoints: a range field (`$2000` or `$2000-$2007`,
+parsed by `parse_range`), a Write/Read/Either choice and Watch and Unwatch; the `Frame` keeps
+`watchpoints_` like `breakpoints_` and `format_watchpoint` writes them in the pane ("W $2000-$2007").
+They stop on every access that reaches the bus, as `Debugger` documents (opcode fetches and dummy
+reads count; the window does not filter), at the end of that cycle, and the status gives the value and
+address.
+
+The trace: `TraceLog` (`debug_view.h`) is a ring of 2000 small records (registers, beam position, the
+instruction's three bytes read with `peek`, the cycle count), made by `record` from the
+`Debugger::set_trace` hook at each cycle that ended an instruction, an interrupt entry or the reset
+(where PC is the next instruction); `line(i)` formats one on request, oldest first, in the nestest
+log's form, disassembling from the stored bytes (the library's `m6502_get_trace` needs the raw CPU,
+which `Cpu` keeps private). It is lazy because formatting every line as it was made slowed the
+window to about 45 frames a second. The pane's "Record trace" box turns it on (`Frame::tracing_`,
+`install_trace`; ticking it clears the buffer, and a new ROM clears it); the Trace tab shows it,
+newest last. The buffer lives in the `Frame`, and recording happens only while the pane shows, as
+the `Debugger` does. Not done: writing it to a file, a cycle-level trace, setting registers.
 
 ## Mappers
 
@@ -691,11 +706,12 @@ The callback plays silence until the ring holds 1600 frames (two emulation frame
 it runs dry, counting that as an underrun; `push` drops what does not fit, counting it. If no
 device opens `ok()` is false and `push` does nothing, so the window still runs. The pacing is the
 device's: `run` runs a frame (and `push`es its samples) while `AudioOutput::queued()` is under
-`audio_lead_samples` (2400, 50 ms, over the 1600 the callback primes with), at most 4 a tick, so
+`audio_lead_samples` (2400, 50 ms, over the 1600 the callback primes with), at most one a tick, so every emulated frame is drawn (the timer is sometimes late, and two frames in a tick would draw only the second; the ring's three frames of lead absorb the catching up), so
 the emulation speed is whatever the device consumes and the two clocks cannot drift apart. Only
 without a device (`ok()` false) the stopwatch decides, from `frames_per_second_`. Pausing still
-leaves a gap in the sound (the ring runs dry and primes again on resume). Not done: vsync (wxWidgets
-has no portable way to wait for one), so the picture is drawn from the 8 ms timer. `miniaudio.h` is compiled once, in `audio.cpp`, with its decoding, encoding, generation,
+leaves a gap in the sound (the ring runs dry and primes again on resume). Not done: vsync. The picture is drawn from the 8 ms timer, whose lateness shows as
+uneven draws; `wxGLCanvas::SetSwapInterval` can pace to the display, at the cost of moving `Screen`
+onto OpenGL (PLAN, 9.7.3). `miniaudio.h` is compiled once, in `audio.cpp`, with its decoding, encoding, generation,
 engine and resource manager turned off; the target gets it as a system include so that the strict
 warnings do not reach it, and links CoreFoundation, CoreAudio and AudioToolbox on a Mac (the
 others: pthreads, `dl`, `m`).
@@ -812,6 +828,13 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
 | `the_registers_line_shows_the_cpu_and_where_the_beam_is` | After the reset sequence: PC, registers, `P:24`, 7 cycles, scanline 0 dot 21 |
 | `the_flags_are_upper_case_when_set` | `P` of `$FF` (kept as `$EF`) shows `NV-DIZC` |
+| `an_address_is_hex_with_or_without_a_prefix` | `C000`, `$c000`, `0x2002`, spaces; refuses empty, `$`, past 16 bits, non-hex, a range |
+| `a_range_is_one_address_or_two_joined_by_a_dash` | One address is a range of one; backwards, a lone dash and three parts are refused |
+| `a_watchpoint_reads_as_its_kind_and_range` | `R $2002`, `W $2000-$2007`, `RW $0000-$00FF` |
+| `a_trace_line_is_the_state_before_each_instruction_in_the_nestest_form` | Reset, `LDA`, `STA`, `JMP`: exact lines with bytes, text, registers, PPU position and cycle |
+| `a_full_trace_drops_its_oldest_lines_and_stays_in_order` | Capacity 2 over 3 instructions keeps the last two, oldest first |
+| `a_trace_has_one_line_per_instruction_not_per_cycle` | 30 ticks make fewer than 30 lines, the first at `$8000` |
+| `clearing_a_trace_empties_it` | `clear` leaves none |
 | `the_cpu_is_between_instructions_only_at_a_boundary` | After reset and a step, yes; one tick into `LDA #$12`, no; asking changes no register |
 | `the_disassembly_lists_instructions_from_the_address_with_their_lengths` | `LDA #$12`, `STA $0200,X`, `JMP ($8010)`, `NOP` with addresses and lengths |
 | `disassembling_reads_without_side_effects_and_does_not_move_the_console` | Over `$2002`: no cycle, no dot |

@@ -13,6 +13,9 @@ namespace {
 
 using qnes::Console;
 using qnes::DisassembledLine;
+using qnes::TraceLog;
+using qnes::WatchKind;
+using qnes::Watchpoint;
 
 /* LDA #$12; STA $0200,X; JMP ($8010); then NOPs. */
 std::unique_ptr<Console> console_with_program() {
@@ -88,6 +91,100 @@ TEST(an_instruction_at_the_end_of_memory_wraps_to_zero) {
 
     CHECK(lines.size() == 2);
     CHECK(lines[1].address == static_cast<std::uint16_t>(0xFFFF + lines[0].length));
+    return true;
+}
+
+TEST(an_address_is_hex_with_or_without_a_prefix) {
+    CHECK(qnes::parse_address("C000") == 0xC000);
+    CHECK(qnes::parse_address("$c000") == 0xC000);
+    CHECK(qnes::parse_address("0x2002") == 0x2002);
+    CHECK(qnes::parse_address("  $FFFF ") == 0xFFFF);
+    CHECK(qnes::parse_address("0") == 0);
+    CHECK(!qnes::parse_address(""));
+    CHECK(!qnes::parse_address("$"));
+    CHECK(!qnes::parse_address("10000"));  // past 16 bits
+    CHECK(!qnes::parse_address("12G4"));
+    CHECK(!qnes::parse_address("-1"));
+    CHECK(!qnes::parse_address("$2000-$2007"));  // a range is parse_range's
+    return true;
+}
+
+TEST(a_range_is_one_address_or_two_joined_by_a_dash) {
+    const auto one = qnes::parse_range("$4014");
+    const auto many = qnes::parse_range("$2000 - $2007");
+
+    CHECK(one && one->first == 0x4014 && one->second == 0x4014);
+    CHECK(many && many->first == 0x2000 && many->second == 0x2007);
+    CHECK(!qnes::parse_range("$2007-$2000"));  // backwards
+    CHECK(!qnes::parse_range("$2000-"));
+    CHECK(!qnes::parse_range("-$2000"));
+    CHECK(!qnes::parse_range("$2000-$2001-$2002"));
+    CHECK(!qnes::parse_range("$2000-zz"));
+    return true;
+}
+
+TEST(a_watchpoint_reads_as_its_kind_and_range) {
+    CHECK(qnes::format_watchpoint({0x2002, 0x2002, WatchKind::read}) == "R $2002");
+    CHECK(qnes::format_watchpoint({0x2000, 0x2007, WatchKind::write}) == "W $2000-$2007");
+    CHECK(qnes::format_watchpoint({0x0000, 0x00FF, WatchKind::access}) == "RW $0000-$00FF");
+    return true;
+}
+
+/* Records every instruction the console runs for `steps` instructions, from the reset. */
+TraceLog traced(Console& console, std::size_t capacity, unsigned steps) {
+    TraceLog log(capacity);
+    qnes::Debugger debugger(console);
+
+    debugger.set_trace([&](const qnes::CycleEvent& event) { log.record(console, event); });
+    for (unsigned i = 0; i < steps; ++i) {
+        console.step_instruction();
+    }
+    return log;
+}
+
+TEST(a_trace_line_is_the_state_before_each_instruction_in_the_nestest_form) {
+    auto console = console_with_program();
+    const TraceLog log = traced(*console, 16, 3);  // the reset, LDA, STA
+
+    CHECK(log.size() == 3);
+    CHECK(log.line(0) == "8000  A9 12     LDA #$12     A:00 X:00 Y:00 P:24 SP:FD PPU:  0, 21 CYC:7");
+    CHECK(log.line(1) == "8002  9D 00 02  STA $0200,X  A:12 X:00 Y:00 P:24 SP:FD PPU:  0, 27 CYC:9");
+    CHECK(log.line(2) == "8005  6C 10 80  JMP ($8010)  A:12 X:00 Y:00 P:24 SP:FD PPU:  0, 42 CYC:14");
+    return true;
+}
+
+TEST(a_full_trace_drops_its_oldest_lines_and_stays_in_order) {
+    auto console = console_with_program();
+    const TraceLog log = traced(*console, 2, 3);
+
+    CHECK(log.size() == 2);
+    CHECK(log.line(0).compare(0, 4, "8002") == 0);
+    CHECK(log.line(1).compare(0, 4, "8005") == 0);
+    return true;
+}
+
+TEST(a_trace_has_one_line_per_instruction_not_per_cycle) {
+    auto console = console_with_program();
+    TraceLog log(64);
+    qnes::Debugger debugger(*console);
+
+    debugger.set_trace([&](const qnes::CycleEvent& event) { log.record(*console, event); });
+    for (unsigned i = 0; i < 30; ++i) {
+        console->tick();
+    }
+    /* The 7 reset cycles end one line, then LDA (2), STA (5), JMP (5), and the JMP's target. */
+    CHECK(log.size() >= 3 && log.size() < 30);
+    CHECK(log.line(0).compare(0, 4, "8000") == 0);
+    return true;
+}
+
+TEST(clearing_a_trace_empties_it) {
+    auto console = console_with_program();
+    TraceLog log = traced(*console, 8, 2);
+
+    CHECK(log.size() == 2);
+    log.clear();
+    CHECK(log.size() == 0);
     return true;
 }
 

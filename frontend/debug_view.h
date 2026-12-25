@@ -3,11 +3,18 @@
 
 #include <console.h>
 #include <cpu_bus.h>
+#include <debugger.h>
 #include <m6502.h>
 
+#include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
+#include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace qnes {
@@ -47,6 +54,69 @@ inline std::string format_registers(Console& console) {
     return line;
 }
 
+namespace detail {
+inline std::string_view trim(std::string_view text) {
+    while (!text.empty() && text.front() == ' ') {
+        text.remove_prefix(1);
+    }
+    while (!text.empty() && text.back() == ' ') {
+        text.remove_suffix(1);
+    }
+    return text;
+}
+
+}  // namespace detail
+
+/* The address a user typed: hex, optionally after `$` or `0x`, no more than 16 bits. */
+inline std::optional<std::uint16_t> parse_address(std::string_view text) {
+    text = detail::trim(text);
+    if (!text.empty() && text.front() == '$') {
+        text.remove_prefix(1);
+    } else if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
+        text.remove_prefix(2);
+    }
+    unsigned value = 0;
+    const char* end = text.data() + text.size();
+    const auto result = std::from_chars(text.data(), end, value, 16);
+
+    if (text.empty() || result.ec != std::errc() || result.ptr != end || value > 0xFFFF) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint16_t>(value);
+}
+
+/* One address, or two joined by a dash with the first not after the second: first and last. */
+inline std::optional<std::pair<std::uint16_t, std::uint16_t>> parse_range(std::string_view text) {
+    const std::size_t dash = text.find('-');
+    const auto first = parse_address(text.substr(0, dash));
+
+    if (!first) {
+        return std::nullopt;
+    }
+    if (dash == std::string_view::npos) {
+        return std::make_pair(*first, *first);
+    }
+    const auto last = parse_address(text.substr(dash + 1));
+
+    if (!last || *last < *first) {
+        return std::nullopt;
+    }
+    return std::make_pair(*first, *last);
+}
+
+/* "R $2002", "W $2000-$2007" or "RW $0000-$00FF". */
+inline std::string format_watchpoint(const Watchpoint& watch) {
+    const char* kind = watch.kind == WatchKind::read ? "R" : watch.kind == WatchKind::write ? "W" : "RW";
+    char text[32];
+
+    if (watch.first == watch.last) {
+        std::snprintf(text, sizeof text, "%s $%04X", kind, watch.first);
+    } else {
+        std::snprintf(text, sizeof text, "%s $%04X-$%04X", kind, watch.first, watch.last);
+    }
+    return text;
+}
+
 /* Whether the CPU is at the start of an instruction, where PC is the address of one: a game that
  * stops at the end of a frame or on a watchpoint usually is not, and a listing from PC is then
  * not what runs next. The library lets the registers be set only between instructions, which this
@@ -57,29 +127,26 @@ inline bool between_instructions(Console& console) {
 
 namespace detail {
 
+using PeekFunction = std::function<std::uint8_t(std::uint16_t)>;
+
 inline std::uint8_t peek_thunk(void* context, std::uint16_t address) {
-    return static_cast<CpuBus*>(context)->peek(address);
+    return (*static_cast<PeekFunction*>(context))(address);
 }
 inline std::uint8_t read_unused(void*, std::uint16_t, m6502_access_kind_t) { return 0; }
 inline void write_unused(void*, std::uint16_t, std::uint8_t, m6502_access_kind_t) {}
 
-}  // namespace detail
-
-/*
- * `count` instructions from `from`, read through the bus's `peek` (no register is changed by it), so
- * it can be called while the console is stopped or running. The library's disassembler wants a CPU
- * with a peek callback, so a CPU of its own is made over the bus, which never ticks; the console's
- * is not touched. An address past `$FFFF` wraps to 0.
- */
-inline std::vector<DisassembledLine> disassemble(CpuBus& bus, std::uint16_t from, unsigned count) {
+/* The listing over any memory that can be peeked: the library's disassembler wants a CPU with a
+ * peek callback, so one is made over `peek`, which never ticks. */
+inline std::vector<DisassembledLine> disassemble_via(PeekFunction peek, std::uint16_t from,
+                                                     unsigned count) {
     std::vector<DisassembledLine> lines;
     m6502_t cpu{};
     m6502_bus_t c_bus{};
 
-    c_bus.context = &bus;
-    c_bus.read = &detail::read_unused;
-    c_bus.write = &detail::write_unused;
-    c_bus.peek = &detail::peek_thunk;
+    c_bus.context = &peek;
+    c_bus.read = &read_unused;
+    c_bus.write = &write_unused;
+    c_bus.peek = &peek_thunk;
     if (m6502_init(&cpu, &c_bus, nullptr) != M6502_OK) {
         return lines;
     }
@@ -97,6 +164,109 @@ inline std::vector<DisassembledLine> disassemble(CpuBus& bus, std::uint16_t from
     }
     return lines;
 }
+
+}  // namespace detail
+
+/*
+ * `count` instructions from `from`, read through the bus's `peek` (no register is changed by it), so
+ * it can be called while the console is stopped or running; the console's own CPU is not touched.
+ * An address past `$FFFF` wraps to 0.
+ */
+inline std::vector<DisassembledLine> disassemble(CpuBus& bus, std::uint16_t from, unsigned count) {
+    return detail::disassemble_via([&bus](std::uint16_t address) { return bus.peek(address); }, from,
+                                   count);
+}
+
+/*
+ * The last `capacity` instructions the console ran, oldest first: the state before each one, in the
+ * form of the nestest log ("8000  A9 12     LDA #$12     A:00 X:00 Y:00 P:24 SP:FD PPU:  0, 21
+ * CYC:7"; CYC counts the cycles already run). `record` is for `Debugger::set_trace`, which calls it
+ * at the end of every cycle; it keeps something only when the cycle ended an instruction, an
+ * interrupt's entry or the reset sequence, where PC is the address of the next instruction. What it
+ * keeps is small and made without formatting (the registers, the position, the instruction's bytes,
+ * read with `peek`, which disturbs nothing); `line` turns one into text when it is asked for, from
+ * those bytes, so a line shows what was about to run even if the memory has changed since.
+ * Formatting at once made the window run at about three quarters of its speed.
+ */
+class TraceLog {
+public:
+    explicit TraceLog(std::size_t capacity) : records_(capacity) {}
+
+    void record(Console& console, const CycleEvent& event) {
+        const m6502_tick_result_t result = event.tick.result;
+
+        if (records_.empty() || (result != M6502_TICK_INSTRUCTION_COMPLETE &&
+                                 result != M6502_TICK_INTERRUPT_COMPLETE &&
+                                 result != M6502_TICK_RESET_COMPLETE)) {
+            return;
+        }
+        Record& r = records_[(first_ + count_) % records_.size()];
+        const m6502_registers_t regs = console.cpu().registers();
+
+        r.regs = regs;
+        r.scanline = event.scanline;
+        r.dot = event.dot;
+        r.cycle = console.cpu_cycles();
+        for (unsigned i = 0; i < 3; ++i) {
+            r.bytes[i] = console.bus().peek(static_cast<std::uint16_t>(regs.pc + i));
+        }
+        if (count_ < records_.size()) {
+            ++count_;
+        } else {
+            first_ = (first_ + 1) % records_.size();
+        }
+    }
+
+    std::size_t size() const { return count_; }
+
+    /* 0 is the oldest instruction kept. */
+    std::string line(std::size_t index) const {
+        const Record& r = records_[(first_ + index) % records_.size()];
+        const auto next = detail::disassemble_via(
+            [&r](std::uint16_t address) -> std::uint8_t {
+                const auto offset = static_cast<std::uint16_t>(address - r.regs.pc);
+
+                return offset < 3 ? r.bytes[offset] : 0;
+            },
+            r.regs.pc, 1);
+        std::string bytes;
+
+        if (!next.empty()) {
+            for (unsigned i = 0; i < next[0].length && i < 3; ++i) {
+                char byte[4];
+
+                std::snprintf(byte, sizeof byte, i == 0 ? "%02X" : " %02X", r.bytes[i]);
+                bytes += byte;
+            }
+        }
+        char text[160];
+
+        std::snprintf(text, sizeof text,
+                      "%04X  %-9s %-12s A:%02X X:%02X Y:%02X P:%02X SP:%02X PPU:%3u,%3u CYC:%llu",
+                      r.regs.pc, bytes.c_str(), next.empty() ? "?" : next[0].text.c_str(), r.regs.a,
+                      r.regs.x, r.regs.y, r.regs.p, r.regs.sp, r.scanline, r.dot,
+                      static_cast<unsigned long long>(r.cycle));
+        return text;
+    }
+
+    void clear() {
+        first_ = 0;
+        count_ = 0;
+    }
+
+private:
+    struct Record {
+        m6502_registers_t regs{};
+        std::uint8_t bytes[3] = {};
+        unsigned scanline = 0;
+        unsigned dot = 0;
+        std::uint64_t cycle = 0;
+    };
+
+    std::vector<Record> records_;
+    std::size_t first_ = 0;
+    std::size_t count_ = 0;
+};
 
 }  // namespace qnes
 

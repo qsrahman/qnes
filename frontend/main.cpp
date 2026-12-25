@@ -44,10 +44,11 @@ namespace {
 constexpr double ntsc_frames_per_second = 60.0988;
 constexpr double pal_frames_per_second = 50.0070;
 constexpr int timer_milliseconds = 8;  // finer than a frame, so the pacing follows the clock
-constexpr int max_frames_per_tick = 4;  // when behind, drop frames rather than spiral
+constexpr int max_frames_per_tick = 4;  // without sound: when behind, drop frames rather than spiral
 /* With a sound device the emulation keeps this many samples (50 ms) queued, more than the 1600 the
  * device waits for before it starts, and runs a frame whenever fewer are. */
 constexpr unsigned audio_lead_samples = 2400;
+constexpr std::size_t trace_lines = 2000;  // the debugger's trace keeps this many instructions
 constexpr int initial_scale = 3;
 constexpr int max_scale = 4;
 constexpr int recent_roms = 8;
@@ -384,6 +385,7 @@ public:
         save_resume();  // of the game being left
         save_battery();
         detach_debugger();  // it must go before the console it is attached to
+        trace_.clear();
         console_ = std::make_unique<qnes::Console>(std::move(board), *region);
         frames_per_second_ =
             *region == qnes::Region::pal ? pal_frames_per_second : ntsc_frames_per_second;
@@ -966,8 +968,8 @@ private:
     }
 
     /* Runs the frames that are due, and draws the last. With a sound device a frame is due while
-     * fewer than `audio_lead_samples` are queued, so the device's clock sets the speed and the two
-     * cannot drift apart; without one, the stopwatch says (`frames_per_second_`). The keys held
+     * fewer than `audio_lead_samples` are queued (at most one a tick), so the device's clock sets the
+     * speed and the two cannot drift apart; without one, the stopwatch says (`frames_per_second_`). The keys held
      * now are the controller's buttons for them. */
     void run() {
         if (!console_ || paused_) {
@@ -976,6 +978,10 @@ private:
         console_->controller(0).set_buttons(keypad_.sample());
         const double due = static_cast<double>(clock_.Time()) * frames_per_second_ / 1000.0;
         const float gain = muted_ ? 0.0F : static_cast<float>(volumes[volume_]) / 100.0F;
+        /* One frame a tick with sound, so each emulated frame is drawn: a tick the timer made late
+         * would otherwise run two and draw the second, and the ring's three frames of lead carry the
+         * next tick's catching up. */
+        const int frames_per_tick = audio_.ok() ? 1 : max_frames_per_tick;
         int count = 0;
         bool stopped = false;  // by the debugger
 
@@ -994,8 +1000,10 @@ private:
                 stopped = true;
                 break;
             }
-            if (++count == max_frames_per_tick) {
-                frames_done_ = static_cast<std::uint64_t>(due);  // give up the frames not run
+            if (++count == frames_per_tick) {
+                if (!audio_.ok()) {
+                    frames_done_ = static_cast<std::uint64_t>(due);  // give up the frames not run
+                }
                 break;
             }
         }
@@ -1065,8 +1073,58 @@ private:
             }
             refresh_debugger();
         };
+        actions.add_watchpoint = [this](const qnes::Watchpoint& watch) {
+            if (!same_watch_in(watch)) {
+                watchpoints_.push_back(watch);
+                if (debugger_) {
+                    debugger_->add_watchpoint(watch);
+                }
+            }
+            refresh_debugger();
+        };
+        actions.remove_watchpoint = [this](const qnes::Watchpoint& watch) {
+            const auto found = std::find_if(
+                watchpoints_.begin(), watchpoints_.end(), [&watch](const qnes::Watchpoint& other) {
+                    return other.first == watch.first && other.last == watch.last &&
+                           other.kind == watch.kind;
+                });
+
+            if (found != watchpoints_.end()) {
+                watchpoints_.erase(found);
+            }
+            if (debugger_) {
+                debugger_->remove_watchpoint(watch);
+            }
+            refresh_debugger();
+        };
+        actions.record_trace = [this](bool on) {
+            tracing_ = on;
+            trace_.clear();
+            install_trace();
+            refresh_debugger();
+        };
         actions.closed = [this] { detach_debugger(); };
         return actions;
+    }
+
+    /* The trace is recorded from the debugger's per-cycle hook while the box is ticked and the pane
+     * shows; it is kept in the frame, so closing the pane does not lose it. */
+    void install_trace() {
+        if (!debugger_) {
+            return;
+        }
+        debugger_->set_trace(tracing_ ? qnes::Debugger::Trace([this](const qnes::CycleEvent& event) {
+                                 trace_.record(*console_, event);
+                             })
+                                      : qnes::Debugger::Trace());
+    }
+
+    bool same_watch_in(const qnes::Watchpoint& watch) const {
+        return std::any_of(watchpoints_.begin(), watchpoints_.end(),
+                           [&watch](const qnes::Watchpoint& other) {
+                               return other.first == watch.first && other.last == watch.last &&
+                                      other.kind == watch.kind;
+                           });
     }
 
     void attach_debugger() {
@@ -1076,6 +1134,10 @@ private:
             for (const std::uint16_t address : breakpoints_) {
                 debugger_->add_breakpoint(address);
             }
+            for (const qnes::Watchpoint& watch : watchpoints_) {
+                debugger_->add_watchpoint(watch);
+            }
+            install_trace();
         }
     }
 
@@ -1098,8 +1160,9 @@ private:
         case qnes::StopInfo::Reason::breakpoint:
             return wxString::Format("Stopped at the breakpoint $%04X", stop.address);
         case qnes::StopInfo::Reason::watchpoint:
-            return wxString::Format("Stopped: %s of $%04X", stop.access.write ? "write" : "read",
-                                    stop.address);
+            return wxString::Format(stop.access.write ? "Stopped: wrote $%02X to $%04X (Step finishes the instruction)"
+                                                      : "Stopped: read $%02X from $%04X (Step finishes the instruction)",
+                                    stop.access.value, stop.address);
         default:
             break;
         }
@@ -1116,14 +1179,15 @@ private:
             return;
         }
         if (!console_) {
-            pane_->show_state("No ROM", "", {}, 0, breakpoints_);
+            pane_->show_state("No ROM", "", {}, 0, breakpoints_, watchpoints_, trace_);
             return;
         }
         const std::uint16_t pc = console_->cpu().registers().pc;
 
         pane_->show_state(paused_ ? stop_text() : wxString("Running (Stop to look)"),
                           qnes::format_registers(*console_),
-                          qnes::disassemble(console_->bus(), pc, 20), pc, breakpoints_);
+                          qnes::disassemble(console_->bus(), pc, 20), pc, breakpoints_,
+                          watchpoints_, trace_);
     }
 
     /* One instruction or one frame, with the game paused (this pauses it): the samples it makes
@@ -1232,6 +1296,9 @@ private:
     std::unique_ptr<qnes::Debugger> debugger_;  // after console_: it goes first
     DebugPane* pane_ = nullptr;                // a child of this window
     std::vector<std::uint16_t> breakpoints_;
+    std::vector<qnes::Watchpoint> watchpoints_;
+    qnes::TraceLog trace_{trace_lines};
+    bool tracing_ = false;  // the pane's "Record trace" box
     std::uint64_t frames_done_ = 0;
     int region_choice_ = region_auto;  // Machine > Region; kept between runs
     double frames_per_second_ = ntsc_frames_per_second;  // of the open console's region

@@ -11,7 +11,7 @@ mappers. PAL is step 10. Out of scope until the end: Dendy, Famicom Disk System,
 
 ## Status
 
-Every step is done (2026-12-25), the debugger pane's window (9.6) included. `qnes_core` and `qnes_tests` (440 tests) build with strict warnings
+Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (447 tests) build with strict warnings
 and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM` and `_LOG`,
 `QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
 cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU
@@ -226,6 +226,76 @@ the rest; the numbers stay as they are.
     watchpoint is usually mid-instruction, so the listing from PC is wrong until a Step; the status
     says so (`between_instructions`, which asks the library to set the registers to themselves).
     The registers are shown as of a stop, not live while running.
+- **9.7 — Watchpoints, a trace and vsync in the window** (added 2026-12-25; one review each):
+  - [x] **9.7.1 — Watchpoints:** An address or range (`$2000-$2007`) and read, write or access, added
+    and removed in the pane over `Debugger::add_watchpoint`, kept by the `Frame` like the
+    breakpoints. The `Debugger` stops on every access that reaches the bus (opcode fetches, dummy
+    reads and DMA included, its documented behavior), and the window does not filter. **Gate:** tests
+    of the address parser and the watchpoint text; the window driven (a write watch on `$2000` or
+    `$4014` stops the game and the status names it).
+    Done (2026-12-25): `parse_address`, `parse_range` and `format_watchpoint` in `debug_view.h`
+    (tests), a range field, a Write/Read/Either choice and Watch/Unwatch in the pane, the
+    watchpoints kept in the `Frame` beside the breakpoints. Driven on Mega Man 3: a write watch on
+    `$2000` stopped Continue with "wrote $08 to $2000 (Step finishes the instruction)", Unwatch let
+    it run on to the title screen. Not driven: a read watch, a range, a watch on a PAL game. The
+    stop is at the end of the cycle of the access, so the instruction is unfinished unless the access
+    was its last cycle (a store's is).
+  - [x] **9.7.2 — Trace:** A cycle or instruction trace (the library has `m6502_format_trace`) shown
+    in the pane or written to a file; which is for that turn to settle, with a bounded buffer.
+    Done (2026-12-25), shown in the pane, not written to a file: `TraceLog` in `debug_view.h` keeps
+    the last 2000 instructions (the nestest log's form: PC, bytes, text, registers, PPU position,
+    cycle) from `Debugger::set_trace`, and the pane's Trace tab shows them, newest last, with a
+    "Record trace" box. The library's `m6502_get_trace` was not usable (it needs the raw CPU, which
+    the C++ wrapper keeps private), so a line is built from `Cpu::registers()` and `peek` at each
+    instruction boundary. First version formatted every line when it was recorded and the window ran at
+    about 45 frames a second with audio gaps; it now keeps a small record and formats on request:
+    Mega Man 3 at 60.3 fps without and 59.7 with the trace, "Audio ok" (a Debug build). **Gate:** met by
+    tests of the line text, the bound, one line per instruction and `clear`, and the window driven.
+    Not done: writing a trace to a file; a cycle-level trace; lines are wider than the pane, so it
+    scrolls sideways.
+  - [ ] **9.7.3 — Vsync:** Whether the picture can be drawn on the display's refresh with
+    wxWidgets or a platform call, found out and recorded before any code (the plan's note that
+    wxWidgets has no portable wait is from 2026-12-25 and was not looked up). **Gate:** the evidence
+    first; then, if there is a way, a draw that follows it with the audio pacing kept.
+    **Evidence (2026-12-25, this MacBook, built-in display reported as 120 Hz by
+    `wxDisplay::GetCurrentMode().refresh`, wxWidgets 3.4.0, Mega Man 3):**
+    - *What the window does now* (a temporary probe in `show_frame`, removed): in a Release build 1,643
+      frames were emulated in 27.3 s (60.09 a second, the audio's pace) but 1,513 were drawn
+      (55.3 a second): in 131 ticks (8.7%) the timer ran late, two frames ran and only the last was
+      drawn. The draw intervals scattered between 8 and 28 ms (mean 18.1, sd 6.4) for a 16.6 ms
+      frame, with the 8 ms `wxTimer`. Mapped on a 120 Hz refresh, 140 of 3,279 refreshes advanced two
+      emulated frames at once (a visible skip) and the rest one or none. A Debug build is far worse
+      (42 draws a second). Launching the binary from a shell instead of as an application throttled
+      the timer further (also 42 a second): the timer's regularity is the OS's to give.
+    - *What wxWidgets offers:* `wxGLCanvas::SetSwapInterval(n)` (since 3.3.2; the 3.3 docs: "minimum
+      number of video frame periods per buffer swap", 1 to enable, 0 to disable, -1 adaptive; it
+      returns `NotSet` "if the function is not implemented for the current platform"). The
+      installed 3.4.0 has it in `wx/osx/glcanvas.h` and the `wx_osx_cocoau_gl` library is present. A
+      scratch program (a `wxGLCanvas` clearing and swapping from the idle handler) printed
+      `SetSwapInterval(1) -> Set`, mean swap interval 8.37 ms (median 8.34; p5 2.5, p95 14.2) at
+      interval 1, and 0.34 ms at interval 0: so on this Mac a swap with interval 1 follows the
+      120 Hz display. There is nothing in wxWidgets for a refresh callback without GL.
+    - *What it would cost:* `Screen` is a `wxPanel` painted with `wxPaintDC` (scaling a `wxImage` on
+      the CPU, text and translucent labels with `wxDC`). On a GL canvas the picture becomes a texture
+      and the hint, toast and paused badge need another route (text drawn into a bitmap and
+      uploaded, or kept outside the canvas); the target links `wx_osx_cocoau_gl` and, on a Mac,
+      Apple's OpenGL framework, which Apple has deprecated (it still works on macOS 27.3 here). The
+      refresh-driven loop would replace the 8 ms timer as the thing that runs frames, with the audio
+      ring still deciding whether one is due. Not measured: how the GL route behaves when the window
+      is covered or on a display of another rate (a 60 Hz one, or 120 Hz showing 60.1 frames a second,
+      which beats against the display whatever drives it), and Linux and Windows at all.
+    - *Not vsync, and cheaper:* the skipped draws come from running every due frame in one tick and
+      drawing the last. Running at most one frame a tick when the audio ring has room (it holds
+      three frames) would draw every emulated frame, with the same timer.
+
+    **Done (2026-12-25), chosen by the user: draw every frame.** With sound, `run` runs at most one
+    frame a tick (`frames_per_tick`); without it the old catch-up and drop stays. Same probe, Release
+    build, same ROM: 1,680 draws for 1,679 frames emulated in 27.9 s (60.2 a second, against 55.3
+    before); on a 120 Hz refresh 31 of 3,349 refreshes advanced two frames (0.9%, against 4.3%);
+    the draw interval's spread is unchanged (sd 5.8 ms, against 6.4), so the timer's jitter remains
+    and, on a 60 Hz refresh, 13% of refreshes still skip or repeat (against 18%). The window runs at
+    59.7 fps with "Audio ok". **Not done: vsync itself**, so this step stays open: the GL canvas
+    with `SetSwapInterval(1)` is the way, and its cost is above; it would be its own step.
 
 ### 10. PAL
 
