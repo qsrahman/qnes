@@ -435,6 +435,8 @@ public:
                                                 *region == qnes::Region::pal ? "PAL" : "NTSC"));
         SetTitle("qnes - " + name);
         history_.AddFileToHistory(to_wx(saves_.rom()));
+        rom_dir_ = wxFileName(to_wx(saves_.rom())).GetPath();
+        rebuild_recent();
         restart_measurements();
         attach_debugger();
         screen_->show(blank());
@@ -460,6 +462,7 @@ private:
         muted_ = config->ReadBool("/Sound/Muted", false);
         pause_in_background_ = config->ReadBool("/Machine/PauseInBackground", false);
         show_toolbar_ = config->ReadBool("/View/Toolbar", true);
+        rom_dir_ = config->Read("/Rom/Dir", "");
         resume_ = config->ReadBool("/Machine/Resume", true);
         slot_ = std::clamp(static_cast<int>(config->ReadLong("/State/Slot", 0)), 0,
                            state_slots - 1);
@@ -469,10 +472,10 @@ private:
 
     void build_menus() {
         auto* file = new wxMenu;
-        auto* recent = new wxMenu;
+        recent_menu_ = new wxMenu;
 
         file->Append(wxID_OPEN, "&Open ROM...\tCtrl+O");
-        file->AppendSubMenu(recent, "Open &Recent");
+        file->AppendSubMenu(recent_menu_, "Open &Recent");
         file->Append(id_close, "&Close ROM\tCtrl+W");
         file->Append(id_screenshot, "Save &Screenshot\tF12");
         file->AppendSeparator();
@@ -482,8 +485,7 @@ private:
         config->SetPath("/Recent");
         history_.Load(*config);
         config->SetPath("/");
-        history_.UseMenu(recent);
-        history_.AddFilesToMenu();
+        rebuild_recent();
 
         auto* machine = new wxMenu;
 
@@ -675,8 +677,12 @@ private:
              id_slot_1, id_slot_1 + state_slots - 1);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_slot((slot_ + 1) % state_slots); },
              id_next_slot);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { clear_recent(); }, id_clear_recent);
         Bind(wxEVT_MENU_OPEN, [this](wxMenuEvent& event) {
             update_slot_labels();
+            if (event.GetMenu() != nullptr && event.GetMenu()->FindItem(wxID_OPEN) != nullptr) {
+                rebuild_recent();  // the File menu: a file may have gone since it was last shown
+            }
             event.Skip();
         });
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_muted(!muted_); }, id_mute);
@@ -712,8 +718,16 @@ private:
         SetDropTarget(new FileDrop([this](const wxArrayString& names) { return drop(names); }));
     }
 
+    /* The Open dialog starts where the last ROM was (or, with none yet, where the newest in the
+     * recent list is), and offers .nes in either case. */
     void choose_rom() {
-        wxFileDialog dialog(this, "Open a ROM", "", "", "NES ROMs (*.nes)|*.nes|All files|*",
+        wxString start = rom_dir_;
+
+        if ((start.empty() || !wxDirExists(start)) && history_.GetCount() > 0) {
+            start = wxFileName(history_.GetHistoryFile(0)).GetPath();
+        }
+        wxFileDialog dialog(this, "Open a ROM", wxDirExists(start) ? start : wxString(), "",
+                            "NES ROMs (*.nes;*.NES)|*.nes;*.NES|All files|*",
                             wxFD_OPEN | wxFD_FILE_MUST_EXIST);
 
         if (dialog.ShowModal() == wxID_OK) {
@@ -724,12 +738,58 @@ private:
     void open_recent(int index) {
         const wxString path = history_.GetHistoryFile(static_cast<std::size_t>(index));
 
-        if (!SaveFiles::exists(to_path(path))) {
+        if (!SaveFiles::exists(to_path(path))) {  // it went between the menu's showing and the click
             history_.RemoveFileFromHistory(static_cast<std::size_t>(index));
+            rebuild_recent();
             (void)fail(path + " is not there any more.");
         } else {
             (void)open(path);
         }
+    }
+
+    /* The Open Recent menu: the newest first, each by its file name (with its folder when another
+     * entry has the same name), a file that has gone dimmed and not clickable, and Clear Menu. The
+     * ids are wxID_FILE1 on, which `open_recent` takes the history index from. */
+    void rebuild_recent() {
+        while (recent_menu_->GetMenuItemCount() > 0) {
+            recent_menu_->Destroy(recent_menu_->FindItemByPosition(0));
+        }
+        const std::size_t count = history_.GetCount();
+
+        for (std::size_t i = 0; i < count; ++i) {
+            const wxString path = history_.GetHistoryFile(i);
+            const wxFileName file(path);
+            bool shared = false;
+
+            for (std::size_t j = 0; j < count; ++j) {
+                shared = shared || (j != i && wxFileName(history_.GetHistoryFile(j)).GetFullName() ==
+                                                  file.GetFullName());
+            }
+            wxString label = wxControl::EscapeMnemonics(file.GetFullName());
+
+            if (shared) {
+                const wxArrayString& dirs = file.GetDirs();
+
+                label += "  \u2014  " +
+                         wxControl::EscapeMnemonics(dirs.empty() ? file.GetPath() : dirs.Last());
+            }
+            const bool there = SaveFiles::exists(to_path(path));
+
+            recent_menu_->Append(wxID_FILE1 + static_cast<int>(i), there ? label : label + " (missing)")
+                ->Enable(there);
+        }
+        if (count == 0) {
+            recent_menu_->Append(wxID_ANY, "No recent ROMs")->Enable(false);
+        }
+        recent_menu_->AppendSeparator();
+        recent_menu_->Append(id_clear_recent, "Clear Menu")->Enable(count > 0);
+    }
+
+    void clear_recent() {
+        while (history_.GetCount() > 0) {
+            history_.RemoveFileFromHistory(0);
+        }
+        rebuild_recent();
     }
 
     /* The first .nes file of those dropped, or any file if none is named so. */
@@ -1353,6 +1413,7 @@ private:
         config->Write("/Sound/Muted", muted_);
         config->Write("/Machine/PauseInBackground", pause_in_background_);
         config->Write("/View/Toolbar", show_toolbar_);
+        config->Write("/Rom/Dir", rom_dir_);
         config->Write("/Machine/Resume", resume_);
         config->Write("/State/Slot", static_cast<long>(slot_));
         config->Write("/Machine/Region", static_cast<long>(region_choice_));
@@ -1383,6 +1444,7 @@ private:
         id_next_slot = id_slot_1 + state_slots,
         id_debugger,
         id_toolbar,
+        id_clear_recent,
         id_region_1
     };
 
@@ -1394,6 +1456,8 @@ private:
     wxTimer timer_;
     Keypad keypad_;
     wxFileHistory history_;
+    wxMenu* recent_menu_ = nullptr;
+    wxString rom_dir_;  // where the Open dialog starts: the folder of the last ROM opened
     wxMenuItem* pause_item_ = nullptr;
     wxMenuItem* resume_item_ = nullptr;
     wxMenuItem* background_item_ = nullptr;

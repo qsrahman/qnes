@@ -749,9 +749,14 @@ resuming does not run the frames that passed) and Reset (`Console::reset`).
 With no game, `Screen::show_hint` draws a title and a few lines of text on black (what to do: open
 a ROM or drop one); `show` clears it. A `FileDrop` (`wxFileDropTarget`) on the frame opens the first
 dropped `.nes` file (`drop`), and File has Open Recent (a `wxFileHistory` of 8, saved with the
-settings) and Close ROM (saves the battery RAM, drops the console, shows the hint again). `open`
+settings, which only stores the list: `rebuild_recent` makes the menu, each entry by file name, with its
+folder after a dash when another entry has the same name, a file that has gone shown as "(missing)" and
+disabled, and Clear Menu at the end; it runs when the File menu opens, so a deleted file shows at once)
+and Close ROM (saves the battery RAM, drops the console, shows the hint again). `open`
 reports why a ROM is refused by the `InesError` (no PRG, truncated, no header) or by the
-mapper number a board is not built for.
+mapper number a board is not built for. Open ROM (`choose_rom`) starts in the folder of the last ROM
+opened (`rom_dir_`, kept as `/Rom/Dir`; the newest recent entry's folder before there is one) and
+filters on `.nes` or `.NES`, with All files as the other choice.
 
 State and feedback: State > Save state (F5) and Load state (F7) write and read the current slot's
 file, `game.state1` to `game.state10` beside the ROM (`SaveFiles::state`; the slot is picked in Machine >
