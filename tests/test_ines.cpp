@@ -264,6 +264,63 @@ TEST(an_nes_2_0_header_gives_the_timing_from_byte_12) {
     return true;
 }
 
+/* Bytes 10 and 11 hold four shift counts: PRG RAM and PRG NVRAM, CHR RAM and CHR NVRAM, the low
+ * nibble of each byte being the volatile one. A count of 0 is no RAM, else the size is 64 << n. */
+TEST(an_nes_2_0_header_gives_the_ram_sizes_from_bytes_10_and_11) {
+    for (unsigned n = 0; n < 16; ++n) {
+        const std::uint32_t size = n == 0 ? 0U : 64U << n;
+        Cartridge cart;
+        ImageSpec spec;
+
+        spec.prg_units = 1;
+        spec.flags7 = 0x08;
+        std::vector<std::uint8_t> image = build(spec);
+
+        image[10] = static_cast<std::uint8_t>(n);  // PRG RAM n, no NVRAM
+        image[11] = static_cast<std::uint8_t>(n << 4);  // no CHR RAM, CHR NVRAM n
+        CHECK(parse_ines(image, cart) == InesError::ok);
+        CHECK(cart.prg_ram_size == size && cart.prg_nvram_size == 0);
+        CHECK(cart.chr_ram_size == 0 && cart.chr_nvram_size == size);
+        image[10] = static_cast<std::uint8_t>(n << 4);  // PRG NVRAM n
+        image[11] = static_cast<std::uint8_t>(n);       // CHR RAM n
+        CHECK(parse_ines(image, cart) == InesError::ok);
+        CHECK(cart.prg_ram_size == 0 && cart.prg_nvram_size == size);
+        CHECK(cart.chr_ram_size == size && cart.chr_nvram_size == 0);
+    }
+    return true;
+}
+
+/* 8 KB of PRG RAM is 7 and 32 KB of it is 9, the sizes the wiki's examples use. */
+TEST(an_nes_2_0_ram_size_of_7_is_8_kb_and_of_9_is_32_kb) {
+    Cartridge cart;
+    ImageSpec spec;
+
+    spec.prg_units = 1;
+    spec.flags7 = 0x08;
+    std::vector<std::uint8_t> image = build(spec);
+
+    image[10] = 0x97;  // 32 KB of NVRAM, 8 KB of RAM
+    CHECK(parse_ines(image, cart) == InesError::ok);
+    CHECK(cart.prg_ram_size == 8192 && cart.prg_nvram_size == 32768);
+    return true;
+}
+
+/* iNES has no such field (byte 10 is unofficial there and byte 11 is padding): none. */
+TEST(an_ines_header_gives_no_ram_sizes_whatever_bytes_10_and_11_hold) {
+    Cartridge cart;
+    ImageSpec spec;
+
+    spec.prg_units = 1;
+    std::vector<std::uint8_t> image = build(spec);
+
+    image[10] = 0x77;
+    image[11] = 0x77;
+    CHECK(parse_ines(image, cart) == InesError::ok);
+    CHECK(cart.prg_ram_size == 0 && cart.prg_nvram_size == 0);
+    CHECK(cart.chr_ram_size == 0 && cart.chr_nvram_size == 0);
+    return true;
+}
+
 /* iNES has no such field, and the bytes at 12 of an old header may hold anything: NTSC. */
 TEST(an_ines_header_is_ntsc_whatever_byte_12_holds) {
     Cartridge cart;

@@ -52,6 +52,12 @@ struct Cartridge {
     Mirroring mirroring = Mirroring::horizontal;  // The header's; a mapper may override it.
     Timing timing = Timing::ntsc;  // NES 2.0 only: iNES has no reliable field, so NTSC.
     bool battery = false;     // Battery-backed PRG RAM at $6000 to $7FFF.
+    /* NES 2.0 only, else 0 (an iNES header gives no reliable size): the RAM the board has, in bytes,
+     * from header bytes 10 and 11 as 64 << n for a nibble n, none for 0. The wiki's NES 2.0 page. */
+    std::uint32_t prg_ram_size = 0;    // PRG RAM, volatile
+    std::uint32_t prg_nvram_size = 0;  // PRG RAM that is battery-backed, or EEPROM
+    std::uint32_t chr_ram_size = 0;    // CHR RAM, volatile
+    std::uint32_t chr_nvram_size = 0;  // CHR RAM that is battery-backed
     bool chr_ram = false;     // No CHR ROM: the board has CHR RAM, and chr is empty.
     std::vector<std::uint8_t> trainer;  // 512 bytes for $7000, or empty.
     std::vector<std::uint8_t> prg;      // PRG ROM, a multiple of 16 KB.
@@ -61,7 +67,7 @@ struct Cartridge {
 /*
  * Reads an iNES or NES 2.0 file held in memory and copies its parts into out. On any error out is
  * left as it was. Bytes after the CHR ROM, such as PlayChoice data, are ignored. Of an NES 2.0
- * header it reads the mapper, submapper, ROM sizes and timing, not the RAM sizes or console type.
+ * header it reads the mapper, submapper, ROM and RAM sizes and timing, not the console type.
  */
 [[nodiscard]] InesError parse_ines(const std::vector<std::uint8_t>& data, Cartridge& out);
 

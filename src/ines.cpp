@@ -21,6 +21,11 @@ constexpr unsigned flags7_nes2 = 0x08;
 
 /* An NES 2.0 ROM size: a count of units, or, when the high nibble is $F, 2^E * (2M + 1) bytes from
  * the low byte's EEEEEEMM. An exponent of 40 or more gives a size no file can hold. */
+/* An NES 2.0 RAM size from its nibble: none for 0, else 64 << n bytes (8 KB for 7). */
+std::uint32_t nes2_ram_size(unsigned shift) {
+    return shift == 0 ? 0U : std::uint32_t{64} << shift;
+}
+
 std::uint64_t nes2_size(unsigned low, unsigned high_nibble, std::uint64_t unit) {
     if (high_nibble != 0x0F) {
         return ((static_cast<std::uint64_t>(high_nibble) << 8) | low) * unit;
@@ -72,6 +77,10 @@ InesError parse_ines(const std::vector<std::uint8_t>& data, Cartridge& out) {
                                                  ((data[8] & 0x0FU) << 8));
         cart.submapper = static_cast<std::uint8_t>(data[8] >> 4);
         cart.timing = static_cast<Timing>(data[12] & 3U);
+        cart.prg_ram_size = nes2_ram_size(data[10] & 0x0FU);
+        cart.prg_nvram_size = nes2_ram_size(data[10] >> 4);
+        cart.chr_ram_size = nes2_ram_size(data[11] & 0x0FU);
+        cart.chr_nvram_size = nes2_ram_size(data[11] >> 4);
     } else {
         /* Old tools wrote text such as "DiskDude!" over bytes 7 to 15, which would corrupt the
          * upper mapper nibble, so it counts only when bytes 12 to 15 are clean. */

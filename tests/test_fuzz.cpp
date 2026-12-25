@@ -203,9 +203,14 @@ TEST(the_ines_parser_agrees_with_an_oracle_on_random_files) {
         if (is_nes2(d)) {
             FUZZ_CHECK(cart.mapper == ((d[6] >> 4) | (d[7] & 0xF0) | ((d[8] & 0x0F) << 8)));
             FUZZ_CHECK(cart.submapper == d[8] >> 4);
+            const auto ram = [](unsigned n) { return n == 0 ? 0U : 64U << n; };
+            FUZZ_CHECK(cart.prg_ram_size == ram(d[10] & 15U) && cart.prg_nvram_size == ram(d[10] >> 4));
+            FUZZ_CHECK(cart.chr_ram_size == ram(d[11] & 15U) && cart.chr_nvram_size == ram(d[11] >> 4));
         } else {
             FUZZ_CHECK(cart.mapper == ((d[6] >> 4) | (clean ? d[7] & 0xF0 : 0)));
             FUZZ_CHECK(cart.submapper == 0);
+            FUZZ_CHECK(cart.prg_ram_size == 0 && cart.prg_nvram_size == 0);
+            FUZZ_CHECK(cart.chr_ram_size == 0 && cart.chr_nvram_size == 0);
         }
         FUZZ_CHECK(cart.battery == ((d[6] & 2) != 0));
         const auto prg_at = d.begin() + 16 + static_cast<std::ptrdiff_t>(cart.trainer.size());

@@ -588,8 +588,9 @@ Each sub-step also updates `ONBOARDING.md`.
 - NES 2.0 header (2026-12-24, from the wiki's NES 2.0 page): the loader reads the 12-bit mapper, the
   submapper and both ROM size forms. The page gives no rule for telling a damaged NES 2.0 header from
   an iNES one by file size, so a header with the marker is read as NES 2.0 and a short file is
-  `truncated`. Not read: PRG RAM/NVRAM and CHR RAM/NVRAM sizes (boards keep their fixed 8 KB; a
-  battery flag still means the PRG RAM is saved), console type (Vs., PlayChoice), misc ROMs and the default expansion device. Timing is read
+  `truncated`. PRG RAM/NVRAM and CHR RAM/NVRAM sizes (bytes 10 and 11, `64 << n`) are read
+  since 2026-12-25 into `Cartridge`, but no board uses them: boards keep their fixed 8 KB, and a
+  battery flag still means the PRG RAM is saved; iNES 1.0's byte 8 is not read. Not read: console type (Vs., PlayChoice), misc ROMs and the default expansion device. Timing is read
   since step 10.6.1 (a Dendy ROM has no region to run in).
 - Pacing: the window runs the emulation from the UI timer and the audio thread only drains a ring
   (frontend audio, above); pacing by the audio clock, or vsync, is not done.

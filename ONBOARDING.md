@@ -99,7 +99,7 @@ ROM are ignored. Bits `$0C` of byte 7 equal to `$08` mark an NES 2.0 header, whi
 things: the mapper's top four bits and the submapper come from byte 8; a ROM size is a count of units
 whose top four bits are in byte 9, or, when those are `$F`, `2^E * (2M + 1)` bytes from the size
 byte as `EEEEEEMM` (`nes2_size`, which caps `E` so that the sizes cannot wrap); and the junk-bytes
-rule below does not apply. Byte 12's low two bits are the `timing` of an NES 2.0 header (`Timing::ntsc`, `pal`, `multiple`, `dendy`; iNES has none and is NTSC), and `region_of(timing)` gives the `Region` a console should be built with: NTSC and PAL as they are, NTSC for `multiple`, and nothing for `dendy`, which the console does not have. The RAM sizes and console type of an NES 2.0 header are not read. The output is written only on success, by moving a finished `Cartridge` into it.
+rule below does not apply. Byte 12's low two bits are the `timing` of an NES 2.0 header (`Timing::ntsc`, `pal`, `multiple`, `dendy`; iNES has none and is NTSC), and `region_of(timing)` gives the `Region` a console should be built with: NTSC and PAL as they are, NTSC for `multiple`, and nothing for `dendy`, which the console does not have. Bytes 10 and 11 of an NES 2.0 header give `prg_ram_size`, `prg_nvram_size`, `chr_ram_size` and `chr_nvram_size` in bytes (`nes2_ram_size`: none for a nibble of 0, else `64 << n`; the low nibble is the volatile RAM, the high one the battery-backed); an iNES header has no such field and leaves them 0. No board reads them yet. The console type of an NES 2.0 header is not read. The output is written only on success, by moving a finished `Cartridge` into it.
 
 Two header details are easy to miss. A CHR size of 0 means the board has CHR RAM: `chr_ram` is set and
 `chr` is empty (so for NES 2.0 too: a declared CHR RAM size is not read). In an iNES header the
@@ -1023,6 +1023,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `an_nes_2_0_size_can_be_an_exponent_and_a_multiplier` | The `$F` form for PRG, CHR or both, `M` = 3, and two 2^63 sizes that would wrap to 0 |
 | `an_nes_2_0_size_has_a_high_nibble_of_units` | The high nibbles of byte 9 count, and a zero PRG is `no_prg` |
 | `an_nes_2_0_header_gives_the_timing_from_byte_12` | The low two bits of byte 12 are NTSC, PAL, multiple and Dendy; the other bits do not matter |
+| `an_nes_2_0_header_gives_the_ram_sizes_from_bytes_10_and_11` | For each nibble 0 to 15: none for 0, else `64 << n`, in the right one of the four fields (low nibble volatile, high nibble battery-backed; byte 10 PRG, byte 11 CHR) |
+| `an_nes_2_0_ram_size_of_7_is_8_kb_and_of_9_is_32_kb` | `$97` in byte 10 is 8 KB of RAM and 32 KB of NVRAM |
+| `an_ines_header_gives_no_ram_sizes_whatever_bytes_10_and_11_hold` | An iNES header leaves all four sizes 0 |
 | `an_ines_header_is_ntsc_whatever_byte_12_holds` | An iNES header with a nonzero byte 12 is `Timing::ntsc` |
 | `a_timing_maps_to_the_region_the_console_has_for_it` | `region_of`: NTSC, PAL, NTSC for multiple, none for Dendy |
 | `bad_images_are_rejected` | Short files, bad magic and no PRG, each leaving the output untouched |
