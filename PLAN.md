@@ -300,7 +300,7 @@ other.
     NTSC, iNES, multiple and Dendy headers; a PAL ROM with mask `$40` gives the NTSC `$20` ROM's
     picture); the window was built and started with a PAL ROM and ran 6 seconds without output, but
     its picture, the pacing, the menu and the region switch were not looked at or timed.
-- [ ] **10.7 — PAL test ROMs:** The PAL builds of blargg's APU and timing tests, if any exist, run
+- [x] **10.7 — PAL test ROMs:** The PAL builds of blargg's APU and timing tests, if any exist, run
   under `qnes_blargg` through a `QNES_*_DIR` cache path, skipped when empty. Downloading a ROM needs
   the user's permission (name, source, size). **Gate:** Those that apply pass; a failure is recorded
   under Open decisions, not tuned around.
@@ -321,10 +321,16 @@ other.
   tick's clock, and ignores a load when that clock decremented the counter, passes both ROMs, keeps
   01, 04, 05 and 06 byte-identical and the 406 unit tests green. The same order is in the NTSC
   path, so it is not PAL-specific; the NTSC builds (`apu_test`, not local) would confirm. 10.8 is that fix.
-  **With it all ten pass** by the screen. **10.7 stays open:** the runner cannot run these ROMs: they report on the screen and by
-  beeps, not at `$6000`, so `qnes_blargg` ends them with "no result" (exit 3) after a minute of
-  console time and `QNES_BLARGG_PAL_DIR` would register 10 failing tests. Reading the result needs
-  the runner to read the screen (the picture's text), which is not written.
+  **With it all ten pass** by the screen. The runner could not read them: they report on the screen and by
+  beeps, not at `$6000`. **Done:** until a ROM signs on at `$6001`, `qnes_blargg` reads the
+  nametable the PPU shows (new `Ppu::peek_nametable`, no side effect; the tiles are ASCII) about
+  every frame and takes a line starting "PASSED" as result 0 and "FAILED" as 1 (the ROM's own number
+  is on the printed line). A ROM that signs on keeps the `$6000` protocol, so no NTSC result
+  changed. **Gate, met:** `QNES_BLARGG_PAL_DIR` registers `blargg_pal_<name>` for the ten ROMs and
+  all ten pass under CTest (0.06-0.1 s each); the same ROMs run as NTSC fail with their own
+  messages and exit 1 (05 and 10 "#2", 08 "#3"), so a failure is seen; all 21 NTSC ROMs of the
+  other suites report as before, and `cpu_dummy_reads`, which also reports on screen, now passes
+  in the runner; 411 tests, 0 failed.
 - [x] **10.8 — Length writes in a half-frame clock's cycle:** A write to a channel's first register
   (the halt flag) or its fourth (the length load) in `$4000`-`$400F`, in the cycle in which the frame
   counter clocks the length counters, takes effect after the clock, and a load there is ignored if
@@ -343,7 +349,7 @@ other.
   and `11.len_reload_timing` pass as PAL by `qnes_dump`, and 01-08 render as before byte for byte;
   410 tests, 0 failed; the NTSC `qnes_blargg` ROMs (`cpu_interrupts_v2`, `instr_timing`, `oam_*`,
   `ppu_open_bus`, `ppu_vbl_nmi`) all report `$00`, and `cpu_dummy_reads` ends as it did before this
-  step (no `$6000` result; it reports on screen, see 9.1). nestest and an NTSC `apu_test` are not
+  step (no `$6000` result; it reports on screen, see 9.1; 10.7 reads it). nestest and an NTSC `apu_test` are not
   local, so they were not run.
 
 Each sub-step also updates `ONBOARDING.md`.

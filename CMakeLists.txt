@@ -127,7 +127,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
     if(QNES_BLARGG_PAL_DIR)
         file(GLOB QNES_BLARGG_PAL_ROMS "${QNES_BLARGG_PAL_DIR}/*.nes")
         foreach(rom IN LISTS QNES_BLARGG_PAL_ROMS)
-            get_filename_component(rom_name "${rom}" NAME_WE)
+            get_filename_component(rom_name "${rom}" NAME_WLE)  # blargg's PAL ROMs: "01.len_ctr"
             add_test(NAME blargg_pal_${rom_name} COMMAND qnes_blargg --region pal "${rom}")
         endforeach()
     endif()

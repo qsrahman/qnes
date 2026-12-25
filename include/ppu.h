@@ -116,6 +116,10 @@ public:
      */
     const std::array<std::uint16_t, frame_width * frame_height>& frame() const { return frame_; }
 
+    /* The byte of a nametable ($2000-$2FFF, mirrored as the board says) as a read of $2007 would
+     * get it, with no side effect: for a test runner and a debugger. */
+    std::uint8_t peek_nametable(std::uint16_t address) const { return vram_[nametable_index(address)]; }
+
     /* The picture as 0x00RRGGBB pixels, into the caller's buffer of frame_width * frame_height. */
     void copy_rgb(std::uint32_t* out) const;
 

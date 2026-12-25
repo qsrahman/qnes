@@ -21,7 +21,7 @@ ctest --test-dir build
 The mos65xx checkout is found at `../mos65xx`; point `-DQNES_M6502_DIR=<path>` elsewhere if it lives
 somewhere else. To also compare the CPU with nestest, configure with
 `-DQNES_NESTEST_ROM=<nestest.nes> -DQNES_NESTEST_LOG=<nestest.log>`; the test is skipped without
-them. `-DQNES_BLARGG_DIR=<dir>` adds one CTest test for each blargg `.nes` ROM in a directory, and `-DQNES_BLARGG_PAL_DIR=<dir>` the same for blargg's PAL builds, run as a PAL console. The
+them. `-DQNES_BLARGG_DIR=<dir>` adds one CTest test for each blargg `.nes` ROM in a directory, and `-DQNES_BLARGG_PAL_DIR=<dir>` the same for blargg's PAL builds, run as a PAL console. A ROM that reports on its screen instead of at `$6000` is read from the screen. The
 default build needs no network and no libraries beyond a C and a C++ compiler (the CPU library is C).
 
 For strict warnings (as errors) and sanitizers, use a separate build tree. `M6502_SANITIZE` is the CPU

@@ -283,7 +283,7 @@ With rendering on, on each visible line:
   starts with `v` two tiles on, the two prefetched. `frame()` holds, for each pixel drawn at its own
   dot, the NES color number (0-63) with the `$2001` emphasis bits above it (bits 8-6), and the number
   is ANDed with `$30` if bit 0 (greyscale) was set at that dot (`store_pixel`); `copy_rgb(out)`
-  turns the frame into `0x00RRGGBB` pixels in a buffer the caller owns. A pixel is palette entry 0, the backdrop, where the background
+  turns the frame into `0x00RRGGBB` pixels in a buffer the caller owns. `peek_nametable(address)` is a read of `$2000`-`$2FFF` as `$2007` would see it (mirrored as the board says) with no effect on the address or the read buffer; the blargg runner reads a ROM's on-screen text with it. A pixel is palette entry 0, the backdrop, where the background
   is off (`$2001` bit 3 clear) and in the leftmost 8 pixels unless `$2001` bit 1 shows them. With
   both bits 3 and 4 clear, v does not step or copy, and a pixel is the palette entry v points at
   when its low 14 bits are in `$3F00`-`$3FFF` (the sprite backdrops mirrored), else the backdrop.
@@ -678,7 +678,7 @@ it is checked by looking at the image of a ROM. The region is `--region`, else `
 ## The blargg runner (`tests/blargg.cpp`)
 
 An executable, `qnes_blargg [--region pal] ROM`, built only when `QNES_BLARGG_DIR` or `QNES_BLARGG_PAL_DIR` names a directory, and registered
-with CTest once per `*.nes` file in the first (`blargg_<name>`) and, run as a PAL console with `--region pal`, in the second (`blargg_pal_<name>`; its ROMs are the PAL builds, as an iNES header names no region). It only reads ROMs that use the `$6000` protocol: blargg's older `pal_apu_tests` report on the screen, so they end as "no result" here and are read with `qnes_dump --region pal` instead. The CPU clock the reset delay and the budget are counted in is the region's (1,789,773 or 1,662,607 Hz). It builds a `Console` from the ROM with
+with CTest once per `*.nes` file in the first (`blargg_<name>`) and, run as a PAL console with `--region pal`, in the second (`blargg_pal_<name>`; its ROMs are the PAL builds, as an iNES header names no region). The older ROMs (`pal_apu_tests`, `cpu_dummy_reads`) do not use `$6000` but print the result on the screen: until a ROM has signed on, about once a frame (`cpu_hz / 50` cycles) `screen_lines` reads the nametable the PPU shows (`$2000` bits 1-0; a tile is an ASCII code) with `Ppu::peek_nametable`, dropping blanks at both ends and empty lines, and `screen_verdict` takes the first line that starts "PASSED" (result 0) or "FAILED" (1), in either case; the printed lines carry the ROM's own number. A ROM that signs on is read only by the protocol. A ROM that does neither ends as "no result". The CPU clock the reset delay and the budget are counted in is the region's (1,789,773 or 1,662,607 Hz). It builds a `Console` from the ROM with
 `make_mapper` (so the MMC1 multi-ROMs of `instr_test-v5` run too) and runs
 instruction by instruction, peeking at `$6000`: once `$DE $B0 $61` stand at `$6001` the ROM is
 using the protocol, where `$80` means running, `$81` that it wants the reset button after 100 ms (the
@@ -959,6 +959,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `pal_exchanges_the_red_and_green_emphasis_bits` | On a PAL `Ppu` mask bit 5 lands in frame bit 7 (green) and bit 6 in frame bit 6 (red), blue as before; the same RGB as NTSC's for the same color |
 | `copy_rgb_fills_the_callers_buffer_from_the_frame` | A whole frame of one emphasized backdrop color |
 | `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
+| `peeking_at_a_nametable_reads_as_the_port_does_and_changes_nothing` | `peek_nametable` equals the `$2007` read on all five arrangements; a peek between two reads leaves `v` and the buffer alone |
 | `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
 | `the_single_screen_boards_use_different_tables` | Low and high are separate tables; each shows all four addresses |
 | `changing_the_arrangement_keeps_the_memory` | Vertical to horizontal: the same two tables, rewired |

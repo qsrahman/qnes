@@ -86,6 +86,41 @@ TEST(each_arrangement_shares_the_tables_it_should) {
     return true;
 }
 
+/* `peek_nametable` gives what $2007 reads in every arrangement, and touches nothing: not the
+ * address, not the read buffer. */
+TEST(peeking_at_a_nametable_reads_as_the_port_does_and_changes_nothing) {
+    const qnes::Mirroring modes[] = {qnes::Mirroring::horizontal, qnes::Mirroring::vertical,
+                                     qnes::Mirroring::single_low, qnes::Mirroring::single_high,
+                                     qnes::Mirroring::four_screen};
+
+    for (const qnes::Mirroring mode : modes) {
+        MirrorBoard board;
+        Ppu ppu(board);
+
+        board.mode = mode;
+        for (unsigned table = 0; table < 4; ++table) {
+            write_vram(ppu, static_cast<std::uint16_t>(nametable_base[table] + 0x155),
+                       static_cast<std::uint8_t>(0x20 + table));
+        }
+        for (unsigned table = 0; table < 4; ++table) {
+            const auto address = static_cast<std::uint16_t>(nametable_base[table] + 0x155);
+            const std::uint8_t peeked = ppu.peek_nametable(address);
+
+            CHECK(peeked == read_vram(ppu, address));
+        }
+        /* A peek between two reads leaves the second as it would have been: the buffer holds the
+         * byte of the address v had, and v moves on from there. */
+        set_address(ppu, 0x2155);
+        (void)ppu.read_register(7);  // the buffer takes $2155, and v is $2156
+        const std::uint16_t v = ppu.v();
+
+        (void)ppu.peek_nametable(0x2000);
+        CHECK(ppu.v() == v);
+        CHECK(ppu.read_register(7) == ppu.peek_nametable(0x2155));  // the buffer, still $2155's
+    }
+    return true;
+}
+
 /* Every one of the 4096 bytes on a four-screen board is its own: none is lost to the offset. */
 TEST(every_byte_of_four_tables_is_its_own) {
     MirrorBoard board;
