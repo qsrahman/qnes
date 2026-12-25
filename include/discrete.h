@@ -1,10 +1,7 @@
 #ifndef DISCRETE_H
 #define DISCRETE_H
 
-#include <mapper.h>
-
-#include <array>
-#include <memory>
+#include <board.h>
 
 namespace qnes {
 
@@ -21,70 +18,49 @@ namespace qnes {
 
 /* Mapper 2, https://www.nesdev.org/wiki/UxROM: $8000 to $BFFF is the 16 KB bank the register
  * names, $C000 to $FFFF the last one. CHR is 8 KB of RAM (or ROM, if the image has it). */
-class Uxrom final : public Mapper {
-public:
-    static std::unique_ptr<Uxrom> create(Cartridge cart);
-
-    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
-    void cpu_write(std::uint16_t address, std::uint8_t value) override;
-    std::uint8_t ppu_read(std::uint16_t address) override;
-    void ppu_write(std::uint16_t address, std::uint8_t value) override;
-    Mirroring mirroring() const override { return cart_.mirroring; }
-
-    void state(StateIo& io) override;
-
+class Uxrom final : public BoardOf<Uxrom> {
 private:
-    explicit Uxrom(Cartridge cart);
+    friend class BoardOf<Uxrom>;
 
-    Cartridge cart_;
-    std::array<std::uint8_t, 8192> chr_ram_{};
+    static bool accepts(const Cartridge& cart);
+    explicit Uxrom(Cartridge cart) : BoardOf(std::move(cart)) {}
+    void update_banks() override;
+    void write_register(std::uint16_t address, std::uint8_t value) override;
+    void board_state(StateIo& io) override;
+
     std::size_t bank_ = 0;  // of 16 KB
 };
 
 /* Mapper 3, https://www.nesdev.org/wiki/CNROM: 16 or 32 KB of PRG, unbanked, and a register that
  * names the 8 KB of CHR ROM at $0000. Its extra high bits (copy protection) are ignored by the
  * wrap. */
-class Cnrom final : public Mapper {
-public:
-    static std::unique_ptr<Cnrom> create(Cartridge cart);
-
-    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
-    void cpu_write(std::uint16_t address, std::uint8_t value) override;
-    std::uint8_t ppu_read(std::uint16_t address) override;
-    void ppu_write(std::uint16_t, std::uint8_t) override {}
-    Mirroring mirroring() const override { return cart_.mirroring; }
-
-    void state(StateIo& io) override;
-
+class Cnrom final : public BoardOf<Cnrom> {
 private:
-    explicit Cnrom(Cartridge cart);
+    friend class BoardOf<Cnrom>;
 
-    Cartridge cart_;
+    static bool accepts(const Cartridge& cart);
+    explicit Cnrom(Cartridge cart) : BoardOf(std::move(cart)) {}
+    void update_banks() override;
+    void write_register(std::uint16_t address, std::uint8_t value) override;
+    void board_state(StateIo& io) override;
+
     std::size_t bank_ = 0;  // of 8 KB
 };
 
 /* Mapper 7, https://www.nesdev.org/wiki/AxROM: one 32 KB PRG bank (bits 0 to 2) over $8000 to
  * $FFFF, 8 KB of CHR RAM, and bit 4 choosing which of the console's two nametables all four
  * addresses show. The wiki does not say which value is which: here 0 is the first (CIRAM A). */
-class Axrom final : public Mapper {
-public:
-    static std::unique_ptr<Axrom> create(Cartridge cart);
-
-    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
-    void cpu_write(std::uint16_t address, std::uint8_t value) override;
-    std::uint8_t ppu_read(std::uint16_t address) override;
-    void ppu_write(std::uint16_t address, std::uint8_t value) override;
-    Mirroring mirroring() const override { return mirroring_; }
-
-    void state(StateIo& io) override;
-
+class Axrom final : public BoardOf<Axrom> {
 private:
-    explicit Axrom(Cartridge cart);
+    friend class BoardOf<Axrom>;
 
-    Cartridge cart_;
-    std::array<std::uint8_t, 8192> chr_ram_{};
+    static bool accepts(const Cartridge& cart);
+    explicit Axrom(Cartridge cart) : BoardOf(std::move(cart)) { mirroring_ = Mirroring::single_low; }
+    void update_banks() override;
+    void write_register(std::uint16_t address, std::uint8_t value) override;
+    void board_state(StateIo& io) override;
+
     std::size_t bank_ = 0;  // of 32 KB
-    Mirroring mirroring_ = Mirroring::single_low;
 };
 
 /* Mapper 66, https://www.nesdev.org/wiki/GxROM (GNROM and MHROM): the register `xxPP xxCC` names
@@ -92,22 +68,16 @@ private:
  * $0000; the other bits are unused. The header sets the mirroring (the board has solder pads), and
  * there is no PRG RAM and no CHR RAM. A bank number past the ROM wraps, which is what makes the
  * 64 KB PRG of an MHROM take two of its four values. */
-class Gxrom final : public Mapper {
-public:
-    static std::unique_ptr<Gxrom> create(Cartridge cart);
-
-    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
-    void cpu_write(std::uint16_t address, std::uint8_t value) override;
-    std::uint8_t ppu_read(std::uint16_t address) override;
-    void ppu_write(std::uint16_t, std::uint8_t) override {}
-    Mirroring mirroring() const override { return cart_.mirroring; }
-
-    void state(StateIo& io) override;
-
+class Gxrom final : public BoardOf<Gxrom> {
 private:
-    explicit Gxrom(Cartridge cart);
+    friend class BoardOf<Gxrom>;
 
-    Cartridge cart_;
+    static bool accepts(const Cartridge& cart);
+    explicit Gxrom(Cartridge cart) : BoardOf(std::move(cart)) {}
+    void update_banks() override;
+    void write_register(std::uint16_t address, std::uint8_t value) override;
+    void board_state(StateIo& io) override;
+
     std::size_t prg_bank_ = 0;  // of 32 KB
     std::size_t chr_bank_ = 0;  // of 8 KB
 };

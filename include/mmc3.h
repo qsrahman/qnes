@@ -1,10 +1,9 @@
 #ifndef MMC3_H
 #define MMC3_H
 
-#include <mapper.h>
+#include <board.h>
 
 #include <array>
-#include <memory>
 #include <optional>
 
 namespace qnes {
@@ -41,45 +40,29 @@ namespace qnes {
  * board only; its 256 KB form has an outer bank register at $90AA that is not modeled, so it is
  * refused.
  */
-class Mmc3 final : public Mapper {
+class Mmc3 final : public BoardOf<Mmc3> {
 public:
     /* A12 must have been low this many PPU dots (3 CPU cycles) for its rise to count. */
     static constexpr std::uint64_t a12_low_dots = 9;
 
-    /* Null when the image is not mapper 4, or its PRG is not a multiple of 8 KB of at least 16 KB,
-     * or its CHR ROM is not a multiple of 1 KB. */
-    static std::unique_ptr<Mmc3> create(Cartridge cart);
-
-    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
-    void cpu_write(std::uint16_t address, std::uint8_t value) override;
-    std::uint8_t ppu_read(std::uint16_t address) override;
-    void ppu_write(std::uint16_t address, std::uint8_t value) override;
     void ppu_address(std::uint16_t address, std::uint64_t dot) override;
     bool irq_asserted() const override { return irq_; }
-    std::vector<std::uint8_t> save_ram() const override;
-    bool load_ram(const std::vector<std::uint8_t>& bytes) override;
-    Mirroring mirroring() const override { return mirroring_; }
-
-    void state(StateIo& io) override;
 
 private:
-    explicit Mmc3(Cartridge cart);
+    friend class BoardOf<Mmc3>;
+
+    static bool accepts(const Cartridge& cart);
+    explicit Mmc3(Cartridge cart) : BoardOf(std::move(cart)) { use_prg_ram(true); }
+    void update_banks() override;
+    void write_register(std::uint16_t address, std::uint8_t value) override;
+    void board_state(StateIo& io) override;
 
     void clock_counter();
-    std::size_t prg_bank(std::uint16_t address) const;  // of 8 KB, for $8000 and up
     std::size_t chr_bank(std::uint16_t address) const;
     std::optional<std::size_t> chr_ram_page(std::size_t bank) const;
-    std::size_t chr_index(std::size_t bank, std::uint16_t address) const;
-    std::uint8_t* chr_ram_at(std::size_t bank, std::uint16_t address);
 
-    Cartridge cart_;
-    std::array<std::uint8_t, 8192> chr_ram_{};
-    std::array<std::uint8_t, 8192> prg_ram_{};
     std::array<std::uint8_t, 8> bank_{};  // R0-R7
     std::uint8_t select_ = 0;             // the last $8000 write
-    Mirroring mirroring_;
-    bool ram_enabled_ = true;
-    bool ram_write_protected_ = false;
     std::uint8_t latch_ = 0;
     std::uint8_t counter_ = 0;
     bool irq_enabled_ = false;

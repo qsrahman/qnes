@@ -201,14 +201,13 @@ TEST(the_board_table_names_every_board_and_only_those) {
 }
 
 /*
- * Every board over a spread of exact byte sizes, including ones no iNES 1.0 header makes (a CHR
+ * Every board in the table over a spread of exact byte sizes, including ones no iNES 1.0 header makes (a CHR
  * under one bank, a PRG that is not a power of two). A board that `create` accepts must keep every
  * access inside its ROM and RAM whatever the registers hold, so this writes random values to the
  * register addresses and reads and writes across both buses. It is the sanitizer build (README)
  * that turns a stray index into a failure.
  */
 TEST(an_accepted_image_of_any_size_stays_in_bounds_for_any_register_values) {
-    const std::uint16_t mappers[] = {0, 1, 2, 3, 4, 7, 66, 74, 191};
     const std::size_t prg_sizes[] = {8192,   16384,  24576,  32768,  40000,  49152, 65536,
                                      98304,  131072, 262144, 393216, 524288, 1048576};
     const std::size_t chr_sizes[] = {0,    512,  1024, 2048,  4096,   6144,
@@ -216,7 +215,10 @@ TEST(an_accepted_image_of_any_size_stays_in_bounds_for_any_register_values) {
     std::mt19937 rng(1234);
     unsigned accepted = 0;
 
-    for (const std::uint16_t mapper : mappers) {
+    for (std::uint16_t mapper = 0; mapper < 4096; ++mapper) {
+        if (qnes::board_name(mapper) == nullptr) {
+            continue;  // every board in the table is swept, so a new one is covered by being listed
+        }
         for (const std::size_t prg_size : prg_sizes) {
             for (const std::size_t chr_size : chr_sizes) {
                 Cartridge cart;

@@ -40,6 +40,7 @@ endif()
 add_library(qnes_core STATIC
     src/qnes.cpp
     src/ines.cpp
+    src/board.cpp
     src/nrom.cpp
     src/discrete.cpp
     src/mmc1.cpp

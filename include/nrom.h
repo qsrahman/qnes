@@ -1,10 +1,7 @@
 #ifndef NROM_H
 #define NROM_H
 
-#include <mapper.h>
-
-#include <array>
-#include <memory>
+#include <board.h>
 
 namespace qnes {
 
@@ -16,25 +13,14 @@ namespace qnes {
  * none (Family BASIC's has a little); it is here because the blargg test ROMs report their result
  * there and are NROM images (PLAN.md, Open decisions).
  */
-class Nrom final : public Mapper {
-public:
-    /* Takes the cartridge; null when it is not an NROM board (another mapper, other sizes). */
-    static std::unique_ptr<Nrom> create(Cartridge cart);
-
-    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
-    void cpu_write(std::uint16_t address, std::uint8_t value) override;
-    std::uint8_t ppu_read(std::uint16_t address) override;
-    void ppu_write(std::uint16_t address, std::uint8_t value) override;
-    Mirroring mirroring() const override;
-
-    void state(StateIo& io) override;
-
+class Nrom final : public BoardOf<Nrom> {
 private:
-    explicit Nrom(Cartridge cart);
+    friend class BoardOf<Nrom>;
 
-    Cartridge cart_;
-    std::array<std::uint8_t, 8192> chr_ram_{};
-    std::array<std::uint8_t, 8192> prg_ram_{};
+    static bool accepts(const Cartridge& cart);
+    explicit Nrom(Cartridge cart) : BoardOf(std::move(cart)) { use_prg_ram(false); }
+    void update_banks() override;
+    void board_state(StateIo& io) override;
 };
 
 }  // namespace qnes

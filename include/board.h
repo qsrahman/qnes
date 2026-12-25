@@ -2,15 +2,18 @@
 #define BOARD_H
 
 #include <ines.h>
+#include <mapper.h>
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <optional>
+#include <utility>
 #include <vector>
 
-/* What the boards share: the sizes and addresses of the cartridge's memory, the CHR that is ROM or
- * RAM, and the battery-backed PRG RAM. For the board sources; nothing outside them needs it. */
+/* What the boards share: the sizes and addresses of the cartridge's memory, and the base class
+ * that does the rest of a board's work. */
 namespace qnes::board {
 
 constexpr std::uint16_t prg_ram_start = 0x6000;
@@ -25,36 +28,115 @@ constexpr std::size_t chr_8k = 8192;
 /* The 8 KB of CHR RAM or of PRG RAM that a board owns. */
 using Ram8k = std::array<std::uint8_t, 8192>;
 
-/* The byte of CHR at index, in the board's RAM if the image has no CHR ROM. */
-inline std::uint8_t chr_byte(const Cartridge& cart, const Ram8k& ram, std::size_t index) {
-    return cart.chr_ram ? ram[index] : cart.chr[index];
-}
-
-/* A write to CHR: lands in RAM, and is lost on ROM. */
-inline void chr_store(const Cartridge& cart, Ram8k& ram, std::size_t index, std::uint8_t value) {
-    if (cart.chr_ram) {
-        ram[index] = value;
-    }
-}
-
-/* Mapper::save_ram and load_ram of a board whose PRG RAM is battery-backed when the header says
- * so: empty, or false and unchanged, for one that is not or for bytes of another size. */
-inline std::vector<std::uint8_t> battery_ram(const Cartridge& cart, const Ram8k& ram) {
-    if (!cart.battery) {
-        return {};
-    }
-    return std::vector<std::uint8_t>(ram.begin(), ram.end());
-}
-
-inline bool load_battery_ram(const Cartridge& cart, Ram8k& ram,
-                             const std::vector<std::uint8_t>& bytes) {
-    if (!cart.battery || bytes.size() != ram.size()) {
-        return false;
-    }
-    std::copy(bytes.begin(), bytes.end(), ram.begin());
-    return true;
-}
-
 }  // namespace qnes::board
+
+namespace qnes {
+
+class StateIo;
+
+/*
+ * The base of every board. It owns the image, the CHR RAM and the PRG RAM, and answers every bus
+ * access from two tables of pointers: which 8 KB of PRG ROM shows at each quarter of $8000-$FFFF
+ * and which 1 KB of CHR (ROM or RAM) shows at each eighth of $0000-$1FFF. A board is its
+ * registers and the code that points those tables (`update_banks`); the wrap of a bank number past
+ * the ROM and every index into the ROM are the base's, so a board cannot get them wrong.
+ *
+ * To add a board (ONBOARDING.md has the steps), derive from `BoardOf<YourBoard>` and give it
+ *   - `static bool accepts(const Cartridge&)`: whether the image is one this board ever had. The
+ *     sizes every board needs (PRG a multiple of 8 KB, CHR RAM or a multiple of 1 KB of CHR ROM)
+ *     are already checked; this says the mapper number and the sizes particular to the board.
+ *   - `void update_banks()`: from the registers, `map_prg` and `map_chr` every window and set
+ *     `mirroring_`. It runs once after the board is made and after a saved state is loaded.
+ *   - `void write_register(address, value)`: a write to $8000-$FFFF; call `update_banks` if a
+ *     register that it reads changed.
+ *   - `void board_state(StateIo&)`: its registers and RAM, in a fixed order (after the cartridge).
+ * Most boards need nothing else; the hooks below are for the rest.
+ */
+class Board : public Mapper {
+public:
+    /* $8000 and up: the PRG window's byte. $6000-$7FFF: the PRG RAM, if the board has it on. Below
+     * that, and the RAM when off, nothing is driven. */
+    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
+    /* The PRG RAM when it is on and not write protected; $8000 and up goes to write_register. */
+    void cpu_write(std::uint16_t address, std::uint8_t value) override;
+    std::uint8_t ppu_read(std::uint16_t address) override;
+    /* Lands in a window that shows RAM, and is lost on ROM. */
+    void ppu_write(std::uint16_t address, std::uint8_t value) override;
+    Mirroring mirroring() const override { return mirroring_; }
+    std::vector<std::uint8_t> save_ram() const override;
+    bool load_ram(const std::vector<std::uint8_t>& bytes) override;
+    /* The cartridge (a mismatch refuses the load), board_state, then update_banks. */
+    void state(StateIo& io) final;
+
+protected:
+    explicit Board(Cartridge cart);
+
+    /* The sizes every board needs; BoardOf::create checks it before `accepts`. */
+    static bool fits(const Cartridge& cart);
+
+    /* Points the PRG windows at address ($8000 to $FFFF, size bytes: 8, 16 or 32 KB) at bank
+     * number `bank` of that size. A bank past the end of the ROM wraps, so a ROM smaller than the
+     * window repeats in it. */
+    void map_prg(std::uint16_t address, std::size_t size, std::size_t bank);
+    /* The same for CHR at address ($0000 to $1FFF, size 1, 2, 4 or 8 KB): the ROM, or the 8 KB of
+     * RAM when the image has no CHR ROM. */
+    void map_chr(std::uint16_t address, std::size_t size, std::size_t bank);
+    /* CHR at address from the 8 KB of RAM even if the image has CHR ROM (a board with both). */
+    void map_chr_ram(std::uint16_t address, std::size_t size, std::size_t bank);
+
+    /* How many banks of that size the PRG has, or the CHR (ROM, or RAM if none); at least 1. */
+    std::size_t prg_banks(std::size_t size) const;
+    std::size_t chr_banks(std::size_t size) const;
+
+    /* Gives the board its 8 KB of PRG RAM at $6000, on and writable (a register may change that
+     * through prg_ram_on_ and prg_ram_protect_), battery-backed when the header says so and
+     * battery_backed is true. A board that never calls this leaves $6000-$7FFF open bus. */
+    void use_prg_ram(bool battery_backed);
+
+    virtual void update_banks() = 0;
+    virtual void write_register(std::uint16_t address, std::uint8_t value) {
+        (void)address;
+        (void)value;
+    }
+    virtual void board_state(StateIo& io) { (void)io; }
+
+    Cartridge cart_;
+    board::Ram8k chr_ram_{};
+    board::Ram8k prg_ram_{};
+    Mirroring mirroring_;  // the header's until the board says otherwise
+    bool prg_ram_on_ = false;
+    bool prg_ram_protect_ = false;
+
+private:
+    void place_chr(std::uint8_t* base, std::size_t total, bool writable, std::uint16_t address,
+                   std::size_t size, std::size_t bank);
+
+    std::array<const std::uint8_t*, 4> prg_page_{};  // the 8 KB at $8000, $A000, $C000, $E000
+    std::array<std::uint8_t*, 8> chr_page_{};        // the 1 KB at each eighth of the pattern space
+    std::array<bool, 8> chr_writable_{};
+    bool prg_ram_saved_ = false;
+};
+
+/* The factory and the one place a board is made. `create` is null for an image the board does not
+ * take, and runs update_banks, so a board's constructor has nothing to do but set its registers. */
+template <class Derived>
+class BoardOf : public Board {
+public:
+    static std::unique_ptr<Derived> create(Cartridge cart) {
+        if (!fits(cart) || !Derived::accepts(cart)) {
+            return nullptr;
+        }
+        // make_unique cannot reach the private constructor.
+        std::unique_ptr<Derived> board(new Derived(std::move(cart)));
+
+        board->update_banks();
+        return board;
+    }
+
+protected:
+    using Board::Board;
+};
+
+}  // namespace qnes
 
 #endif

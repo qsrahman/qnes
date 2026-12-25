@@ -1,10 +1,7 @@
 #ifndef MMC1_H
 #define MMC1_H
 
-#include <mapper.h>
-
-#include <array>
-#include <memory>
+#include <board.h>
 
 namespace qnes {
 
@@ -28,34 +25,23 @@ namespace qnes {
  * of the MMC1B, is ignored: it only protects the RAM), and a 512 KB PRG ROM is split in two 256 KB
  * halves, the CHR bank 0 register's bit 4 choosing which (SUROM).
  */
-class Mmc1 final : public Mapper {
+class Mmc1 final : public BoardOf<Mmc1> {
 public:
-    /* Null when the image is not mapper 1, or has a PRG that is not 32 to 256 KB in 16 KB steps or
-     * exactly 512 KB, or a CHR ROM that is not a multiple of 8 KB with CHR RAM declared. */
-    static std::unique_ptr<Mmc1> create(Cartridge cart);
-
-    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;
-    void cpu_write(std::uint16_t address, std::uint8_t value) override;
     void cpu_cycle() override { ++cycle_; }
-    /* The 8 KB of PRG RAM, when the header says it has a battery. */
-    std::vector<std::uint8_t> save_ram() const override;
-    bool load_ram(const std::vector<std::uint8_t>& bytes) override;
-    std::uint8_t ppu_read(std::uint16_t address) override;
-    void ppu_write(std::uint16_t address, std::uint8_t value) override;
-    Mirroring mirroring() const override;
-
-    void state(StateIo& io) override;
 
 private:
-    explicit Mmc1(Cartridge cart);
+    friend class BoardOf<Mmc1>;
+
+    static bool accepts(const Cartridge& cart);
+    explicit Mmc1(Cartridge cart) : BoardOf(std::move(cart)) { use_prg_ram(true); }
+    void update_banks() override;
+    void write_register(std::uint16_t address, std::uint8_t value) override;
+    void board_state(StateIo& io) override;
 
     void load_register(std::uint16_t address, std::uint8_t value);
-    std::size_t prg_bank(std::uint16_t address) const;  // of 16 KB, for an address of $8000 up
-    std::size_t chr_index(std::uint16_t address) const;
 
-    Cartridge cart_;
-    std::array<std::uint8_t, 8192> chr_ram_{};
-    std::array<std::uint8_t, 8192> prg_ram_{};
+    static constexpr std::uint8_t empty_shift = 0x10;
+
     std::uint8_t shift_ = empty_shift;  // a 1 above the bits so far: it reaches bit 0 when full
     std::uint8_t control_ = 0x0C;
     std::uint8_t chr0_ = 0;
@@ -63,7 +49,6 @@ private:
     std::uint8_t prg_ = 0;
     std::uint64_t cycle_ = 0;  // CPU cycles run, as cpu_cycle counts them
     std::uint64_t last_write_ = ~std::uint64_t{0};  // cycle_ of the last write to $8000 up, + 1
-    static constexpr std::uint8_t empty_shift = 0x10;
 };
 
 }  // namespace qnes

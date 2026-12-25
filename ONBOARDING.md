@@ -23,7 +23,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/debugger.h`, `src/debugger.cpp` | `Debugger`, an `Observer` with breakpoints, watchpoints and a per-cycle trace callback |
 | `include/state.h`, `src/state.cpp` | `StateIo`, which saves or loads a component's fields, the state file's frame (header, length, CRC-32), and the cartridge check |
 | `include/mapper.h`, `src/mapper.cpp` | `Mapper`, the interface of a cartridge board, and the table of boards (number, name, `create`) behind `make_mapper`, `board_name` and `supported_mappers` |
-| `include/board.h` | What the boards share: the memory sizes and addresses, `chr_byte` and `chr_store` (CHR that is ROM or RAM), and `battery_ram` and `load_battery_ram`; header only, used by the board sources |
+| `include/board.h`, `src/board.cpp` | `Board`, the base class of every board (the page tables, PRG RAM, CHR RAM, `map_prg` and `map_chr`), `BoardOf<Derived>`, which makes a board, and the memory sizes and addresses |
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
 | `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter, and mappers 74 and 191, which are it with 2 KB of CHR RAM in some bank numbers |
@@ -482,41 +482,79 @@ itself. Mappers are not copyable. `cpu_cycle` (once per CPU cycle, default nothi
 that count cycles. `ppu_address(address, dot)` is every address the PPU puts on its bus, for boards
 that watch A12 (`Mmc3`). `irq_asserted` is the board's IRQ level (`Mapper` is an `IrqSource`, and
 `Console` adds it as one). `save_ram` and `load_ram` are the battery-backed RAM as bytes: by default there
-is none (empty, and `load_ram` refuses); `Mmc1` has its 8 KB of PRG RAM when the header's battery
+is none (empty, and `load_ram` refuses); `Mmc1` and `Mmc3` have their 8 KB of PRG RAM when the header's battery
 flag is set, and `load_ram` refuses any other size and changes nothing. `Console::save_ram` and
 `load_ram` pass them on. The core touches no file: the caller keeps the bytes between runs.
 
+### `Board` and `BoardOf` (`board.h`)
+
+Every board derives from `Board`, which does what boards have in common so that a board is only its
+registers. It owns the image (`cart_`), 8 KB of CHR RAM and of PRG RAM, `mirroring_` (the header's
+until the board says otherwise) and two tables of pointers: `prg_page_`, the 8 KB of PRG ROM at each
+quarter of `$8000`-`$FFFF`, and `chr_page_`, the 1 KB of CHR at each eighth of the pattern space,
+with a flag for whether it is RAM. `cpu_read`, `cpu_write`, `ppu_read` and `ppu_write` are one
+table lookup; `$6000`-`$7FFF` is the PRG RAM if the board called `use_prg_ram` and
+`prg_ram_on_` is set (`prg_ram_protect_` stops writes), and everything else below `$8000` is open
+bus. A write to `$8000` or up goes to the board's `write_register`.
+
+A board points the tables with `map_prg(address, size, bank)` and `map_chr(address, size, bank)`
+(`map_chr_ram` for the RAM on a board that has ROM too): the window at `address` of `size` bytes
+shows bank number `bank` of that size, and a number past the end of the ROM wraps. The wrap and
+every index into the ROM are in `board.cpp`, once; a board cannot index past its ROM. A ROM smaller
+than a window repeats in it, which is how a 16 KB NROM fills `$8000`-`$FFFF`. A board's
+`update_banks` reads its registers and calls those for every window (and sets `mirroring_`); it
+runs when the board is made, after each register write that changes a mapping, and after a state
+load, which is why state holds only the registers and never the tables. `Board::state` writes
+`state_cartridge`, the board's `board_state` and then `update_banks`.
+
+`BoardOf<Derived>::create` is how a board is made: null unless `Board::fits` (PRG a multiple of
+8 KB, CHR RAM or a multiple of 1 KB of CHR ROM) and the board's `accepts` hold, then the private
+constructor (the class makes `BoardOf<Derived>` a friend), then `update_banks`. Tests and the
+table call `Derived::create`.
+
+**To add a board:**
+1. In a header, `class Foo final : public BoardOf<Foo>` with `friend class BoardOf<Foo>;` and the
+   private members `static bool accepts(const Cartridge&)`, a constructor `explicit Foo(Cartridge
+   cart) : BoardOf(std::move(cart)) {}` (add `use_prg_ram(true)` for battery RAM), `update_banks`,
+   `write_register` and `board_state`, and the registers as data members. Put the wiki page and the
+   choices it leaves open in the class comment.
+2. In a source, `accepts` (the mapper number and the sizes the board ever had), `update_banks`
+   (`map_prg`, `map_chr`, `mirroring_`), `write_register` (decode the address, store the value, call
+   `update_banks`) and `board_state` (`io.value` of each register and RAM, in a fixed order). Override
+   `cpu_cycle`, `ppu_address` or `irq_asserted` if the board counts cycles, watches A12 or has an IRQ,
+   and `cpu_write` if it has registers below `$8000`. Add the source to `CMakeLists.txt` if it is new.
+3. One line in the table in `mapper.cpp` (number, name, `make<Foo>`).
+4. A test file for the registers. The sweep in `test_mapper.cpp` already covers every board in the
+   table: it makes each over a range of exact sizes and drives random register writes and accesses,
+   which the sanitizer build turns into a failure if an index leaves its array.
+
 ### `Nrom`
 
-`Nrom::create` takes a `Cartridge` by value and returns a `std::unique_ptr<Nrom>`, or null if it is
-not mapper 0, its PRG is not 16 or 32 KB, or its CHR ROM is not 8 KB. (The constructor is private so
-that no half-checked board exists; `create` therefore uses `new`, which `make_unique` cannot.) PRG at
-`$8000` and up is read with `(address - $8000) & (size - 1)`: for 32 KB that is the identity, and for
-16 KB it repeats the bank in the upper half, so the vectors at `$FFFA` are the end of the one bank.
-From `$6000` to `$7FFF` there are 8 KB of PRG RAM, zero at start, whatever the header says: a real
-NROM board has none, but the blargg test ROMs report their result there. Below `$6000` the board
-drives nothing. CHR ROM is read from the
-cartridge and ignores writes; with no CHR ROM the board has 8 KB of RAM in a `std::array`, zero at
-start. Mirroring is whatever the header said.
+`accepts` wants mapper 0, a PRG of 16 or 32 KB and an 8 KB CHR (ROM, or RAM if the image has none).
+`update_banks` maps the PRG as one 32 KB window at bank 0, which repeats a 16 KB ROM in the upper
+half, so the vectors at `$FFFA` are the end of the one bank, and the CHR as one 8 KB window. There
+are no registers. From `$6000` to `$7FFF` there are 8 KB of PRG RAM, zero at start, whatever the
+header says (`use_prg_ram(false)`: not saved): a real NROM board has none, but the blargg test ROMs
+report their result there. Below `$6000` the board drives nothing. CHR ROM ignores writes; with no CHR
+ROM the board has 8 KB of RAM, zero at start. Mirroring is whatever the header said.
 
 ### MMC3 (`mmc3.h`)
 
-`cpu_write` decodes only address bits 14-13 (which of the four pairs) and bit 0 (even or odd):
+`write_register` decodes only address bits 14-13 (which of the four pairs) and bit 0 (even or odd):
 `$8000` sets `select_` (register number, PRG mode bit 6, CHR inversion bit 7) and `$8001` loads
-`bank_[select_ & 7]`; `$A000` sets `mirroring_` unless the header is four-screen; `$A001` the PRG
-RAM's enable and write-protect bits (a disabled RAM reads as open bus and ignores writes);
-`$C000`-`$E001` are the IRQ latch, reload, disable and enable. `prg_bank` gives the 8 KB bank for
-each quarter of `$8000`-`$FFFF` (the last two banks fixed, R6 swapping with the second-last by the
-PRG mode); `chr_index` cuts the pattern space in eight 1 KB windows, swaps the halves when
-inverted, and takes R0 and R1 as 2 KB banks (low bit left out) and R2-R5 as 1 KB ones. Numbers
-wrap with `%`. The reasons for the unstated choices are in the class comment.
+`bank_[select_ & 7]`, each followed by `update_banks`; `$A000` sets `mirroring_` unless the header is
+four-screen; `$A001` the PRG RAM's enable and write-protect bits (`prg_ram_on_` and
+`prg_ram_protect_`: a disabled RAM reads as open bus and ignores writes); `$C000`-`$E001` are the IRQ
+latch, reload, disable and enable. `update_banks` maps the four 8 KB PRG windows (the last two banks
+fixed, R6 swapping with the second-last by the PRG mode) and the eight 1 KB CHR windows, with
+`chr_bank` swapping the halves when inverted and taking R0 and R1 as 2 KB banks (low bit left out)
+and R2-R5 as 1 KB ones. Numbers wrap in `map_prg` and `map_chr`. The reasons for the unstated choices
+are in the class comment.
 
-Mappers 74 and 191 are the same class: `create` takes the three numbers, and `chr_ram_page` says
+Mappers 74 and 191 are the same class: `accepts` takes the three numbers, and `chr_ram_page` says
 whether a 1 KB bank number is a page of the board's 2 KB of CHR RAM (banks 8 and 9 on 74, any number
-with bit 7 set on 191, whose low bit picks the page). `chr_bank` gives the number a window shows
-(split out of `chr_index` for it); `chr_ram_at` gives the byte of `chr_ram_` a bank shows (a RAM
-page, or the CHR RAM of a mapper 4 board that has no ROM) or null for ROM, so `ppu_read` goes to the
-ROM on null and `ppu_write` loses the write. The RAM is the same 8 KB array mapper 4 uses for a CHR RAM
+with bit 7 set on 191, whose low bit picks the page); `update_banks` then uses `map_chr_ram` for
+that window and `map_chr` for the others. The RAM is the same 8 KB array mapper 4 uses for a CHR RAM
 board, so the state already holds it. A 191 image must have exactly 128 KB of CHR ROM: the 256 KB
 board has an outer register that is not modeled. Both need CHR ROM.
 
@@ -531,12 +569,12 @@ the board's `irq_asserted`, which `Console` ORs into the CPU's IRQ line after ea
 ### MMC1 (`mmc1.h`)
 
 Four 5-bit registers (control, CHR 0, CHR 1, PRG) are loaded serially. `cpu_write` to `$8000` and up
-with bit 7 set clears `shift_` to `empty_shift` (`$10`) and ORs `$0C` into `control_`; otherwise
+with bit 7 set (`write_register`) clears `shift_` to `empty_shift` (`$10`) and ORs `$0C` into `control_`; otherwise
 `load_register` shifts bit 0 in at the top. The `1` of `empty_shift` reaches bit 0 after four
 shifts, which is how the fifth write knows it is the fifth: it then stores `shift_` in the register
-that address bits 14-13 name and empties it. `prg_bank` and `chr_index` turn the registers and the
-control's PRG and CHR modes into a 16 KB bank and a byte of CHR. Bank numbers wrap with `%`; PRG RAM
-is 8 KB at `$6000`, always on; the PRG register's bit 4 is ignored; a 512 KB ROM uses CHR bank 0's
+that address bits 14-13 name and empties it, and `update_banks` turns the registers and the control's
+PRG and CHR modes into the PRG windows (16 or 32 KB), the CHR windows (4 or 8 KB) and `mirroring_`.
+Bank numbers wrap in the base class; PRG RAM is 8 KB at `$6000`, always on (`use_prg_ram(true)`); the PRG register's bit 4 is ignored; a 512 KB ROM uses CHR bank 0's
 bit 4 for its outer half. Power-on is `control_ = $0C`. The reasons are in the class comment.
 
 The chip drops a write that comes on the cycle right after another write (a read-modify-write
@@ -549,8 +587,8 @@ write elsewhere does not make the next one ignored.
 ### The latch boards (`discrete.h`)
 
 `make_mapper(cart)` finds `cart.mapper` in the table in `mapper.cpp`, the one list of boards (it also
-gives the names and the numbers the window and `qnes_dump` show), and calls that board's `create`,
-which like `Nrom::create` returns null for sizes the board never had; `qnes_dump` and the window use
+gives the names and the numbers the window and `qnes_dump` show), and calls that board's `create`
+(`BoardOf::create`), which returns null for sizes the board never had; `qnes_dump` and the window use
 it, so they run any of these. A new board is a line in that table. Each board has one register, written by any write to `$8000`-`$FFFF`, no PRG
 RAM (reads below `$8000` are open bus) and no bus conflicts (the class comment says why). A bank
 number past the ROM wraps with `%`, and every board starts on bank 0; neither is given on the wiki.

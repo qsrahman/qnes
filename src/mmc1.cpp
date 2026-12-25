@@ -1,77 +1,78 @@
 /* Mapper 1: https://www.nesdev.org/wiki/MMC1 */
-#include <board.h>
 #include <mmc1.h>
 #include <state.h>
 
-#include <utility>
-
 namespace qnes {
 
-namespace {
-
 using namespace board;
+
+namespace {
 
 constexpr std::size_t prg_256k = 262144;
 constexpr std::size_t prg_512k = 524288;
 
 }  // namespace
 
-std::unique_ptr<Mmc1> Mmc1::create(Cartridge cart) {
-    /* Over 256 KB the board is SUROM's two halves, so only 512 KB: any other size would put the
-     * fixed bank of the upper half past the ROM. */
-    if (cart.mapper != 1 || cart.prg.size() < 2 * prg_16k || cart.prg.size() % prg_16k != 0 ||
-        (cart.prg.size() > prg_256k && cart.prg.size() != prg_512k) ||
-        (cart.chr_ram ? !cart.chr.empty() : cart.chr.empty() || cart.chr.size() % chr_8k != 0)) {
-        return nullptr;
-    }
-    return std::unique_ptr<Mmc1>(new Mmc1(std::move(cart)));
+/* PRG is 32 to 256 KB in 16 KB steps, or exactly 512 KB: over 256 KB the board is SUROM's two
+ * halves, whose fixed bank is outer + 15, which any other size would put past the ROM. CHR is RAM
+ * or a multiple of 8 KB. */
+bool Mmc1::accepts(const Cartridge& cart) {
+    return cart.mapper == 1 && cart.prg.size() >= 2 * prg_16k && cart.prg.size() % prg_16k == 0 &&
+           (cart.prg.size() <= prg_256k || cart.prg.size() == prg_512k) &&
+           (cart.chr_ram || cart.chr.size() % chr_8k == 0);
 }
 
-Mmc1::Mmc1(Cartridge cart) : cart_(std::move(cart)) {}
-
-std::size_t Mmc1::prg_bank(std::uint16_t address) const {
-    const std::size_t banks = cart_.prg.size() / prg_16k;
+void Mmc1::update_banks() {
     /* On a 512 KB ROM the outer half is picked by CHR bank 0's bit 4, and applies to the fixed
      * bank too. */
-    const std::size_t outer = cart_.prg.size() > prg_256k && (chr0_ & 0x10U) ? 16U : 0U;
-    const std::size_t last = cart_.prg.size() > prg_256k ? outer + 15U : banks - 1;
+    const bool large = cart_.prg.size() > prg_256k;
+    const std::size_t outer = large && (chr0_ & 0x10U) ? 16U : 0U;
+    const std::size_t last = large ? outer + 15U : prg_banks(prg_16k) - 1;
     const std::size_t selected = prg_ & 0x0FU;
-    const bool upper = address >= 0xC000;
 
     switch ((control_ >> 2) & 3U) {
     case 2:
-        return upper ? (outer + selected) % banks : outer;
+        map_prg(prg_start, prg_16k, outer);
+        map_prg(0xC000, prg_16k, outer + selected);
+        break;
     case 3:
-        return upper ? last : (outer + selected) % banks;
+        map_prg(prg_start, prg_16k, outer + selected);
+        map_prg(0xC000, prg_16k, last);
+        break;
     default:  // 32 KB: the register's low bit is ignored
-        return (outer + (selected & 0x0EU) + (upper ? 1U : 0U)) % banks;
+        map_prg(prg_start, prg_32k, (outer + selected) / 2);
+        break;
+    }
+    if (control_ & 0x10U) {
+        map_chr(0x0000, chr_4k, chr0_);
+        map_chr(0x1000, chr_4k, chr1_);
+    } else {  // 8 KB: the low bit is ignored and the second half follows the first
+        map_chr(0, chr_8k, chr0_ / 2);
+    }
+    switch (control_ & 3U) {
+    case 0:
+        mirroring_ = Mirroring::single_low;
+        break;
+    case 1:
+        mirroring_ = Mirroring::single_high;
+        break;
+    case 2:
+        mirroring_ = Mirroring::vertical;
+        break;
+    default:
+        mirroring_ = Mirroring::horizontal;
+        break;
     }
 }
 
-std::optional<std::uint8_t> Mmc1::cpu_read(std::uint16_t address) {
-    if (address < prg_ram_start) {
-        return std::nullopt;
-    }
-    if (address < prg_start) {
-        return prg_ram_[address - prg_ram_start];
-    }
-    return cart_.prg[prg_bank(address) * prg_16k + (address & (prg_16k - 1))];
-}
-
-void Mmc1::cpu_write(std::uint16_t address, std::uint8_t value) {
-    if (address >= prg_ram_start && address < prg_start) {
-        prg_ram_[address - prg_ram_start] = value;
-        return;
-    }
-    if (address < prg_start) {
-        return;
-    }
+void Mmc1::write_register(std::uint16_t address, std::uint8_t value) {
     const bool consecutive = last_write_ == cycle_;
 
     last_write_ = cycle_ + 1;
     if (value & 0x80U) {
         shift_ = empty_shift;
         control_ |= 0x0C;
+        update_banks();
     } else if (!consecutive) {
         load_register(address, value);
     }
@@ -99,52 +100,10 @@ void Mmc1::load_register(std::uint16_t address, std::uint8_t value) {
         break;
     }
     shift_ = empty_shift;
+    update_banks();
 }
 
-std::size_t Mmc1::chr_index(std::uint16_t address) const {
-    const std::size_t size = cart_.chr_ram ? chr_ram_.size() : cart_.chr.size();
-    const std::size_t banks = size / chr_4k;
-    std::size_t bank = 0;
-
-    if (control_ & 0x10U) {
-        bank = address < 0x1000 ? chr0_ : chr1_;
-    } else {  // 8 KB: the low bit is ignored and the second half follows the first
-        bank = (chr0_ & 0x1EU) + (address < 0x1000 ? 0U : 1U);
-    }
-    return (bank % banks) * chr_4k + (address & (chr_4k - 1));
-}
-
-std::uint8_t Mmc1::ppu_read(std::uint16_t address) {
-    return chr_byte(cart_, chr_ram_, chr_index(address & 0x1FFFU));
-}
-
-void Mmc1::ppu_write(std::uint16_t address, std::uint8_t value) {
-    chr_store(cart_, chr_ram_, chr_index(address & 0x1FFFU), value);
-}
-
-std::vector<std::uint8_t> Mmc1::save_ram() const {
-    return battery_ram(cart_, prg_ram_);
-}
-
-bool Mmc1::load_ram(const std::vector<std::uint8_t>& bytes) {
-    return load_battery_ram(cart_, prg_ram_, bytes);
-}
-
-Mirroring Mmc1::mirroring() const {
-    switch (control_ & 3U) {
-    case 0:
-        return Mirroring::single_low;
-    case 1:
-        return Mirroring::single_high;
-    case 2:
-        return Mirroring::vertical;
-    default:
-        return Mirroring::horizontal;
-    }
-}
-
-void Mmc1::state(StateIo& io) {
-    state_cartridge(io, cart_);
+void Mmc1::board_state(StateIo& io) {
     io.value(chr_ram_);
     io.value(prg_ram_);
     io.value(shift_);
