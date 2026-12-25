@@ -1,4 +1,4 @@
-/* UxROM, CNROM, AxROM and GxROM, driven through the Mapper interface and make_mapper. */
+/* UxROM, CNROM, AxROM, GxROM and the Sachen SA-008-A, driven through the Mapper interface and make_mapper. */
 #include <discrete.h>
 
 #include <cstdint>
@@ -328,6 +328,91 @@ TEST(gxrom_refuses_other_images) {
     CHECK(qnes::Gxrom::create(cartridge(66, 1, 16384, 4)) == nullptr);  // not a multiple of 32 KB
     CHECK(qnes::Gxrom::create(cartridge(66, 4, 32768, 0)) == nullptr);  // CHR RAM
     CHECK(qnes::Gxrom::create(cartridge(66, 4, 32768, 1)) != nullptr);  // 8 KB of CHR is fine
+    return true;
+}
+
+/* Mapper 148 */
+
+/* A PRG whose bytes are 0xFF past the first of each bank, so a write at $8001 meets no conflict. */
+Cartridge sachen(std::size_t prg_banks, std::size_t chr_banks) {
+    Cartridge cart = cartridge(148, prg_banks, 32768, chr_banks);
+
+    for (std::size_t i = 0; i < cart.prg.size(); ++i) {
+        if (i % 32768 != 0) {
+            cart.prg[i] = 0xFF;
+        }
+    }
+    return cart;
+}
+
+TEST(sa008a_register_names_a_32k_prg_bank_with_bit_3_and_an_8k_chr_bank_with_bits_0_to_2) {
+    auto board = qnes::make_mapper(sachen(2, 8));
+
+    CHECK(board != nullptr);
+    CHECK(reads(*board, 0x8000, 0) && board->ppu_read(0x0000) == 0x80);
+    board->cpu_write(0x8001, 0x0B);  // PRG bank 1, CHR bank 3
+    CHECK(reads(*board, 0x8000, 1) && reads(*board, 0xFFFF, 0xFF));
+    CHECK(board->ppu_read(0x0000) == 0x83 && board->ppu_read(0x1FFF) == 0xC3);
+    board->cpu_write(0xFFFF, 0x07);  // anywhere in $8000 to $FFFF: PRG 0, CHR 7
+    CHECK(reads(*board, 0x8000, 0));
+    CHECK(board->ppu_read(0x0000) == 0x87);
+    return true;
+}
+
+TEST(sa008a_ignores_the_high_bits_and_writes_below_8000) {
+    auto board = qnes::make_mapper(sachen(2, 8));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8001, 0xF0 | 0x0A);  // bits 4 to 7 set as well: PRG 1, CHR 2
+    CHECK(reads(*board, 0x8000, 1) && board->ppu_read(0x0000) == 0x82);
+    board->cpu_write(0x4100, 0x05);  // where mapper 79 has its register: nothing here
+    board->cpu_write(0x7FFF, 0x05);
+    CHECK(reads(*board, 0x8000, 1) && board->ppu_read(0x0000) == 0x82);
+    CHECK(!board->cpu_read(0x6000).has_value());  // no PRG RAM: open bus
+    return true;
+}
+
+/* A write is ANDed with the ROM byte it meets: $8000 holds the bank number, here 1, and $8001 $FF. */
+TEST(sa008a_writes_have_bus_conflicts_with_the_rom) {
+    auto board = qnes::make_mapper(sachen(2, 8));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8001, 0x0F);  // $FF in the ROM: PRG 1, CHR 7
+    CHECK(reads(*board, 0x8000, 1) && board->ppu_read(0x0000) == 0x87);
+    board->cpu_write(0x8000, 0x0E);  // the ROM byte is 1 (the bank): 0x0E & 1 = 0, PRG 0, CHR 0
+    CHECK(reads(*board, 0x8000, 0) && board->ppu_read(0x0000) == 0x80);
+    return true;
+}
+
+TEST(sa008a_bank_numbers_wrap_on_smaller_images) {
+    auto board = qnes::make_mapper(sachen(1, 2));  // 32 KB of PRG, 16 KB of CHR
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8001, 0x0F);  // PRG 1 -> 0, CHR 7 -> 1
+    CHECK(reads(*board, 0x8000, 0));
+    CHECK(board->ppu_read(0x0000) == 0x81);
+    return true;
+}
+
+TEST(sa008a_chr_is_rom_and_the_header_decides_mirroring) {
+    Cartridge cart = sachen(2, 8);
+
+    cart.mirroring = Mirroring::horizontal;
+    auto board = qnes::make_mapper(cart);
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8001, 0x0B);
+    CHECK(board->mirroring() == Mirroring::horizontal);
+    board->ppu_write(0x0000, 0x55);
+    CHECK(board->ppu_read(0x0000) == 0x83);  // a write to ROM does nothing
+    return true;
+}
+
+TEST(sa008a_refuses_other_images) {
+    CHECK(qnes::Sa008a::create(cartridge(66, 2, 32768, 4)) == nullptr);   // not mapper 148
+    CHECK(qnes::Sa008a::create(cartridge(148, 1, 16384, 4)) == nullptr);  // not a multiple of 32 KB
+    CHECK(qnes::Sa008a::create(cartridge(148, 2, 32768, 0)) == nullptr);  // CHR RAM
+    CHECK(qnes::Sa008a::create(cartridge(148, 2, 32768, 1)) != nullptr);
     return true;
 }
 

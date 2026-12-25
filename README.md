@@ -6,7 +6,7 @@ here.
 
 The window frontend (`qnes`) uses wxWidgets (optional, built only when found; `-DQNES_BUILD_FRONTEND=OFF`
 skips it) and plays sound through miniaudio. Games on NROM, MMC1, MMC3 (and the mapper 74 and 191
-variants), UxROM, CNROM, AxROM and GxROM boards run, from iNES or NES 2.0 files. `PLAN.md` lists the
+variants), UxROM, CNROM, AxROM, GxROM and Sachen SA-008-A (148) boards run, from iNES or NES 2.0 files. `PLAN.md` lists the
 steps and what is not modeled; `AGENTS.md` says how work on it is done; `ONBOARDING.md` walks through
 the code.
 

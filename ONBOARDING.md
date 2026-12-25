@@ -27,7 +27,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
 | `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter, and mappers 74 and 191, which are it with 2 KB of CHR RAM in some bank numbers |
-| `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3, 7 and 66 (`Uxrom`, `Cnrom`, `Axrom`, `Gxrom`) |
+| `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3, 7, 66 and 148 (`Uxrom`, `Cnrom`, `Axrom`, `Gxrom`, `Sa008a`) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_controller.cpp` | The controller and its ports |
 | `tests/test_cpu_bus.cpp` | The memory map's tests |
@@ -44,7 +44,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface, and the table of boards |
 | `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches; the CHR RAM of mappers 74 and 191 |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
-| `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
+| `tests/test_discrete.cpp` | UxROM, CNROM, AxROM, GxROM and the SA-008-A, through `make_mapper` |
 | `frontend/dialogs.h` | `show_controls` and `show_about`: the Controls and About dialogs, drawn from data the frame gives them |
 | `frontend/toolbar_icons.h` | `make_icon`: the toolbar's pictures, drawn as vectors with `wxGraphicsContext` on a transparent bitmap in the system's text color (no image files) |
 | `frontend/colors.h` | The colors the frontend's own drawing shares: `secondary_text` (the text color part of the way to the background, since the system's gray is too faint on a light window), `changed_color` (amber, darker on a light window) and `blend` |
@@ -696,6 +696,12 @@ number past the ROM wraps with `%`, and every board starts on bank 0; neither is
   changes it. No PRG RAM and no CHR RAM, so an image with CHR RAM is refused. The wrap by `%` is
   what makes an MHROM's two PRG banks take all four values of `PP`. The wiki says the board has bus
   conflicts but not of which kind, so none are modeled, as above.
+- `Sa008a` (mapper 148, Sachen SA-008-A and Tengen 800008): the register is `.... PCCC` at
+  `$8000`-`$FFFF`, bit 3 a 32 KB PRG bank and bits 0-2 an 8 KB CHR ROM bank (mapper 79's bits, which
+  has them at `$4100`-`$5FFF`). Unlike the others its wiki page says it has bus conflicts, so every write
+  is ANDed with the ROM byte it meets (`with_bus_conflict`) whatever the header says. The page gives
+  the SA-008-A's decode as the mask `$E000` and the rest's as `$8000`; the whole range is taken. It
+  says nothing of mirroring (the header sets it) or PRG RAM (none), and a CHR RAM image is refused.
 
 ## The nestest runner (`tests/nestest.cpp`)
 
@@ -1188,6 +1194,12 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `gxrom_ignores_the_unused_bits_and_writes_below_8000` | Bits 2, 3, 6 and 7 set change nothing; writes below `$8000` do nothing; `$6000` is open bus |
 | `gxrom_bank_numbers_wrap_on_the_smaller_mhrom` | 64 KB of PRG and 16 KB of CHR: value 3 gives bank 1, value 2 bank 0 |
 | `gxrom_chr_is_rom_and_the_header_decides_mirroring` | Horizontal stays so after a write; a CHR write changes nothing |
+| `sa008a_register_names_a_32k_prg_bank_with_bit_3_and_an_8k_chr_bank_with_bits_0_to_2` | `$0B` is PRG 1 and CHR 3; the register answers anywhere in `$8000`-`$FFFF` |
+| `sa008a_ignores_the_high_bits_and_writes_below_8000` | Bits 4-7 do nothing; `$4100` (mapper 79's address) and `$7FFF` do nothing; no PRG RAM |
+| `sa008a_writes_have_bus_conflicts_with_the_rom` | A write is ANDed with the ROM byte at its address |
+| `sa008a_bank_numbers_wrap_on_smaller_images` | 32 KB of PRG and 16 KB of CHR: the banks wrap |
+| `sa008a_chr_is_rom_and_the_header_decides_mirroring` | A CHR write does nothing; the register leaves the mirroring |
+| `sa008a_refuses_other_images` | Wrong mapper, 16 KB of PRG, CHR RAM; 8 KB of CHR is accepted |
 | `gxrom_refuses_other_images` | Wrong mapper, 16 KB of PRG, CHR RAM; 8 KB of CHR is accepted |
 | `make_mapper_picks_the_board_by_number_and_refuses_the_rest` | 0, 1 and a 32 KB mapper 66 give a board; 5, 9 and a 16 KB mapper 66 give null |
 | `it_starts_with_the_last_bank_fixed_at_c000` (MMC1) | Power-on: bank 0 at `$8000`, the last at `$C000` |
@@ -1260,7 +1272,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `mmc3_refuses_other_images` | Another mapper, 8 KB of PRG; CHR RAM accepted |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
 | `an_accepted_image_of_any_size_stays_in_bounds_for_any_register_values` | Every board over PRG and CHR sizes in exact bytes (not only what iNES 1.0 makes), random register writes, reads and writes on both buses; only a sanitizer build can fail it |
-| `the_board_table_names_every_board_and_only_those` | 9 numbers have a name (0, 1, 2, 3, 4, 7, 66, 74, 191), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7, 66, 74 and 191" |
+| `the_board_table_names_every_board_and_only_those` | 10 numbers have a name (0, 1, 2, 3, 4, 7, 66, 74, 148, 191), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7, 66, 74, 148 and 191" |
 | `state_io_gives_back_what_it_was_given` | Integers of three widths, bools and an array written and read back; little-endian bytes |
 | `a_channel_level_past_what_the_mixer_tables_hold_is_refused` | The pulse, noise and DMC levels and the envelope's decay load below 16 (128 for the DMC) and are refused at it and above |
 | `a_reader_fails_when_short_or_when_a_value_is_out_of_range` | Too few bytes, leftovers (`done`), a bound, a bool of 2 and an enumeration out of range |
@@ -1275,7 +1287,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_refused_state_leaves_the_console_as_it_was` | Empty, a wrong magic or version, a byte missing or added, a flipped payload bit: refused, and the console saves as before |
 | `a_state_of_another_region_is_refused_and_undone` | A PAL state into an NTSC console and the reverse fail and leave it as it was; each loads into its own region |
 | `a_state_of_another_cartridge_is_refused_and_undone` | A state of a console whose PRG differs by one byte is read into everything but the board, refused there, and the console put back |
-| `every_board_gives_back_its_registers_and_ram` | For NROM, MMC1, UxROM, CNROM, MMC3, AxROM and GxROM: registers, PRG RAM and CHR RAM set one way, saved, set another way, loaded: the same bytes and the same view of the board (including MMC1's half-made register and one-cycle write rule, and MMC3's A12 filter and counter) |
+| `every_board_gives_back_its_registers_and_ram` | For NROM, MMC1, UxROM, CNROM, MMC3, AxROM, GxROM and the SA-008-A: registers, PRG RAM and CHR RAM set one way, saved, set another way, loaded: the same bytes and the same view of the board (including MMC1's half-made register and one-cycle write rule, and MMC3's A12 filter and counter) |
 | `mmc1_refuses_register_values_it_cannot_hold` | A state with a shift register of 0 or above `$1F`, a register above `$1F`, or a last write after now is refused; `$1F` and the cycle just written load |
 | `the_clones_chr_ram_comes_back` | A byte of the CHR RAM of mappers 74 and 191 through a save and a load |
 | `the_prg_ram_comes_back` | A byte of MMC1's PRG RAM |

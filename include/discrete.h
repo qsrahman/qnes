@@ -13,6 +13,8 @@ namespace qnes {
  * gives mapper 3 no default, and says mapper 66 has them without saying of which kind (and defines
  * no submapper for it); a game that works with the conflicts writes values the ROM already holds,
  * so it works without.
+ * Mapper 148 is the exception: its wiki page says its bus conflicts are the board's, so it has them
+ * whatever the header says.
  * None has PRG RAM, so $4020 to $7FFF is open bus. A bank number past the end of the ROM wraps
  * (the wiki does not say what it does), and every board starts on bank 0 (nor is power-on said).
  * Each create returns null when the image is not that board: another mapper, or sizes it never had.
@@ -76,6 +78,27 @@ private:
 
     static bool accepts(const Cartridge& cart);
     explicit Gxrom(Cartridge cart) : BoardOf(std::move(cart)) {}
+    void update_banks() override;
+    void write_register(std::uint16_t address, std::uint8_t value) override;
+    void board_state(StateIo& io) override;
+
+    std::size_t prg_bank_ = 0;  // of 32 KB
+    std::size_t chr_bank_ = 0;  // of 8 KB
+};
+
+/* Mapper 148, https://www.nesdev.org/wiki/INES_Mapper_148 (Sachen SA-008-A and Tengen 800008): the
+ * register `.... PCCC` names the 32 KB of PRG (bit 3) over $8000 to $FFFF and the 8 KB of CHR ROM
+ * (bits 0 to 2) at $0000, the bits of mapper 79, which has them at $4100 to $5FFF. Here it is at
+ * $8000 to $FFFF, with bus conflicts. The page says the SA-008-A decodes with the mask $E000 (only
+ * $8000 to $9FFF) and the rest with $8000 (all of it): the whole range is taken, which both
+ * boards' games work with. It says nothing of mirroring, so the header sets it as for the other
+ * boards here, nor of PRG RAM, so there is none. */
+class Sa008a final : public BoardOf<Sa008a> {
+private:
+    friend class BoardOf<Sa008a>;
+
+    static bool accepts(const Cartridge& cart);
+    explicit Sa008a(Cartridge cart) : BoardOf(std::move(cart)) {}
     void update_banks() override;
     void write_register(std::uint16_t address, std::uint8_t value) override;
     void board_state(StateIo& io) override;

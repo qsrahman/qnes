@@ -1,4 +1,4 @@
-/* Mappers 2, 3, 7 and 66. */
+/* Mappers 2, 3, 7, 66 and 148. */
 #include <discrete.h>
 #include <state.h>
 
@@ -108,6 +108,28 @@ void Gxrom::write_register(std::uint16_t, std::uint8_t value) {
 }
 
 void Gxrom::board_state(StateIo& io) {
+    io.bounded(prg_bank_, prg_banks(prg_32k));
+    io.bounded(chr_bank_, chr_banks(chr_8k));
+}
+
+bool Sa008a::accepts(const Cartridge& cart) {
+    return cart.mapper == 148 && cart.prg.size() % prg_32k == 0 && !cart.chr_ram &&
+           cart.chr.size() % chr_8k == 0;
+}
+
+void Sa008a::update_banks() {
+    map_prg(prg_start, prg_32k, prg_bank_);
+    map_chr(0, chr_8k, chr_bank_);
+}
+
+void Sa008a::write_register(std::uint16_t address, std::uint8_t value) {
+    value = with_bus_conflict(address, value);
+    prg_bank_ = ((value >> 3) & 0x01U) % prg_banks(prg_32k);
+    chr_bank_ = (value & 0x07U) % chr_banks(chr_8k);
+    update_banks();
+}
+
+void Sa008a::board_state(StateIo& io) {
     io.bounded(prg_bank_, prg_banks(prg_32k));
     io.bounded(chr_bank_, chr_banks(chr_8k));
 }
