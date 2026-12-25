@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 # C too: the CPU library is C and requires c_std_17 of everything that links it.
-project(qnes VERSION 0.1.0 LANGUAGES C CXX)
+project(qnes VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_EXTENSIONS OFF)
 

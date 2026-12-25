@@ -7,7 +7,7 @@
 
 namespace qnes {
 
-/* The version of the library, such as "0.1.0". */
+/* The version of the library, such as "0.9.0". */
 std::string_view version();
 
 /* The NES's CPU, a Ricoh 2A03: an NMOS 6502 whose ADC and SBC ignore decimal mode. */
