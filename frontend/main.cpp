@@ -35,6 +35,7 @@
 #include "keypad.h"
 #include "save_files.h"
 #include "status_strip.h"
+#include "toolbar_icons.h"
 
 namespace qnes {
 
@@ -334,6 +335,7 @@ public:
           history_(recent_roms) {
         load_settings();
         build_menus();
+        build_toolbar();
         bind_events();
         auto* layout = new wxBoxSizer(wxVERTICAL);
 
@@ -435,6 +437,7 @@ private:
                              volume_count - 1);
         muted_ = config->ReadBool("/Sound/Muted", false);
         pause_in_background_ = config->ReadBool("/Machine/PauseInBackground", false);
+        show_toolbar_ = config->ReadBool("/View/Toolbar", true);
         resume_ = config->ReadBool("/Machine/Resume", true);
         slot_ = std::clamp(static_cast<int>(config->ReadLong("/State/Slot", 0)), 0,
                            state_slots - 1);
@@ -464,13 +467,24 @@ private:
 
         pause_item_ = machine->AppendCheckItem(id_pause, "&Pause\tCtrl+P");
         machine->Append(id_reset, "&Reset\tCtrl+R");
-        resume_item_ = machine->AppendCheckItem(id_resume, "Resume where you left &off");
-        resume_item_->Check(resume_);
         background_item_ = machine->AppendCheckItem(id_background, "Pause in the &background");
         background_item_->Check(pause_in_background_);
+        auto* region = new wxMenu;
+
+        region->AppendRadioItem(id_region_1 + region_auto, "&Automatic (the ROM's header)");
+        region->AppendRadioItem(id_region_1 + region_ntsc, "&NTSC");
+        region->AppendRadioItem(id_region_1 + region_pal, "&PAL");
+        region->Check(id_region_1 + region_choice_, true);
         machine->AppendSeparator();
-        save_item_ = machine->Append(id_save_state, "&Save state\tF5");
-        load_item_ = machine->Append(id_load_state, "&Load state\tF7");
+        machine->AppendSubMenu(region, "R&egion");
+        machine->AppendSeparator();
+        machine->Append(id_debugger, "&Debugger\tCtrl+D");
+
+        auto* state = new wxMenu;
+
+        save_item_ = state->Append(id_save_state, "&Save state\tF5");
+        load_item_ = state->Append(id_load_state, "&Load state\tF7");
+        state->AppendSeparator();
         slot_menu_ = new wxMenu;
         for (int i = 0; i < state_slots; ++i) {
             slot_menu_->AppendRadioItem(id_slot_1 + i, slot_label(i));
@@ -478,27 +492,20 @@ private:
         slot_menu_->Check(id_slot_1 + slot_, true);
         slot_menu_->AppendSeparator();
         slot_menu_->Append(id_next_slot, "&Next slot\tF6");
-        machine->AppendSubMenu(slot_menu_, "State s&lot");
-        machine->AppendSeparator();
-        mute_item_ = machine->AppendCheckItem(id_mute, "&Mute\tCtrl+M");
+        state->AppendSubMenu(slot_menu_, "State s&lot");
+        state->AppendSeparator();
+        resume_item_ = state->AppendCheckItem(id_resume, "Resume where you left &off");
+        resume_item_->Check(resume_);
+
+        auto* sound = new wxMenu;
+
+        mute_item_ = sound->AppendCheckItem(id_mute, "&Mute\tCtrl+M");
         mute_item_->Check(muted_);
-        auto* volume = new wxMenu;
-
-        for (int i = 0; i < volume_count; ++i) {
-            volume->AppendRadioItem(id_volume_1 + i, wxString::Format("%d%%", volumes[i]));
+        sound->AppendSeparator();
+        for (int i = 0; i < volume_count; ++i) {  // the volumes are in the menu, not a submenu
+            sound->AppendRadioItem(id_volume_1 + i, wxString::Format("Volume %d%%", volumes[i]));
         }
-        volume->Check(id_volume_1 + volume_, true);
-        machine->AppendSubMenu(volume, "&Volume");
-        machine->AppendSeparator();
-        auto* region = new wxMenu;
-
-        region->AppendRadioItem(id_region_1 + region_auto, "&Automatic (the ROM's header)");
-        region->AppendRadioItem(id_region_1 + region_ntsc, "&NTSC");
-        region->AppendRadioItem(id_region_1 + region_pal, "&PAL");
-        region->Check(id_region_1 + region_choice_, true);
-        machine->AppendSubMenu(region, "R&egion");
-        machine->AppendSeparator();
-        machine->Append(id_debugger, "&Debugger\tCtrl+D");
+        sound->Check(id_volume_1 + volume_, true);
 
         auto* view = new wxMenu;
 
@@ -515,6 +522,9 @@ private:
         aspect_item_->Check(options_.aspect);
         smooth_item_->Check(options_.smooth);
         view->AppendSeparator();
+        toolbar_item_ = view->AppendCheckItem(id_toolbar, "&Toolbar");
+        toolbar_item_->Check(show_toolbar_);
+        view->AppendSeparator();
 #ifdef __WXOSX__
         fullscreen_item_ = view->AppendCheckItem(id_fullscreen, "&Full screen\tRawCtrl+Ctrl+F");
 #else
@@ -528,13 +538,74 @@ private:
 
         bar->Append(file, "&File");
         bar->Append(machine, "&Machine");
+        bar->Append(state, "S&tate");
+        bar->Append(sound, "&Sound");
         bar->Append(view, "&View");
         bar->Append(help, "&Help");
         SetMenuBar(bar);
 
     }
 
+    /* Icon-only buttons for what is done most, in the order of the menus; the tooltips say what each
+     * is and its key. They send the menus' own ids, so the menus' handlers serve them. */
+    void build_toolbar() {
+        wxToolBar* bar = CreateToolBar(wxTB_HORIZONTAL | wxTB_FLAT);
+
+        bar->SetToolBitmapSize(wxSize(24, 24));
+        auto add = [this, bar](int id, Icon icon, const char* tip) {
+            bar->AddTool(id, "", icon_for(icon), tip);
+        };
+
+        add(wxID_OPEN, Icon::open, "Open a ROM (Ctrl+O)");
+        bar->AddSeparator();
+        add(id_pause, Icon::pause, "Pause (Ctrl+P)");
+        add(id_reset, Icon::reset, "Reset (Ctrl+R)");
+        bar->AddSeparator();
+        add(id_save_state, Icon::save, "Save state (F5)");
+        add(id_load_state, Icon::load, "Load state (F7)");
+        bar->AddSeparator();
+        add(id_mute, Icon::sound, "Mute (Ctrl+M)");
+        add(id_screenshot, Icon::screenshot, "Save a screenshot (F12)");
+        add(id_debugger, Icon::debugger, "Debugger (Ctrl+D)");
+        bar->Realize();
+        bar->Show(show_toolbar_);
+        update_toolbar();
+    }
+
+    wxBitmap icon_for(Icon icon) const {
+        return qnes::make_icon(icon, GetContentScaleFactor(),
+                               wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT));
+    }
+
+    /* The buttons that follow the game's state: Pause shows Play while paused and Mute shows a
+     * crossed speaker while muted, and those that need a game are dimmed without one. */
+    void update_toolbar() {
+        wxToolBar* bar = GetToolBar();
+
+        if (bar == nullptr) {
+            return;
+        }
+        const bool game = console_ != nullptr;
+
+        bar->SetToolNormalBitmap(id_pause, icon_for(paused_ ? Icon::play : Icon::pause));
+        bar->SetToolShortHelp(id_pause, paused_ ? "Resume (Ctrl+P)" : "Pause (Ctrl+P)");
+        bar->SetToolNormalBitmap(id_mute, icon_for(muted_ ? Icon::muted : Icon::sound));
+        bar->SetToolShortHelp(id_mute, muted_ ? "Unmute (Ctrl+M)" : "Mute (Ctrl+M)");
+        for (const int id : {id_pause, id_reset, id_save_state, id_load_state, id_screenshot}) {
+            bar->EnableTool(id, game);
+        }
+    }
+
+    void show_toolbar(bool show) {
+        show_toolbar_ = show;
+        GetToolBar()->Show(show);
+        SendSizeEvent();
+        screen_->SetFocus();
+    }
+
     void bind_events() {
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { show_toolbar(toolbar_item_->IsChecked()); },
+             id_toolbar);
         Bind(wxEVT_MENU, [this](wxCommandEvent&) { choose_rom(); }, wxID_OPEN);
         Bind(wxEVT_MENU,
              [this](wxCommandEvent& event) { open_recent(event.GetId() - wxID_FILE1); }, wxID_FILE1,
@@ -553,7 +624,7 @@ private:
         Bind(wxEVT_MENU,
              [this](wxCommandEvent&) {
                  auto_paused_ = false;  // the user has taken over
-                 set_paused(pause_item_->IsChecked());
+                 set_paused(!paused_);  // the toolbar's button does not toggle the menu's item
              },
              id_pause);
         Bind(wxEVT_MENU,
@@ -586,7 +657,7 @@ private:
             update_slot_labels();
             event.Skip();
         });
-        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_muted(mute_item_->IsChecked()); }, id_mute);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { set_muted(!muted_); }, id_mute);
         Bind(wxEVT_MENU,
              [this](wxCommandEvent& event) { set_volume(event.GetId() - id_volume_1); },
              id_volume_1, id_volume_1 + volume_count - 1);
@@ -868,6 +939,7 @@ private:
     void set_muted(bool muted) {
         muted_ = muted;
         mute_item_->Check(muted);
+        update_toolbar();
         say(muted ? "Sound off" : "Sound on");
     }
 
@@ -932,6 +1004,7 @@ private:
             strip_->set_fps(-1);
         }
         update_sound();
+        update_toolbar();
     }
 
     /* Once a timer tick: lets a message go, and every second shows the frame rate. */
@@ -1260,6 +1333,7 @@ private:
         config->Write("/Sound/Volume", static_cast<long>(volume_));
         config->Write("/Sound/Muted", muted_);
         config->Write("/Machine/PauseInBackground", pause_in_background_);
+        config->Write("/View/Toolbar", show_toolbar_);
         config->Write("/Machine/Resume", resume_);
         config->Write("/State/Slot", static_cast<long>(slot_));
         config->Write("/Machine/Region", static_cast<long>(region_choice_));
@@ -1289,6 +1363,7 @@ private:
         id_slot_1 = id_scale_1 + max_scale,
         id_next_slot = id_slot_1 + state_slots,
         id_debugger,
+        id_toolbar,
         id_region_1
     };
 
@@ -1308,6 +1383,8 @@ private:
     wxMenu* slot_menu_ = nullptr;
     int slot_ = 0;  // 0 to state_slots - 1; shown as 1 to 10
     wxMenuItem* mute_item_ = nullptr;
+    wxMenuItem* toolbar_item_ = nullptr;
+    bool show_toolbar_ = true;
     wxMenuItem* fit_item_ = nullptr;
     wxMenuItem* aspect_item_ = nullptr;
     wxMenuItem* smooth_item_ = nullptr;
