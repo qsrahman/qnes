@@ -411,6 +411,9 @@ TEST(mmc1_refuses_other_images) {
     Cartridge odd_prg = cartridge(2, 2);  // 40000 bytes: not 16 KB banks
     odd_prg.prg.resize(40000);
     CHECK(qnes::Mmc1::create(odd_prg) == nullptr);
+    CHECK(qnes::Mmc1::create(cartridge(24, 0)) == nullptr);  // 384 KB: neither 256 nor 512
+    CHECK(qnes::Mmc1::create(cartridge(16, 0)) != nullptr);  // 256 KB
+    CHECK(qnes::Mmc1::create(cartridge(32, 0)) != nullptr);  // 512 KB
     return true;
 }
 

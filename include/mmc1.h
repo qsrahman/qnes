@@ -30,8 +30,8 @@ namespace qnes {
  */
 class Mmc1 final : public Mapper {
 public:
-    /* Null when the image is not mapper 1, or has a PRG that is not 32 to 512 KB in 16 KB steps, or
-     * a CHR ROM that is not a multiple of 8 KB with CHR RAM declared. */
+    /* Null when the image is not mapper 1, or has a PRG that is not 32 to 256 KB in 16 KB steps or
+     * exactly 512 KB, or a CHR ROM that is not a multiple of 8 KB with CHR RAM declared. */
     static std::unique_ptr<Mmc1> create(Cartridge cart);
 
     std::optional<std::uint8_t> cpu_read(std::uint16_t address) override;

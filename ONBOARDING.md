@@ -1000,7 +1000,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `cnrom_prg_is_unbanked_and_a_16k_rom_repeats` | 32 KB straight, 16 KB repeated, the register leaves PRG alone |
 | `cnrom_register_selects_the_8k_chr_bank` | Each bank's first and last byte; the high bits drop away |
 | `cnrom_chr_is_rom_and_the_header_decides_mirroring` | A PPU write changes nothing |
-| `cnrom_refuses_other_images` | Wrong mapper, 64 KB of PRG, CHR RAM |
+| `cnrom_refuses_other_images` | Wrong mapper, 64 KB of PRG, CHR RAM, 2 KB of CHR ROM |
 | `axrom_register_selects_a_32k_bank_and_ignores_the_other_bits` | Banks 0-2, bits 7-5 and 3 ignored, wrap, open bus below `$8000` |
 | `axrom_uses_three_bits_for_up_to_8_banks_and_not_bit_3` | Bank 5 of 8; bit 3 ignored, also on a 16-bank image |
 | `axrom_bit_4_picks_the_single_screen_table` | `single_low` at start, `single_high` with bit 4, and back |
@@ -1034,7 +1034,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `load_ram_refuses_bytes_of_the_wrong_size_and_changes_nothing` | 8191, 8193 and 0 bytes: false, RAM as it was |
 | `a_board_without_a_battery_has_nothing_to_save` | No battery flag, or a board with no RAM to keep: empty and refused |
 | `the_console_passes_the_battery_ram_through` | `Console::load_ram` shows at `$6005`; `save_ram` returns the bytes |
-| `mmc1_refuses_other_images` | Another mapper, 16 KB or 1 MB of PRG |
+| `mmc1_refuses_other_images` | Another mapper, 16 KB, 40,000 bytes, 384 KB or 1 MB of PRG, 2 KB of CHR ROM; 256 and 512 KB are made |
 | `prg_mode_0_puts_r6_at_8000_r7_at_a000_and_fixes_the_last_two` (MMC3) | Bank for each quarter, byte 0 and the last byte of each |
 | `prg_mode_1_swaps_8000_and_c000` | R6 at `$C000`, the second-last at `$8000` |
 | `prg_numbers_use_six_bits_and_wrap_past_the_rom` | `$C5` is 5; 37 of 32 is 5 |
@@ -1066,6 +1066,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_2006_write_that_raises_a12_clocks_the_counter` | The address `$1000` put on the bus by `$2006` |
 | `mmc3_refuses_other_images` | Another mapper, 8 KB of PRG; CHR RAM accepted |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
+| `an_accepted_image_of_any_size_stays_in_bounds_for_any_register_values` | Every board over PRG and CHR sizes in exact bytes (not only what iNES 1.0 makes), random register writes, reads and writes on both buses; only a sanitizer build can fail it |
 | `the_board_table_names_every_board_and_only_those` | 9 numbers have a name (0, 1, 2, 3, 4, 7, 66, 74, 191), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7, 66, 74 and 191" |
 | `state_io_gives_back_what_it_was_given` | Integers of three widths, bools and an array written and read back; little-endian bytes |
 | `a_channel_level_past_what_the_mixer_tables_hold_is_refused` | The pulse, noise and DMC levels and the envelope's decay load below 16 (128 for the DMC) and are refused at it and above |
