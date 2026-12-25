@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "colors.h"
 #include "debug_view.h"
 
 namespace qnes {
@@ -112,9 +113,10 @@ protected:
         }
         const wxColour plain = wxSystemSettings::GetColour(
             IsSelected(row) ? wxSYS_COLOUR_HIGHLIGHTTEXT : wxSYS_COLOUR_WINDOWTEXT);
-        const wxColour dim = wxSystemSettings::GetColour(IsSelected(row) ? wxSYS_COLOUR_HIGHLIGHTTEXT
-                                                                         : wxSYS_COLOUR_GRAYTEXT);
-        const wxColour changed(255, 159, 10);
+        const wxColour dim =
+            IsSelected(row) ? wxSystemSettings::GetColour(wxSYS_COLOUR_HIGHLIGHTTEXT)
+                            : secondary_text();
+        const wxColour changed = changed_color();
         const int top = rect.y + 2;
         const auto at = [&](unsigned column) { return rect.x + 6 + static_cast<int>(column) * char_width_; };
         char text[8];
@@ -289,7 +291,7 @@ private:
             auto* label = new wxStaticText(in, wxID_ANY, names[i]);
             auto* value = new wxStaticText(in, wxID_ANY, "--");
 
-            label->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+            label->SetForegroundColour(secondary_text());
             value->SetFont(value_font);
             cell->Add(label, wxSizerFlags().CenterHorizontal());
             cell->Add(value, wxSizerFlags().CenterHorizontal());
@@ -313,7 +315,7 @@ private:
         flags->Add(flags_value_, wxSizerFlags(2).CenterVertical());
         box->Add(flags, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT, 8));
         time_ = new wxStaticText(in, wxID_ANY, "");
-        time_->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+        time_->SetForegroundColour(secondary_text());
         box->Add(time_, wxSizerFlags().Border(wxALL, 8));
     }
 
@@ -329,9 +331,9 @@ private:
         }
         shown_ = now;
         have_shown_ = state.has_game;
-        const wxColour changed(255, 159, 10);
+        const wxColour changed = changed_color();
         const wxColour plain = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
-        const wxColour dim = wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
+        const wxColour dim = secondary_text();
         const std::array<unsigned, register_count> now_values = {now.pc, now.a, now.x, now.y, now.sp};
         const std::array<unsigned, register_count> was = {before_.pc, before_.a, before_.x,
                                                           before_.y, before_.sp};

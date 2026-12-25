@@ -9,6 +9,8 @@
 #include <algorithm>
 #include <vector>
 
+#include "colors.h"
+
 namespace qnes {
 
 /*
@@ -92,7 +94,7 @@ private:
         wxAutoBufferedPaintDC dc(this);
         const wxSize size = GetClientSize();
         const wxColour text = wxSystemSettings::GetColour(wxSYS_COLOUR_WINDOWTEXT);
-        const wxColour dim = wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT);
+        const wxColour dim = secondary_text();
         const wxColour line = wxSystemSettings::GetColour(wxSYS_COLOUR_BTNSHADOW);
 
         dc.SetBackground(wxBrush(wxSystemSettings::GetColour(wxSYS_COLOUR_BTNFACE)));

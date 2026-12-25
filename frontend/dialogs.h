@@ -6,6 +6,8 @@
 #include <wx/statline.h>
 #include <wx/wx.h>
 
+#include "colors.h"
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,7 +37,7 @@ inline wxFont mono_font(const wxFont& base) {
 inline wxStaticText* dim_text(wxWindow* parent, const wxString& text) {
     auto* label = new wxStaticText(parent, wxID_ANY, text);
 
-    label->SetForegroundColour(wxSystemSettings::GetColour(wxSYS_COLOUR_GRAYTEXT));
+    label->SetForegroundColour(secondary_text());
     return label;
 }
 

@@ -47,6 +47,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
 | `frontend/dialogs.h` | `show_controls` and `show_about`: the Controls and About dialogs, drawn from data the frame gives them |
 | `frontend/toolbar_icons.h` | `make_icon`: the toolbar's pictures, drawn as vectors with `wxGraphicsContext` on a transparent bitmap in the system's text color (no image files) |
+| `frontend/colors.h` | The colors the frontend's own drawing shares: `secondary_text` (the text color part of the way to the background, since the system's gray is too faint on a light window), `changed_color` (amber, darker on a light window) and `blend` |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
 | `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
