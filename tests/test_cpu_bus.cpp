@@ -68,8 +68,8 @@ TEST(the_map_has_its_boundaries_where_it_should) {
                                                  0x5000, 0x5FFF}) {
         CHECK(!remembers(bus, address));
     }
-    /* The board's PRG RAM, then its ROM, which does not store. */
-    CHECK(remembers(bus, 0x6000) && remembers(bus, 0x7FFF));
+    /* NROM has no PRG RAM, and its ROM does not store. */
+    CHECK(!remembers(bus, 0x6000) && !remembers(bus, 0x7FFF));
     CHECK(!remembers(bus, 0x8000));
     return true;
 }
@@ -134,15 +134,14 @@ TEST(peek_reads_without_effects) {
 
     CHECK(nrom != nullptr);
     bus.write(0x0010, 0x77, kind);
-    bus.write(0x6000, 0x5A, kind);
     bus.write(0x2005, 0x10, kind);  // the first of the pair: the write toggle is set
     CHECK(ppu.write_toggle());
     CHECK(bus.read(0x0010, kind) == 0x77);  // the latch is now $77
 
     CHECK(bus.peek(0x0810) == 0x77);  // RAM, through its repeat
-    CHECK(bus.peek(0x8000) == 0x12 && bus.peek(0x6000) == 0x5A);
+    CHECK(bus.peek(0x8000) == 0x12);
     CHECK(bus.peek(0x2002) == 0x77 && ppu.write_toggle());  // a read would have cleared it
-    CHECK(bus.peek(0x5000) == 0x77);  // nothing drives the bus there
+    CHECK(bus.peek(0x5000) == 0x77 && bus.peek(0x6000) == 0x77);  // nothing drives the bus there
     CHECK(bus.data_bus() == 0x77);
     return true;
 }

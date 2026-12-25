@@ -23,10 +23,16 @@ namespace qnes {
  * a_high_after_low dots of A12 low, which is once a line when the background and the sprites use
  * different pattern tables. The board learns the PPU's addresses from ppu_address. A clock with
  * the counter at 0 loads the latch, else decrements; if that leaves 0 with IRQs enabled, the IRQ is
- * asserted until $E000 writes. This is the "new" behavior (MMC3B and C), where a latch of 0 gives
- * an IRQ every line; the wiki names the old one (MMC3A, NEC) too and recommends neither. A write
- * to $C001 sets the counter to 0, so the next clock reloads (the wiki's reload flag, which the
- * counter being 0 makes the same thing).
+ * asserted until $E000 writes. That is the "new" behavior (Sharp MMC3B and C, NES 2.0 submapper 0,
+ * and what an iNES 1.0 image gets), where a latch of 0 gives an IRQ every line. NES 2.0 submapper 4
+ * (Sharp MMC3A and all NEC chips) gets the "old" one: the IRQ is raised only when the counter
+ * changes to 0 from another value, by counting down or by reloading, so a latch of 0 gives one IRQ
+ * (from the reload that $C001 forces) and no more. The wiki says both "transition 1 to 0, whether
+ * from decrementing or reloading" and, for latch 0, "only when the counter decrements to zero"; the
+ * first is taken, as it is the one that gives the single IRQ the wiki also describes. A write to
+ * $C001 sets the reload flag, so the next clock reloads, and ORs the counter with $80 (Sharp's
+ * mask; NEC's are $F0 and $FF) so that it is not 0: only that it is not 0 can be seen. Other
+ * submappers (1 MMC6, 2 hard-wired mirroring, 3 MC-ACC with its A12 fall) are run as submapper 0.
  *
  * Choices the wiki leaves open: the registers power on as 0 (R6 and R7 select bank 0; the reset
  * vector is in the last bank, which is fixed), PRG RAM on and writable, IRQs disabled, mirroring
@@ -58,6 +64,7 @@ private:
     void board_state(StateIo& io) override;
 
     void clock_counter();
+    bool old_irq() const { return cart_.submapper == 4; }
     std::size_t chr_bank(std::uint16_t address) const;
     std::optional<std::size_t> chr_ram_page(std::size_t bank) const;
 
@@ -65,6 +72,7 @@ private:
     std::uint8_t select_ = 0;             // the last $8000 write
     std::uint8_t latch_ = 0;
     std::uint8_t counter_ = 0;
+    bool reload_ = false;  // $C001 was written since the last clock
     bool irq_enabled_ = false;
     bool irq_ = false;
     bool a12_ = false;

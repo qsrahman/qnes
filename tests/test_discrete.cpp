@@ -144,6 +144,41 @@ TEST(cnrom_chr_is_rom_and_the_header_decides_mirroring) {
     return true;
 }
 
+/* NES 2.0 submapper 2 of mappers 2, 3 and 7: the ROM drives the bus too, and the register gets the
+ * AND of the written value and the ROM's byte at that address
+ * (https://www.nesdev.org/wiki/Bus_conflict). Submapper 1 and iNES 1.0 images get the value as
+ * written. The cartridge's bytes are 0x40 + the bank's number but for byte 0 of each bank. */
+TEST(submapper_2_ands_a_register_write_with_the_rom_byte_there) {
+    for (const std::uint8_t submapper : {std::uint8_t{0}, std::uint8_t{1}, std::uint8_t{2}}) {
+        const bool anded = submapper == 2;
+        Cartridge uxrom = cartridge(2, 8, 16384, 0);
+        Cartridge cnrom = cartridge(3, 2, 16384, 4);
+        Cartridge axrom = cartridge(7, 4, 32768, 0);
+
+        uxrom.submapper = cnrom.submapper = axrom.submapper = submapper;
+        auto u = qnes::make_mapper(std::move(uxrom));
+        auto c = qnes::make_mapper(std::move(cnrom));
+        auto a = qnes::make_mapper(std::move(axrom));
+
+        CHECK(u && c && a);
+        /* UxROM: 2 written over the fixed last bank's 0x47 is 2 either way; then 7 over bank 2's
+         * 0x42 is 2 with the conflict and 7 without. */
+        u->cpu_write(0xC001, 2);
+        CHECK(reads(*u, 0x8000, 2));
+        u->cpu_write(0x8001, 7);
+        CHECK(reads(*u, 0x8000, anded ? 2 : 7));
+        /* CNROM: 3 over the ROM's 0x41 at $C001 is 1, against 3. */
+        c->cpu_write(0xC001, 3);
+        CHECK(c->ppu_read(0x1FFF) == (anded ? 0xC1 : 0xC3));
+        /* AxROM: 0x13 over the ROM's 0x40 is 0, so bank 0 and the first nametable, against bank 3
+         * and the second. */
+        a->cpu_write(0x8001, 0x13);
+        CHECK(reads(*a, 0x8000, anded ? 0 : 3));
+        CHECK(a->mirroring() == (anded ? Mirroring::single_low : Mirroring::single_high));
+    }
+    return true;
+}
+
 TEST(cnrom_refuses_other_images) {
     CHECK(qnes::Cnrom::create(cartridge(0, 2, 16384, 4)) == nullptr);
     CHECK(qnes::Cnrom::create(cartridge(3, 4, 16384, 4)) == nullptr);  // 64 KB of PRG

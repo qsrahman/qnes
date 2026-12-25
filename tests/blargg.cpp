@@ -1,5 +1,6 @@
 /*
- * Runs one of blargg's test ROMs and reports what it says at $6000: the status byte there, and the
+ * Runs one of blargg's test ROMs and reports what it says at $6000 (which the runner gives the
+ * board if it has no RAM there): the status byte there, and the
  * zero-terminated text from $6004, which are valid once $DE $B0 $61 stand at $6001. Status $80
  * means running, $81 means the ROM wants the reset button, after at least 100 ms, and anything
  * below $80 is the result, 0 being a pass. The older ROMs (blargg's pal_apu_tests) do not use
@@ -19,13 +20,17 @@
 #include <ines.h>
 #include <mapper.h>
 
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cctype>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <memory>
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -35,6 +40,49 @@ constexpr std::uint16_t text_address = 0x6004;
 /* The CPU's clock in Hz: a delay and a budget are time, and a PAL console has fewer cycles in it. */
 constexpr std::uint64_t ntsc_cpu_hz = 1789773;
 constexpr std::uint64_t pal_cpu_hz = 1662607;
+
+/*
+ * The board the ROM runs on, plus the 8 KB of RAM at $6000-$7FFF that these ROMs report through
+ * whether or not the real board has it (NROM and CNROM have none). The RAM answers only where the
+ * board drives nothing, so a board with its own PRG RAM (MMC1) keeps it. Only the runner has it:
+ * the emulator's own boards are as the hardware is.
+ */
+class ReportRam final : public qnes::Mapper {
+public:
+    explicit ReportRam(std::unique_ptr<qnes::Mapper> board) : board_(std::move(board)) {}
+
+    std::optional<std::uint8_t> cpu_read(std::uint16_t address) override {
+        const std::optional<std::uint8_t> value = board_->cpu_read(address);
+
+        return value || !in_ram(address) ? value : ram_[address - ram_start];
+    }
+    void cpu_write(std::uint16_t address, std::uint8_t value) override {
+        board_->cpu_write(address, value);
+        if (in_ram(address)) {
+            ram_[address - ram_start] = value;
+        }
+    }
+    std::uint8_t ppu_read(std::uint16_t address) override { return board_->ppu_read(address); }
+    void ppu_write(std::uint16_t address, std::uint8_t value) override {
+        board_->ppu_write(address, value);
+    }
+    void cpu_cycle() override { board_->cpu_cycle(); }
+    void ppu_address(std::uint16_t address, std::uint64_t dot) override {
+        board_->ppu_address(address, dot);
+    }
+    bool irq_asserted() const override { return board_->irq_asserted(); }
+    qnes::Mirroring mirroring() const override { return board_->mirroring(); }
+    void state(qnes::StateIo& io) override { board_->state(io); }
+
+private:
+    static constexpr std::uint16_t ram_start = 0x6000;
+    static constexpr std::uint16_t ram_end = 0x8000;
+
+    static bool in_ram(std::uint16_t address) { return address >= ram_start && address < ram_end; }
+
+    std::unique_ptr<qnes::Mapper> board_;
+    std::array<std::uint8_t, ram_end - ram_start> ram_{};
+};
 
 std::uint8_t peek(qnes::Console& console, std::uint16_t address) {
     return console.bus().peek(address);
@@ -134,7 +182,7 @@ int main(int argc, char** argv) {
         return 2;
     }
 
-    qnes::Console console(std::move(board), region);
+    qnes::Console console(std::make_unique<ReportRam>(std::move(board)), region);
     std::uint64_t reset_at = 0;  // the cycle the pending reset is due, or 0 for none
     const std::uint64_t scan_every = cpu_hz / 50;  // about a frame
     std::uint64_t scan_at = scan_every;

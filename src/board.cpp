@@ -82,6 +82,10 @@ std::size_t Board::chr_banks(std::size_t size) const {
     return std::max<std::size_t>((cart_.chr_ram ? chr_ram_.size() : cart_.chr.size()) / size, 1);
 }
 
+std::uint8_t Board::with_bus_conflict(std::uint16_t address, std::uint8_t value) const {
+    return value & prg_page_[(address - prg_start) / prg_8k][address & (prg_8k - 1)];
+}
+
 void Board::use_prg_ram(bool battery_backed) {
     prg_ram_on_ = true;
     prg_ram_saved_ = battery_backed && cart_.battery;

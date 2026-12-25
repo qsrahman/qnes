@@ -7,10 +7,12 @@ namespace qnes {
 
 /*
  * The boards of a latch and a few gates: one register, written anywhere in $8000 to $FFFF. None of
- * them models bus conflicts (the ROM's value ANDed with the written one): the wiki gives mapper 7
- * no conflicts, says emulators commonly have none for mapper 2, gives mapper 3 no default, and
- * says mapper 66 has them without saying of which kind; a game that works with the conflicts
- * writes values the ROM already holds, so it works without.
+ * them has bus conflicts (the ROM's value ANDed with the written one) unless the image is NES 2.0
+ * and says so: submapper 2 of mappers 2, 3 and 7, where the wiki defines it. Submapper 0 and iNES 1.0
+ * images get none, as the wiki gives mapper 7 none, says emulators commonly have none for mapper 2,
+ * gives mapper 3 no default, and says mapper 66 has them without saying of which kind (and defines
+ * no submapper for it); a game that works with the conflicts writes values the ROM already holds,
+ * so it works without.
  * None has PRG RAM, so $4020 to $7FFF is open bus. A bank number past the end of the ROM wraps
  * (the wiki does not say what it does), and every board starts on bank 0 (nor is power-on said).
  * Each create returns null when the image is not that board: another mapper, or sizes it never had.

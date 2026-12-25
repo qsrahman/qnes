@@ -19,7 +19,6 @@ void Nrom::update_banks() {
 
 void Nrom::board_state(StateIo& io) {
     io.value(chr_ram_);
-    io.value(prg_ram_);
 }
 
 }  // namespace qnes

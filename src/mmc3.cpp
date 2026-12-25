@@ -64,7 +64,8 @@ void Mmc3::write_register(std::uint16_t address, std::uint8_t value) {
         break;
     case 2:
         if (odd) {
-            counter_ = 0;
+            counter_ |= 0x80U;
+            reload_ = true;
         } else {
             latch_ = value;
         }
@@ -111,7 +112,8 @@ void Mmc3::ppu_address(std::uint16_t address, std::uint64_t dot) {
     const bool high = (address & 0x1000U) != 0;
 
     if (high && !a12_) {
-        if (dot - a12_fell_ >= a12_low_dots) {
+        /* The dot of the fall is never after the rise's, but a state file can say so. */
+        if (dot >= a12_fell_ && dot - a12_fell_ >= a12_low_dots) {
             clock_counter();
         }
     } else if (!high && a12_) {
@@ -121,12 +123,15 @@ void Mmc3::ppu_address(std::uint16_t address, std::uint64_t dot) {
 }
 
 void Mmc3::clock_counter() {
-    if (counter_ == 0) {
+    const bool was_zero = counter_ == 0;
+
+    if (was_zero || reload_) {
         counter_ = latch_;
+        reload_ = false;
     } else {
         --counter_;
     }
-    if (counter_ == 0 && irq_enabled_) {
+    if (counter_ == 0 && irq_enabled_ && (!old_irq() || !was_zero)) {
         irq_ = true;
     }
 }
@@ -141,6 +146,7 @@ void Mmc3::board_state(StateIo& io) {
     io.value(prg_ram_protect_);
     io.value(latch_);
     io.value(counter_);
+    io.value(reload_);
     io.value(irq_enabled_);
     io.value(irq_);
     io.value(a12_);

@@ -88,6 +88,12 @@ protected:
     std::size_t prg_banks(std::size_t size) const;
     std::size_t chr_banks(std::size_t size) const;
 
+    /* What reaches a register when the ROM drives the data bus as the CPU writes it: the AND of the
+     * two, the ROM's byte being the one at the address written
+     * (https://www.nesdev.org/wiki/Bus_conflict). For boards whose NES 2.0 submapper says the
+     * conflict happens; the others take value as it is. */
+    std::uint8_t with_bus_conflict(std::uint16_t address, std::uint8_t value) const;
+
     /* Gives the board its 8 KB of PRG RAM at $6000, on and writable (a register may change that
      * through prg_ram_on_ and prg_ram_protect_), battery-backed when the header says so and
      * battery_backed is true. A board that never calls this leaves $6000-$7FFF open bus. */

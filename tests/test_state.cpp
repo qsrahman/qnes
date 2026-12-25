@@ -679,7 +679,7 @@ TEST(every_board_gives_back_its_registers_and_ram) {
         std::size_t prg;
         std::size_t chr;
     };
-    const Board boards[] = {{0, 2, 1}, {1, 8, 4}, {2, 8, 0}, {3, 2, 4},
+    const Board boards[] = {{0, 2, 0}, {1, 8, 4}, {2, 8, 0}, {3, 2, 4},
                             {4, 8, 8}, {7, 8, 0}, {66, 8, 4}};
 
     for (const Board& board_case : boards) {
@@ -707,6 +707,47 @@ TEST(every_board_gives_back_its_registers_and_ram) {
     return true;
 }
 
+/* MMC1's registers are five bits, its shift register is a marker bit and the bits so far, and the
+ * cycle of its last write cannot lie after now: a state that says otherwise is refused. The fields
+ * are the last 37 bytes of the board's state (see Mmc1::board_state). */
+TEST(mmc1_refuses_register_values_it_cannot_hold) {
+    const auto made = [] { return qnes::make_mapper(cartridge(1, 2, 1)); };
+    auto fresh = made();
+    const std::vector<std::uint8_t> good = saved_bytes(*fresh);
+    const std::size_t end = good.size();
+    const std::size_t shift_at = end - 21, control_at = end - 20, chr0_at = end - 19,
+                      chr1_at = end - 18, prg_at = end - 17, last_write_at = end - 8;
+
+    const auto loads_mmc1 = [&](const std::vector<std::uint8_t>& bytes) {
+        auto m = made();
+        StateIo in(bytes.data(), bytes.size());
+
+        m->state(in);
+        return in.done();
+    };
+    CHECK(loads_mmc1(good));
+
+    const auto with = [&](std::size_t at, std::uint8_t value) {
+        std::vector<std::uint8_t> bytes = good;
+
+        bytes[at] = value;
+        return loads_mmc1(bytes);
+    };
+    CHECK(with(shift_at, 0x1F) && !with(shift_at, 0) && !with(shift_at, 0x20));
+    for (const std::size_t at : {control_at, chr0_at, chr1_at, prg_at}) {
+        CHECK(with(at, 0x1F) && !with(at, 0x20) && !with(at, 0xFF));
+    }
+    /* No write yet is all ones; a write at cycle 0 is 1, and 2 is a cycle that has not come. */
+    std::vector<std::uint8_t> written = good;
+
+    std::fill(written.begin() + static_cast<std::ptrdiff_t>(last_write_at), written.end(), 0);
+    written[last_write_at] = 1;
+    CHECK(loads_mmc1(written));
+    written[last_write_at] = 2;
+    CHECK(!loads_mmc1(written));
+    return true;
+}
+
 /* The 2 KB of CHR RAM of mappers 74 and 191 is in the state too. */
 TEST(the_clones_chr_ram_comes_back) {
     for (const std::uint8_t number : {std::uint8_t{74}, std::uint8_t{191}}) {
@@ -730,9 +771,9 @@ TEST(the_clones_chr_ram_comes_back) {
     return true;
 }
 
-/* The PRG RAM that Nrom has is in the state too. */
+/* The PRG RAM that Mmc1 has is in the state too. */
 TEST(the_prg_ram_comes_back) {
-    auto made = qnes::make_mapper(cartridge(0, 2, 1));
+    auto made = qnes::make_mapper(cartridge(1, 2, 1));
     Mapper& mapper = *made;
     Console console(std::move(made));
 

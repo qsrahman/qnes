@@ -396,14 +396,40 @@ Each sub-step also updates `ONBOARDING.md`.
   `$3C00`-`$3FFF`, the palette. The wiki gives no dot for the shift registers and latches decaying
   after about 2 frames.
 - MMC3 (step 8.3): the wiki names two IRQ behaviors (MMC3B and C "new": a latch of 0 gives an IRQ
-  every line; MMC3A and NEC "old": only on reaching 0 from above) and recommends neither; this is
-  the new one. It says A12 must have been low for three M2 falls; here 9 PPU dots, measured from
+  every line; MMC3A and NEC "old": only on reaching 0 from above) and recommends neither; the new
+  one is the default, and NES 2.0 submapper 4 gets the old one (2026-12-25, below). It says A12 must have been low for three M2 falls; here 9 PPU dots, measured from
   when the board first sees A12 low (it sees only the addresses the PPU fetches or `$2006` and
-  `$2007` put on the bus, so up to a fetch late). `$C001` zeroes the counter (the wiki says both
-  "clears" and "ORs to above 127"); the reload flag is then redundant and not kept. Not stated: the
+  `$2007` put on the bus, so up to a fetch late). `$C001` set the reload flag and zeroed the counter (the wiki says both
+  "clears" and "ORs to above 127"); see 2026-12-25 below for what it does now. Not stated: the
   power-on values of any register, the PRG RAM on or off (here on, writable), what writes to a
   disabled RAM do (ignored), a bank number past the ROM (wraps). Mappers 118 and 119, the MMC6
   (RAM protection scheme, submapper 1) and the pirate variants are not boards here.
+- MMC3 old IRQ and the boards' gaps (2026-12-25, from the wiki's MMC3, NES 2.0 submappers, MMC1,
+  Bus conflict and INES Mapper 191 pages, read that day). Done: NES 2.0 submapper 4 (Sharp MMC3A, all
+  NEC) raises the IRQ only when the counter changes to 0 from another value. The MMC3 page says both
+  "transition 1 to 0, whether from decrementing or reloading" and, for latch 0, "only when the
+  scanline counter changes (decrements) to zero"; the first is taken, as it gives the single IRQ the
+  page describes for latch 0 (the one a `$C001` reload makes). For that `$C001` now sets a reload flag
+  (kept in the state) and ORs the counter with `$80` (Sharp's mask; NEC's are `$F0` and `$FF`; only
+  that it is not 0 can be seen); submapper 0 and iNES 1.0 images behave as before. Submappers 1 (MMC6),
+  2 (hard-wired mirroring) and 3 (MC-ACC, IRQ on the A12 fall) run as submapper 0. Also done: bus
+  conflicts on UxROM, CNROM and AxROM for NES 2.0 submapper 2, where the wiki defines it ("bus
+  conflicts occur, producing the bitwise AND of the written value and the value in ROM"; the ROM's
+  byte is the one at the written address); submapper 1 and 0 (and iNES 1.0) have none, as the wiki
+  has no default it can be held to and Front Fareast's boards had none. Mapper 66 has no submapper
+  definition and no conflicts. Not done, and why: (a) MMC1's PRG RAM disable (bit 4 of the PRG
+  register) is MMC1B only, MMC1A boards are mapper 155 on the wiki but most dumps say 1, the page
+  gives no power-on value and no rule for writes, so a plain mapper 1 image keeps the RAM on; (b)
+  SNROM's E bit and SOROM/SXROM RAM banking take the RAM size from a NES 2.0 header (bytes 10 and
+  11, which the loader does not read; the wiki says to assume 32 KB for iNES 1.0) and reuse CHR bank
+  bits that mean something else on other boards, so doing them without the sizes would bank the RAM
+  of games that only write CHR numbers; (c) MMC6 (mapper 4, NES 2.0 submapper 1) is not
+  described on the MMC3 page, which sends to the MMC6 page, not read; the one MMC6 game here
+  (StarTropics II) is an iNES 1.0 image and runs as MMC3; (d) mapper 191's 256 KB form: the outer
+  register at `$90AA` (any `$9xAA`, data bits 1-0) picks the fixed 8 KB banks (`$18`-`$1F`) and CHR
+  A17 (values 0-2: CHR-ROM A17 = 1, CHR RAM off; 3: MMC3's A17 picks ROM or the 2 KB RAM), but the
+  page does not say whether the same write also reaches the MMC3's `$8000` register (it is in its
+  range), nor the bank-number layout, so it is still refused.
 - MMC1 (step 8.2): the wiki gives no power-on value for the control register (only that the chip
   "seems to reliably" power on with the last bank fixed, and that this is "fragile"): `$0C`. It does
   not say what the PRG RAM does when disabled by bit 4 of the PRG register (MMC1B) nor what a bank
@@ -411,13 +437,14 @@ Each sub-step also updates `ONBOARDING.md`.
   iNES images, and SXROM's RAM banking and SNROM's CHR-bit RAM disable are not modeled. The
   consecutive-write rule counts only the writes the board sees ("believed" to drop any write after
   any write on the previous cycle). MMC1A (mapper 155) and NES-EVENT (105) are not boards here.
-- Latch boards (steps 8.1 and 8.5): bus conflicts are not modeled on mappers 2, 3, 7 and 66. The
+- Latch boards (steps 8.1 and 8.5): bus conflicts are not modeled on mappers 2, 3, 7 and 66 unless
+  a NES 2.0 header says submapper 2 (2026-12-25, above). The
   wiki: mapper 7 has none, emulators commonly have none for mapper 2, the original CNROM has
   AND-type conflicts but no default is given for mapper 3 without a submapper, and mapper 66 has
   conflicts of a kind the page does not give. Games that work with conflicts write the
   value the ROM holds, so they work without. A bank number past the ROM wraps and the power-on bank
   is 0: not stated. AxROM bit 4 clear is CIRAM A, as the wiki does not say which is which. NES 2.0
-  submappers are read into `Cartridge::submapper`, but no board looks at it.
+  submappers are read into `Cartridge::submapper`; UxROM, CNROM, AxROM and `Mmc3` look at it (above).
 - APU frame counter and pulse channels (step 7.1), from the wiki's APU, APU Frame Counter, APU Pulse,
   APU Envelope and APU Length Counter pages. Stated: the step numbers (in APU cycles; here doubled
   to CPU cycles, plus one for the quarter and half frame clocks, which the page says come a cycle
@@ -546,8 +573,10 @@ Each sub-step also updates `ONBOARDING.md`.
   says ("on the second dot the read is performed"). The pixel for screen column x is taken on
   dot x + 1; the wiki puts the first pixel at dot 4 and sprite 0 hit from dot 2, so step 4.3
   settled the hit (below). Mid-frame `$2000`-`$2007` accesses are step 4.2.
-- PRG RAM on `Nrom`: 8 KB at `$6000`-`$7FFF` always, though a real NROM has none, because the blargg
-  ROMs (NROM images) report through it. A board that has none would read open bus there.
+- PRG RAM on `Nrom` (2026-12-25): none, as on the real board; `$6000`-`$7FFF` is open bus. The blargg
+  ROMs (NROM images) report there, so `qnes_blargg` wraps the board in `ReportRam`, which supplies
+  8 KB where the board drives nothing. Checked on the 31 ROMs in `../nes-test-roms/`: the same results
+  as with RAM in `Nrom`.
 - What the reset signal does to `t`, `x` and `v` (step 3.4): the wiki's power-up page reads
   differently in its table and its text (`$2006`'s value "unchanged" against the internal reset
   clearing `t` and `x`). They are left as they were; settle with the PPU power-up tests. The same for

@@ -107,12 +107,14 @@ void Mmc1::board_state(StateIo& io) {
     io.value(chr_ram_);
     io.value(prg_ram_);
     io.value(shift_);
-    io.value(control_);
-    io.value(chr0_);
-    io.value(chr1_);
-    io.value(prg_);
+    io.require(shift_ >= 1 && shift_ <= 0x1F);  // the marker bit, then the bits so far
+    io.bounded(control_, 32);                   // the registers are five bits
+    io.bounded(chr0_, 32);
+    io.bounded(chr1_, 32);
+    io.bounded(prg_, 32);
     io.value(cycle_);
     io.value(last_write_);
+    io.require(last_write_ == ~std::uint64_t{0} || last_write_ <= cycle_ + 1);  // not after now
 }
 
 }  // namespace qnes

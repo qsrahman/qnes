@@ -432,7 +432,7 @@ either: the buttons the host holds (the host sets them again), the IRQ sources a
 sound being made: after a load `Apu::state` starts the resampler and filters over at the rate they
 had, so the samples waiting are gone and the sound has a seam there.
 
-`save_state` frames the payload with the magic `QNST`, the format version (3), the payload's length
+`save_state` frames the payload with the magic `QNST`, the format version (4), the payload's length
 and its CRC-32 (`frame_state`, a hand-written bit loop, as the standard library has none and the
 project has no zlib). `load_state` checks the frame first (`unframe_state`: a cut, lengthened,
 altered or other-version file is refused before anything is touched; the payload then starts with the console's `Region`, which a console of the other region refuses), then saves the console's own
@@ -533,10 +533,9 @@ table call `Derived::create`.
 `accepts` wants mapper 0, a PRG of 16 or 32 KB and an 8 KB CHR (ROM, or RAM if the image has none).
 `update_banks` maps the PRG as one 32 KB window at bank 0, which repeats a 16 KB ROM in the upper
 half, so the vectors at `$FFFA` are the end of the one bank, and the CHR as one 8 KB window. There
-are no registers. From `$6000` to `$7FFF` there are 8 KB of PRG RAM, zero at start, whatever the
-header says (`use_prg_ram(false)`: not saved): a real NROM board has none, but the blargg test ROMs
-report their result there. Below `$6000` the board drives nothing. CHR ROM ignores writes; with no CHR
-ROM the board has 8 KB of RAM, zero at start. Mirroring is whatever the header said.
+are no registers and no PRG RAM, as on the real board: everything below `$8000` is open bus (the
+blargg runner gives its ROMs the RAM they report through; see `qnes_blargg`). CHR ROM ignores
+writes; with no CHR ROM the board has 8 KB of RAM, zero at start. Mirroring is whatever the header said.
 
 ### MMC3 (`mmc3.h`)
 
@@ -562,8 +561,11 @@ The counter: `ppu_address` sees A12 of each address. On a rise it clocks (`clock
 low at least `a12_low_dots` (9, three CPU cycles) since it was first seen low; the dots come from
 the PPU. With background at `$0000` and sprites at `$1000` that is one clock a line at about dot
 260, in the sprite fetches; the nametable fetches between them are too short to count. A clock
-reloads the latch if the counter is 0, else decrements, and `irq_` is set if the result is 0 and IRQs
-are enabled; `$E000` clears it and disables, `$E001` enables, `$C001` zeroes the counter. `irq_` is
+reloads the latch if the counter is 0 or `reload_` is set, else decrements, and `irq_` is set if the
+result is 0 and IRQs are enabled; `$E000` clears it and disables, `$E001` enables, `$C001` sets
+`reload_` and ORs the counter with `$80`. That is the "new" behavior. A NES 2.0 image with submapper
+4 (`old_irq()`) is the "old" one: `irq_` is set only if the counter was not 0 before this clock (the
+`$C001` OR is what makes it not 0, so a latch of 0 gives the one IRQ of the forced reload). `irq_` is
 the board's `irq_asserted`, which `Console` ORs into the CPU's IRQ line after each cycle.
 
 ### MMC1 (`mmc1.h`)
@@ -590,7 +592,9 @@ write elsewhere does not make the next one ignored.
 gives the names and the numbers the window and `qnes_dump` show), and calls that board's `create`
 (`BoardOf::create`), which returns null for sizes the board never had; `qnes_dump` and the window use
 it, so they run any of these. A new board is a line in that table. Each board has one register, written by any write to `$8000`-`$FFFF`, no PRG
-RAM (reads below `$8000` are open bus) and no bus conflicts (the class comment says why). A bank
+RAM (reads below `$8000` are open bus) and, unless a NES 2.0 header gives mapper 2, 3 or 7
+submapper 2, no bus conflicts (the class comment says why; with submapper 2 `write_register` first
+takes the AND of the value and the ROM byte at the address, `Board::with_bus_conflict`). A bank
 number past the ROM wraps with `%`, and every board starts on bank 0; neither is given on the wiki.
 - `Uxrom`: `bank_` (16 KB) shows at `$8000`-`$BFFF`; `$C000`-`$FFFF` is always the last bank. CHR is
   8 KB of RAM, or of ROM if the image has exactly 8 KB.
@@ -718,7 +722,9 @@ it is checked by looking at the image of a ROM. The region is `--region`, else `
 
 An executable, `qnes_blargg [--region pal] ROM`, built only when `QNES_BLARGG_DIR` or `QNES_BLARGG_PAL_DIR` names a directory, and registered
 with CTest once per `*.nes` file in the first (`blargg_<name>`) and, run as a PAL console with `--region pal`, in the second (`blargg_pal_<name>`; its ROMs are the PAL builds, as an iNES header names no region). The older ROMs (`pal_apu_tests`, `cpu_dummy_reads`) do not use `$6000` but print the result on the screen: until a ROM has signed on, about once a frame (`cpu_hz / 50` cycles) `screen_lines` reads the nametable the PPU shows (`$2000` bits 1-0; a tile is an ASCII code) with `Ppu::peek_nametable`, dropping blanks at both ends and empty lines, and `screen_verdict` takes the first line that starts "PASSED" (result 0) or "FAILED" (1), in either case; the printed lines carry the ROM's own number. A ROM that signs on is read only by the protocol. A ROM that does neither ends as "no result". The CPU clock the reset delay and the budget are counted in is the region's (1,789,773 or 1,662,607 Hz). It builds a `Console` from the ROM with
-`make_mapper` (so the MMC1 multi-ROMs of `instr_test-v5` run too) and runs
+`make_mapper` (so the MMC1 multi-ROMs of `instr_test-v5` run too), wraps it in `ReportRam` (the board
+plus 8 KB at `$6000`-`$7FFF` that answers only where the board drives nothing, so NROM and CNROM ROMs
+can report there and MMC1's own RAM is kept) and runs
 instruction by instruction, peeking at `$6000`: once `$DE $B0 $61` stand at `$6001` the ROM is
 using the protocol, where `$80` means running, `$81` that it wants the reset button after 100 ms (the
 runner resets the console after 200 ms), and anything below `$80` is the result. It prints the text
@@ -740,7 +746,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_2a03_ignores_decimal_mode` | The same program on a default CPU ends with the BCD result, so the option matters |
 | `the_2a03_lxa_loads_the_operand_into_a_and_x` | `LDA #$0F; LXA #$F3` leaves A and X at `$F3` (magic `$FF`) |
 | `ram_is_repeated_every_800` | RAM at `$0000`, `$0800`, `$1000` and `$1800` is one RAM, and neighbours stay apart |
-| `the_map_has_its_boundaries_where_it_should` | Which of 17 addresses around each boundary hold a value, by writing, reading elsewhere and reading back |
+| `the_map_has_its_boundaries_where_it_should` | Which of 17 addresses around each boundary hold a value (none of the cartridge's, NROM having no RAM), by writing, reading elsewhere and reading back |
 | `unmapped_reads_return_the_last_value_on_the_bus` | Open-bus reads return and keep the latch; driven reads replace it |
 | `the_buttons_come_out_in_order_after_a_strobe` | A, Select, Up and Right held: the eight reads in order |
 | `each_button_is_its_own_position` | Each of the eight bits read back at its own position |
@@ -771,7 +777,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_write_puts_its_value_on_the_bus_wherever_it_goes` | A write loads the latch, and writes to the APU placeholder and ROM change no memory |
 | `the_ppu_window_is_eight_registers_repeated_to_3fff` | Writes reach `$2000`/`$2001`/`$2006` at their repeats up to `$3FFF`, and the status read at four of its addresses |
 | `a_ppu_read_is_what_the_ppu_returns_and_loads_the_bus` | A read of a write-only port gives the PPU's latch, not the CPU's, and puts it on the CPU's bus |
-| `peek_reads_without_effects` | `peek` returns RAM, PRG and PRG RAM, and leaves the bus latch and the PPU's write toggle alone |
+| `peek_reads_without_effects` | `peek` returns RAM and PRG, the latch's value where nothing drives the bus (`$6000` on NROM), and leaves the bus latch and the PPU's write toggle alone |
 | `the_cartridge_answers_from_4020_up` | PRG reads, the 16 KB repeat and the vectors, through the bus |
 | `the_cartridge_gets_exactly_the_space_from_4020` | With a test mapper that answers everywhere: `$401F` is not the cartridge's and `$4020` is; writes reach it only from `$4020` |
 | `the_cpu_sees_the_map_through_its_accesses` | A program on the CPU: a store through a RAM mirror, a load back, and `LDX $5000` reading the high address byte |
@@ -1023,9 +1029,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `truncated_images_are_rejected` | A file one byte short of its CHR, of its PRG, header only, and short once the trainer counts |
 | `prg_32k_is_mapped_straight` | `$8000` and `$FFFF` read the first and last PRG byte, `$C000` the middle one |
 | `prg_16k_repeats_in_the_upper_half` | `$8000 + n` and `$C000 + n` read the same byte, vectors included |
-| `below_the_prg_the_board_drives_nothing` | `$4020` to `$5FFF` read as empty |
-| `prg_ram_is_eight_kilobytes_at_6000` | `$6000`-`$7FFF` store and return every byte, start at zero, and leave `$5FFF` and the ROM alone |
-| `writes_to_the_prg_rom_change_nothing` | Writes to PRG leave reads unchanged, and a write below it does not make the board answer |
+| `below_the_prg_the_board_drives_nothing` | `$4020`, `$5000`, `$5FFF`, `$6000` and `$7FFF` read as empty |
+| `there_is_no_prg_ram` | A write anywhere from `$4020` to `$7FFF` is lost and the address still reads as empty; the ROM is untouched |
+| `writes_to_the_prg_rom_change_nothing` | Writes to PRG leave reads unchanged |
 | `chr_rom_reads_and_ignores_writes` | CHR ROM bytes, and that a PPU write does not change them |
 | `chr_ram_is_written_and_read_back` | CHR RAM starts at zero, keeps what is written, and is per board |
 | `mirroring_is_the_headers` | The arrangement comes from the cartridge |
@@ -1039,6 +1045,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `cnrom_register_selects_the_8k_chr_bank` | Each bank's first and last byte; the high bits drop away |
 | `cnrom_chr_is_rom_and_the_header_decides_mirroring` | A PPU write changes nothing |
 | `cnrom_refuses_other_images` | Wrong mapper, 64 KB of PRG, CHR RAM, 2 KB of CHR ROM |
+| `submapper_2_ands_a_register_write_with_the_rom_byte_there` | UxROM, CNROM and AxROM with submapper 0, 1 and 2: only 2 ANDs the value with the ROM byte at the address (bank, CHR bank, nametable) |
 | `axrom_register_selects_a_32k_bank_and_ignores_the_other_bits` | Banks 0-2, bits 7-5 and 3 ignored, wrap, open bus below `$8000` |
 | `axrom_uses_three_bits_for_up_to_8_banks_and_not_bit_3` | Bank 5 of 8; bit 3 ignored, also on a 16-bank image |
 | `axrom_bit_4_picks_the_single_screen_table` | `single_low` at start, `single_high` with bit 4, and back |
@@ -1097,6 +1104,10 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `c001_clears_the_counter_so_the_next_clock_reloads_the_latch` | 5 clocks after `$C001` with latch 4 |
 | `c000_does_not_touch_the_counter_until_the_next_reload` | The latch changes, the count goes on |
 | `a_rise_needs_a12_to_have_been_low_for_9_dots` | 8 dots low gives no clock, 9 does |
+| `a_rise_dated_before_its_fall_is_not_a_clock` | A rise with a dot count behind the fall (as a corrupt state could give) does not clock |
+| `with_the_old_irq_a_latch_of_0_gives_one_irq_after_a_c001_reload` | Submapper 4: none from a counter already 0, one from the `$C001` reload, then none |
+| `with_the_old_irq_a_latch_of_n_still_gives_an_irq_on_the_n_plus_1_th_clock` | Submapper 4 with latch 1, 2, 5, 255 |
+| `with_the_new_irq_the_same_sequence_gives_an_irq_every_clock` | The same `$C001` sequence on submapper 0 |
 | `a12_staying_high_or_low_does_not_clock_and_only_rises_do` | Only the rise counts |
 | `the_counter_sees_pattern_addresses_and_nametable_addresses_alike` | A nametable address is A12 low |
 | `rendering_with_sprites_at_1000_clocks_once_a_line_near_dot_260` | Console and PPU: latch 5 gives the IRQ on line 5 near dot 260 |
@@ -1121,8 +1132,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_state_of_another_region_is_refused_and_undone` | A PAL state into an NTSC console and the reverse fail and leave it as it was; each loads into its own region |
 | `a_state_of_another_cartridge_is_refused_and_undone` | A state of a console whose PRG differs by one byte is read into everything but the board, refused there, and the console put back |
 | `every_board_gives_back_its_registers_and_ram` | For NROM, MMC1, UxROM, CNROM, MMC3, AxROM and GxROM: registers, PRG RAM and CHR RAM set one way, saved, set another way, loaded: the same bytes and the same view of the board (including MMC1's half-made register and one-cycle write rule, and MMC3's A12 filter and counter) |
+| `mmc1_refuses_register_values_it_cannot_hold` | A state with a shift register of 0 or above `$1F`, a register above `$1F`, or a last write after now is refused; `$1F` and the cycle just written load |
 | `the_clones_chr_ram_comes_back` | A byte of the CHR RAM of mappers 74 and 191 through a save and a load |
-| `the_prg_ram_comes_back` | A byte of NROM's PRG RAM |
+| `the_prg_ram_comes_back` | A byte of MMC1's PRG RAM |
 | `the_ppu_latch_decays_on_schedule_after_a_load` | The latch's bits keep the dot they were set at: half a life after a refresh they still read `$FF` after a load |
 | `the_data_bus_and_the_controllers_come_back` | The data bus, a half-read shift register, and a strobe held high |
 | `an_irq_in_flight_when_saved_arrives_on_time` | Saved on the cycle the frame IRQ is raised: the next 40 cycles' traffic match |

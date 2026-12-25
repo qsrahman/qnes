@@ -371,6 +371,62 @@ TEST(a_latch_of_0_gives_an_irq_at_every_clock) {
     return true;
 }
 
+/* NES 2.0 submapper 4 (Sharp MMC3A, NEC): the IRQ is for a counter that changes to 0, so a latch of
+ * 0 gives the one that a $C001 reload makes, and a counter that is already 0 gives none. */
+std::unique_ptr<qnes::Mmc3> old_board() {
+    qnes::Cartridge cart = cartridge(32, 64);
+
+    cart.submapper = 4;
+    return qnes::Mmc3::create(std::move(cart));
+}
+
+TEST(with_the_old_irq_a_latch_of_0_gives_one_irq_after_a_c001_reload) {
+    auto m = old_board();
+    Beam beam;
+
+    CHECK(m != nullptr);
+    m->cpu_write(0xC000, 0);
+    m->cpu_write(0xE001, 0);
+    scanline(*m, beam);  // the counter is 0 from power-on, and reloads 0: no change
+    CHECK(!m->irq_asserted());
+    m->cpu_write(0xC001, 0);
+    scanline(*m, beam);  // the forced reload takes it from not 0 to 0
+    CHECK(m->irq_asserted());
+    m->cpu_write(0xE000, 0);
+    m->cpu_write(0xE001, 0);
+    CHECK(clocks_to_irq(*m, beam) == 0);  // and no more, line after line
+    return true;
+}
+
+TEST(with_the_old_irq_a_latch_of_n_still_gives_an_irq_on_the_n_plus_1_th_clock) {
+    for (unsigned n : {1U, 2U, 5U, 255U}) {
+        auto m = old_board();
+        Beam beam;
+
+        CHECK(m != nullptr);
+        m->cpu_write(0xC000, static_cast<std::uint8_t>(n));
+        m->cpu_write(0xE001, 0);
+        CHECK(clocks_to_irq(*m, beam) == n + 1);
+    }
+    return true;
+}
+
+/* The same $C001 sequence on the new behavior, which has no such rule: an IRQ at every clock. */
+TEST(with_the_new_irq_the_same_sequence_gives_an_irq_every_clock) {
+    auto m = board();
+    Beam beam;
+
+    CHECK(m != nullptr);
+    m->cpu_write(0xC000, 0);
+    m->cpu_write(0xE001, 0);
+    scanline(*m, beam);
+    CHECK(m->irq_asserted());
+    m->cpu_write(0xE000, 0);
+    m->cpu_write(0xE001, 0);
+    CHECK(clocks_to_irq(*m, beam) == 1);
+    return true;
+}
+
 TEST(the_irq_stays_asserted_until_e000_and_only_e000_clears_it) {
     auto m = board();
     Beam beam;
@@ -455,6 +511,22 @@ TEST(a_rise_needs_a12_to_have_been_low_for_9_dots) {
     m->ppu_address(0x0000, 200);
     m->ppu_address(0x1000, 209);  // 9: enough
     CHECK(m->irq_asserted());
+    return true;
+}
+
+/* A dot count behind the fall (a state file can say so; play never does) is not nine dots low. */
+TEST(a_rise_dated_before_its_fall_is_not_a_clock) {
+    auto m = board();
+
+    CHECK(m != nullptr);
+    m->cpu_write(0xC000, 0);
+    m->cpu_write(0xE001, 0);
+    m->ppu_address(0x1000, 20);  // a rise from the power-on low: it counts
+    m->cpu_write(0xE000, 0);     // acknowledged
+    m->cpu_write(0xE001, 0);
+    m->ppu_address(0x0000, 500);  // the fall
+    m->ppu_address(0x1000, 100);  // a rise "before" it
+    CHECK(!m->irq_asserted());
     return true;
 }
 

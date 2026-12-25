@@ -8,6 +8,11 @@ using namespace board;
 
 namespace {
 
+/* The NES 2.0 submapper of mappers 2, 3 and 7 for "bus conflicts occur, producing the bitwise AND
+ * of the written value and the value in ROM"; 1 is "do not occur" and 0 is unspecified, which is
+ * taken as none (Front Fareast's boards had none, and an iNES 1.0 image cannot say). */
+constexpr std::uint8_t bus_conflicts = 2;
+
 /* A CHR that is 8 KB of ROM, or has none and is RAM; the other board sizes are refused. */
 bool chr_is_8k(const Cartridge& cart) {
     return cart.chr_ram || cart.chr.size() == chr_8k;
@@ -26,7 +31,10 @@ void Uxrom::update_banks() {
     map_chr(0, chr_8k, 0);
 }
 
-void Uxrom::write_register(std::uint16_t, std::uint8_t value) {
+void Uxrom::write_register(std::uint16_t address, std::uint8_t value) {
+    if (cart_.submapper == bus_conflicts) {
+        value = with_bus_conflict(address, value);
+    }
     bank_ = value % prg_banks(prg_16k);
     update_banks();
 }
@@ -47,7 +55,10 @@ void Cnrom::update_banks() {
     map_chr(0, chr_8k, bank_);
 }
 
-void Cnrom::write_register(std::uint16_t, std::uint8_t value) {
+void Cnrom::write_register(std::uint16_t address, std::uint8_t value) {
+    if (cart_.submapper == bus_conflicts) {
+        value = with_bus_conflict(address, value);
+    }
     bank_ = value % chr_banks(chr_8k);
     update_banks();
 }
@@ -65,7 +76,10 @@ void Axrom::update_banks() {
     map_chr(0, chr_8k, 0);
 }
 
-void Axrom::write_register(std::uint16_t, std::uint8_t value) {
+void Axrom::write_register(std::uint16_t address, std::uint8_t value) {
+    if (cart_.submapper == bus_conflicts) {
+        value = with_bus_conflict(address, value);
+    }
     bank_ = (value & 0x07U) % prg_banks(prg_32k);
     mirroring_ = (value & 0x10U) ? Mirroring::single_high : Mirroring::single_low;
     update_banks();
