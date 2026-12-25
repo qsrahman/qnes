@@ -45,6 +45,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches; the CHR RAM of mappers 74 and 191 |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
+| `frontend/dialogs.h` | `show_controls` and `show_about`: the Controls and About dialogs, drawn from data the frame gives them |
 | `frontend/toolbar_icons.h` | `make_icon`: the toolbar's pictures, drawn as vectors with `wxGraphicsContext` on a transparent bitmap in the system's text color (no image files) |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
@@ -727,10 +728,13 @@ and key-ups; `buttons()` is the OR of the buttons whose keys are down (a button 
 held while either is). `Screen` takes the keyboard (it is focused at start, by a click and after a
 size change) and passes its `wxEVT_KEY_DOWN` and `KEY_UP` to the `Keypad` of `Frame`, and lets
 unbound keys go on so menu shortcuts work; losing focus releases every key, as no key-up will come.
-The bindings are a table, `controls`, which builds the `Keypad` and the text of Help > Controls (F1,
-`show_help`: a modal `wxDialog` with a read-only monospaced `wxTextCtrl`) alike. Help also has About
-(`wxID_ABOUT`, `show_about`: `wxAboutBox`, which on a Mac wxWidgets moves to the application menu and
-shows as the system's own About panel); `App::OnInit` sets the app name so that the menus read "qnes". They are the arrows, `X` for A, `Z` for B, Return and keypad Enter for Start, Backspace for
+The bindings are a table, `controls`, which builds the `Keypad` and the controller box of Help > Controls
+(F1, `show_help`) alike; `shortcut_groups` and `notes_text` give the rest of that dialog, and
+`with_modifier` writes a shortcut with the Mac's command sign or `Ctrl+`. `frontend/dialogs.h` draws both
+dialogs from data it is given: `show_controls` (the controller on the left, the shortcuts in boxes on the
+right, the notes under them) and `show_about` (`wxID_ABOUT`, which on a Mac wxWidgets moves to the
+application menu: name, version, a table of the CPU, video, boards, sound and wxWidgets, the license,
+and Copy details, which puts the table on the clipboard for a bug report). `App::OnInit` sets the app name so that the menus read "qnes". They are the arrows, `X` for A, `Z` for B, Return and keypad Enter for Start, Backspace for
 Select. `run` sets controller 0's buttons from `Keypad::sample` once before the frames it runs,
 so input is sampled at 60 Hz or less; `sample` also reports a key pressed and released since the
 last sample, so a tap is never lost. The menus are File, Machine (Pause, Reset, Pause in the background, Region, Debugger), State (Save, Load,

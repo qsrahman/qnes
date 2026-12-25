@@ -32,6 +32,7 @@
 
 #include "audio.h"
 #include "debug_pane.h"
+#include "dialogs.h"
 #include "keypad.h"
 #include "save_files.h"
 #include "status_strip.h"
@@ -75,15 +76,15 @@ struct Control {
 };
 
 const Control controls[] = {
-    {WXK_RIGHT, button::right, "Right arrow", "Right"},
-    {WXK_LEFT, button::left, "Left arrow", "Left"},
-    {WXK_DOWN, button::down, "Down arrow", "Down"},
     {WXK_UP, button::up, "Up arrow", "Up"},
-    {WXK_RETURN, button::start, "Return", "Start"},
-    {WXK_NUMPAD_ENTER, button::start, "Keypad Enter", "Start"},
-    {WXK_BACK, button::select, "Backspace", "Select"},
+    {WXK_DOWN, button::down, "Down arrow", "Down"},
+    {WXK_LEFT, button::left, "Left arrow", "Left"},
+    {WXK_RIGHT, button::right, "Right arrow", "Right"},
+    {'X', button::a, "X", "A"},
     {'Z', button::b, "Z", "B"},
-    {'X', button::a, "X", "A"}};
+    {WXK_BACK, button::select, "Backspace", "Select"},
+    {WXK_RETURN, button::start, "Return", "Start"},
+    {WXK_NUMPAD_ENTER, button::start, "Keypad Enter", "Start"}};
 
 std::vector<Keypad::Binding> bindings() {
     std::vector<Keypad::Binding> result;
@@ -94,37 +95,58 @@ std::vector<Keypad::Binding> bindings() {
     return result;
 }
 
-wxString help_text() {
-    wxString text = "Controller 1 (keyboard)\n\n";
+/* The controller for the Controls dialog: a row for each button, its keys joined. */
+KeyGroup controller_group() {
+    KeyGroup group{"Controller 1 (keyboard)", {}};
 
     for (const Control& control : controls) {
-        text += wxString::Format("  %-14s %s\n", control.key_name, control.button_name);
+        if (!group.rows.empty() && group.rows.back().keys == control.button_name) {
+            group.rows.back().what += wxString(" or ") + control.key_name;
+        } else {
+            group.rows.push_back({control.button_name, control.key_name});
+        }
     }
-    text +=
-        "\nShortcuts (Cmd on a Mac, Ctrl elsewhere)\n\n"
-        "  Cmd+O          Open a ROM (or drop a .nes file on the window)\n"
-        "  Cmd+W          Close the ROM\n"
-        "  Cmd+P          Pause or resume\n"
-        "  Cmd+R          Reset the console\n"
-        "  F5 / F7        Save / load the game's state in the current slot\n"
-        "  F12            Save a screenshot (PNG, in Pictures/qnes)\n"
-        "  F6             Next state slot (Machine > State slot picks one)\n"
-        "  Cmd+M          Mute or unmute\n"
-        "  Cmd+1 .. 4     Window size, 1x to 4x\n"
+    return group;
+}
+
+/* A shortcut with the platform's modifier: the command key on a Mac, Ctrl elsewhere. */
+wxString with_modifier(const char* key) {
 #ifdef __WXOSX__
-        "  Ctrl+Cmd+F     Full screen (Esc leaves it)\n"
+    return wxString::FromUTF8("\xE2\x8C\x98") + key;
 #else
-        "  F11            Full screen (Esc leaves it)\n"
+    return wxString("Ctrl+") + key;
 #endif
-        "  Cmd+Q          Quit\n"
-        "  F1             This help\n"
-        "\nNotes\n\n"
-        "  A game with battery RAM keeps it in a .sav file beside the ROM,\n"
-        "  saved when you open another ROM, quit, and every minute.\n"
-        "  A saved state is a .stateN file beside the ROM, N the slot, 1 to 10.\n"
-        "  Boards: mappers ";
-    text += qnes::supported_mappers() + ".\n";
-    return text;
+}
+
+std::vector<KeyGroup> shortcut_groups() {
+    return {
+        {"Game",
+         {{with_modifier("O"), "Open a ROM (or drop a .nes file on the window)"},
+          {with_modifier("W"), "Close the ROM"},
+          {with_modifier("P"), "Pause or resume"},
+          {with_modifier("R"), "Reset the console"},
+          {with_modifier("M"), "Mute or unmute"},
+          {with_modifier("D"), "Debugger (F8 run or pause, F10 step, F11 step frame)"}}},
+        {"State and pictures",
+         {{"F5 / F7", "Save / load the state in the current slot"},
+          {"F6", "Next state slot"},
+          {"F12", "Save a screenshot (PNG, in Pictures/qnes)"}}},
+        {"Window",
+         {{with_modifier("1") + " .. " + with_modifier("4"), "Size, 1x to 4x"},
+#ifdef __WXOSX__
+          {wxString::FromUTF8("\xE2\x8C\x83\xE2\x8C\x98") + "F", "Full screen (Esc leaves it)"},
+#else
+          {"F11", "Full screen (Esc leaves it)"},
+#endif
+          {"F1", "This help"},
+          {with_modifier("Q"), "Quit"}}}};
+}
+
+wxString notes_text() {
+    return "A game with battery RAM keeps it in a .sav file beside the ROM, saved when you open "
+           "another ROM, quit, and every minute. A saved state is a .stateN file beside the ROM, "
+           "N the slot, 1 to 10.\n\nBoards: mappers " +
+           qnes::supported_mappers() + ".";
 }
 
 /* Paths cross between wxWidgets' strings and std::filesystem's as UTF-8, so a name that is not
@@ -866,29 +888,26 @@ private:
         }
     }
 
-    /* wxAboutBox is the system's own About panel on a Mac. */
     void show_about() {
-        wxAboutDialogInfo info;
-        const std::string_view version = qnes::version();
+        const std::string_view version_view = qnes::version();
+        const wxString version = wxString::FromUTF8(version_view.data(), version_view.size());
+        const std::vector<std::pair<wxString, wxString>> facts = {
+            {"CPU", "NMOS 6502 as the Ricoh 2A03 (the mos65xx library, in C)"},
+            {"Video", "NTSC and PAL, 256x240, cycle by cycle"},
+            {"Boards", "Mappers " + qnes::supported_mappers()},
+            {"Sound", "miniaudio"},
+            {"Window", wxVERSION_STRING}};
+        wxString text = "qnes " + version + "\n";
 
-        info.SetName("qnes");
-        info.SetVersion(wxString::FromUTF8(version.data(), version.size()));
-        info.SetDescription("A NES emulator, with an NMOS 6502 core written in C.");
-        wxAboutBox(info, this);
+        for (const auto& fact : facts) {
+            text += fact.first + ": " + fact.second + "\n";
+        }
+        qnes::show_about(this, version, text, facts, "MIT License");
+        screen_->SetFocus();
     }
 
     void show_help() {
-        wxDialog dialog(this, wxID_ANY, "qnes - Controls");
-        auto* text = new wxTextCtrl(&dialog, wxID_ANY, help_text(), wxDefaultPosition,
-                                    wxSize(560, 480), wxTE_MULTILINE | wxTE_READONLY);
-        auto* sizer = new wxBoxSizer(wxVERTICAL);
-
-        text->SetFont(wxFont(wxFontInfo(13).Family(wxFONTFAMILY_TELETYPE)));
-        sizer->Add(text, wxSizerFlags(1).Expand().Border(wxALL, 10));
-        sizer->Add(dialog.CreateStdDialogButtonSizer(wxOK),
-                   wxSizerFlags().Expand().Border(wxALL, 10));
-        dialog.SetSizerAndFit(sizer);
-        dialog.ShowModal();
+        qnes::show_controls(this, controller_group(), shortcut_groups(), notes_text());
         screen_->SetFocus();
     }
 
