@@ -439,6 +439,7 @@ public:
         rebuild_recent();
         restart_measurements();
         attach_debugger();
+        refresh_debugger();  // the pane shows this game, not the last
         screen_->show(blank());
         update_state_field();
         say(resume() ? "Resumed where you left off (Machine > Reset starts over)"
@@ -1000,6 +1001,7 @@ private:
         pause_item_->Check(paused);
         screen_->set_paused_badge(paused);
         update_state_field();
+        refresh_debugger();  // so that the pane's status and Pause button follow, whoever paused
         say(paused ? "Paused" : "Resumed");
     }
 
@@ -1128,7 +1130,7 @@ private:
             strip_->set_sound(StatusStrip::Sound::ok, "");
         } else {
             strip_->set_sound(StatusStrip::Sound::trouble,
-                              wxString::Format("Sound: %u gaps, %u lost", gaps, lost));
+                              wxString::Format("Sound: %u %s, %u lost", gaps, gaps == 1 ? "gap" : "gaps", lost));
         }
     }
 

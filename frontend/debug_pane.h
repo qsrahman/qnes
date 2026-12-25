@@ -354,6 +354,10 @@ private:
         }
         memory_->SetItemState(row, wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED,
                               wxLIST_STATE_SELECTED | wxLIST_STATE_FOCUSED);
+        /* EnsureVisible scrolls the least it can, which leaves the row at an edge: show the end of a
+         * page that starts at it first, so that it is at the top. */
+        memory_->EnsureVisible(std::min(row + memory_->GetCountPerPage() - 1,
+                                        static_cast<long>(memory_->GetItemCount()) - 1));
         memory_->EnsureVisible(row);
         return true;
     }
