@@ -28,6 +28,10 @@ public:
     /* Queues samples at `sample_rate`; the ones that do not fit are dropped and counted. */
     void push(const std::vector<float>& samples);
 
+    /* Samples queued and not yet played: the emulation is paced by keeping this near a target, so
+     * the device's clock, not the timer's, sets the speed. */
+    unsigned queued() const;
+
     /* Times the callback ran out of samples after it had started playing, and samples dropped by
      * `push` for want of room, since the start. */
     unsigned underruns() const;

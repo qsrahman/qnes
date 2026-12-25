@@ -164,6 +164,54 @@ TEST(pal_exchanges_the_red_and_green_emphasis_bits) {
     return true;
 }
 
+/* PAL's border (wiki "PAL video", "PPU rendering"): always black, the top line and the left and right
+ * 2 pixels of every line, with rendering on or off, and neither emphasis nor greyscale touches it. */
+std::uint16_t pal_pixel_at(std::uint8_t mask, unsigned x, unsigned y) {
+    auto nrom = board({});
+    qnes::Ppu ppu(*nrom, qnes::Region::pal);
+
+    set_address(ppu, 0x3F00);
+    ppu.write_register(7, 0x2A);
+    set_address(ppu, 0x0000);
+    ppu.write_register(1, mask);
+    run(ppu, qnes::Ppu::dots_per_line * (y + 2));
+    return ppu.frame()[y * qnes::Ppu::frame_width + x];
+}
+
+TEST(pal_border_is_black_on_the_top_line_and_two_pixels_each_side) {
+    for (const int mask : {0x00, 0x08, 0xE9}) {
+        const auto m = static_cast<std::uint8_t>(mask);
+
+        CHECK(pal_pixel_at(m, 100, 0) == 0x0F);  // the whole top line
+        CHECK(pal_pixel_at(m, 0, 5) == 0x0F);
+        CHECK(pal_pixel_at(m, 1, 5) == 0x0F);
+        CHECK(pal_pixel_at(m, 254, 5) == 0x0F);
+        CHECK(pal_pixel_at(m, 255, 5) == 0x0F);
+    }
+    CHECK(rgb(0x0F) == 0x000000);
+    /* Inside, the backdrop, with the mask's own emphasis and greyscale. */
+    CHECK(pal_pixel_at(0x00, 2, 5) == 0x2A);
+    CHECK(pal_pixel_at(0x00, 253, 5) == 0x2A);
+    CHECK(pal_pixel_at(0x00, 100, 1) == 0x2A);
+    CHECK(pal_pixel_at(0x21, 100, 5) == (0x20 | 2 << 6));
+    return true;
+}
+
+TEST(ntsc_has_no_border) {
+    CHECK(backdrop_pixel(0x00, 0x2A) == 0x2A);  // x = 5, line 1
+    auto nrom = board({});
+    qnes::Ppu ppu(*nrom);
+
+    set_address(ppu, 0x3F00);
+    ppu.write_register(7, 0x2A);
+    set_address(ppu, 0x0000);
+    run(ppu, qnes::Ppu::dots_per_line * 3);
+    CHECK(ppu.frame()[0] == 0x2A);
+    CHECK(ppu.frame()[255] == 0x2A);
+    CHECK(ppu.frame()[qnes::Ppu::frame_width + 255] == 0x2A);
+    return true;
+}
+
 TEST(copy_rgb_fills_the_callers_buffer_from_the_frame) {
     auto nrom = board({});
     qnes::Ppu ppu(*nrom);

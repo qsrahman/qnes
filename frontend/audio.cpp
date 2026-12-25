@@ -118,6 +118,10 @@ void AudioOutput::push(const std::vector<float>& samples) {
     }
 }
 
+unsigned AudioOutput::queued() const {
+    return impl_ ? ma_pcm_rb_available_read(&impl_->ring) : 0;
+}
+
 unsigned AudioOutput::underruns() const {
     return impl_ ? impl_->underruns.load() : 0;
 }

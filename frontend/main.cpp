@@ -43,6 +43,9 @@ constexpr double ntsc_frames_per_second = 60.0988;
 constexpr double pal_frames_per_second = 50.0070;
 constexpr int timer_milliseconds = 8;  // finer than a frame, so the pacing follows the clock
 constexpr int max_frames_per_tick = 4;  // when behind, drop frames rather than spiral
+/* With a sound device the emulation keeps this many samples (50 ms) queued, more than the 1600 the
+ * device waits for before it starts, and runs a frame whenever fewer are. */
+constexpr unsigned audio_lead_samples = 2400;
 constexpr int initial_scale = 3;
 constexpr int max_scale = 4;
 constexpr int recent_roms = 8;
@@ -950,31 +953,34 @@ private:
         screen_->show(pixels);
     }
 
-    /* Runs the frames the clock says are due, and draws the last. The keys held now are the
-     * controller's buttons for them. */
+    /* Runs the frames that are due, and draws the last. With a sound device a frame is due while
+     * fewer than `audio_lead_samples` are queued, so the device's clock sets the speed and the two
+     * cannot drift apart; without one, the stopwatch says (`frames_per_second_`). The keys held
+     * now are the controller's buttons for them. */
     void run() {
         if (!console_ || paused_) {
             return;
         }
         console_->controller(0).set_buttons(keypad_.sample());
         const double due = static_cast<double>(clock_.Time()) * frames_per_second_ / 1000.0;
+        const float gain = muted_ ? 0.0F : static_cast<float>(volumes[volume_]) / 100.0F;
         int count = 0;
 
-        while (static_cast<double>(frames_done_) + 1 <= due) {
+        while (audio_.ok() ? audio_.queued() < audio_lead_samples
+                           : static_cast<double>(frames_done_) + 1 <= due) {
             console_->run_frame();
             ++frames_done_;
+            std::vector<float> samples = console_->bus().apu().take_samples();
+
+            for (float& sample : samples) {
+                sample *= gain;
+            }
+            audio_.push(samples);
             if (++count == max_frames_per_tick) {
                 frames_done_ = static_cast<std::uint64_t>(due);  // give up the frames not run
                 break;
             }
         }
-        std::vector<float> samples = console_->bus().apu().take_samples();
-        const float gain = muted_ ? 0.0F : static_cast<float>(volumes[volume_]) / 100.0F;
-
-        for (float& sample : samples) {
-            sample *= gain;
-        }
-        audio_.push(samples);
         fps_frames_ += count;
         frames_since_save_ += static_cast<unsigned>(count);
         if (frames_since_save_ >= save_every_frames) {

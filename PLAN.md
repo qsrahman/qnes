@@ -11,7 +11,7 @@ mappers. PAL is step 10. Out of scope until the end: Dendy, Famicom Disk System,
 
 ## Status
 
-Every step is done (2026-12-24). `qnes_core` and `qnes_tests` (394 tests) build with strict warnings
+Every step is done (2026-12-24) but 9.6.2, the debugger pane's window (added 2026-12-25). `qnes_core` and `qnes_tests` (439 tests) build with strict warnings
 and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM` and `_LOG`,
 `QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
 cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU
@@ -192,9 +192,8 @@ the rest; the numbers stay as they are.
   stops at the end of the cycle, because the console is cycle-exact and a read-modify-write has two
   write cycles, and it counts every access reaching the bus, DMA's and dummy ones included; the
   frontend filters. A debugger that never hits changes no tick or dot, and the observer costs about
-  2% of a frame in Release. Not done: a pane in the window, a disassembler or trace formatting (the
-  library has `m6502_disassemble` and `m6502_format_trace`), and PPU/APU register breakpoints other
-  than by address.
+  2% of a frame in Release. Not done: a pane in the window (9.6, below), trace formatting (the library
+  has `m6502_format_trace`), and PPU/APU register breakpoints other than by address.
 - [x] **9.5 — CI** (GCC, Clang, Apple clang, MSVC), strict warnings and sanitizers.
   `.github/workflows/ci.yml` has three jobs (ONBOARDING, Files). `build` is Release with
   `QNES_STRICT_WARNINGS` and the unit tests on Linux GCC, Linux Clang, macOS Apple clang and Windows
@@ -206,6 +205,17 @@ the rest; the numbers stay as they are.
   16 found two warnings, both fixed. **Not run:** Linux Clang, MSVC, GCC 13 (ubuntu-latest's), the
   frontend job with a clean Homebrew, and the workflow itself, so its first run may still find
   warnings, MSVC's `/W4` the likeliest.
+- **9.6 — Debugger pane in the window** (added 2026-12-25, split in two as one review is too much):
+  - [x] **9.6.1 — Text:** `frontend/debug_view.h`, no wxWidgets: `format_registers` and
+    `disassemble` (forward from an address, through `m6502_disassemble` on a CPU of its own over
+    `CpuBus::peek`, so a read has no side effect). **Gate:** `tests/test_debug_view.cpp`: the
+    registers line after reset, the flags, a listing with lengths, no change to the console, the
+    wrap at `$FFFF`.
+  - [ ] **9.6.2 — The window:** A Debug menu and a pane (registers, disassembly from PC, breakpoint
+    list with add and remove by hex address) over a `Debugger`; Break, Continue, Step instruction
+    and Step frame. A stop pauses the emulation without pushing audio; watchpoints and a trace
+    are a later piece. **Gate:** builds, and the window is run and driven by hand or by
+    the computer-use tools, which this plan has not done for the window before.
 
 ### 10. PAL
 
@@ -273,8 +283,11 @@ other.
   angle; and PAL's line-by-line V inversion with a delay line, which loses saturation. Applying a
   guessed rotation would be inventing it, so the gap stays: PAL colors are the NTSC profile's. To
   close it: the file or the `pally` source, then a decoder step and a test against its entries.
-  Not done either: PAL's black border (the top line and 2 pixels each side, which `frame()` does
-  not have) and the 2C07's forced OAM refresh from 24 lines after vblank (PPU registers, OAMDATA).
+  PAL's black border was done later (2026-12-25, wiki "PAL video" Larger border, "PPU rendering"):
+  the top line and the left and right 2 pixels are black (`$0F`) whatever the backdrop, with rendering
+  on or off, untouched by greyscale and emphasis, in `Ppu::store_pixel`; sprite 0's hit is unchanged.
+  The TV's blank bars of the 288-line picture are not the PPU's and are not modeled. Not done: the
+  2C07's forced OAM refresh from 24 lines after vblank (PPU registers, OAMDATA).
 - **10.6 — Loader and frontends:** Split in two, as the pieces are different reviews.
   - [x] **10.6.1 — Loader and state:** `parse_ines` reads the NES 2.0 timing field (byte 12, bits
     0-1: 0 RP2C02, 1 RP2C07, 2 multiple-region, 3 UA6538 "Dendy"; the wiki's NES 2.0 page) into
@@ -518,10 +531,14 @@ Each sub-step also updates `ONBOARDING.md`.
   and room for a stalled frame, not measured against anything. Sound was checked headless, not by
   ear: a program that paces a console like the window does and feeds a real device for 20 s
   (contra) and 90 s (Mega Man 3) saw 0 underruns and 0 dropped samples, at 47,9xx samples a second
-  and a peak of about 0.34. Known: the timer's and the device's clocks drift apart (a few parts in
-  10,000 at most), which over a long run eventually gives a gap or drops some samples; the proper
-  fix is to pace the emulation by the audio clock or to adjust the sample rate slightly, and it is
-  not done here. There is no mute or volume control.
+  and a peak of about 0.34. Known then: the timer's and the device's clocks drift apart (a few parts
+  in 10,000 at most), which over a long run eventually gives a gap or drops some samples. Fixed
+  (2026-12-25): with a device the emulation is paced by it, a frame running while fewer than 2400
+  samples are queued (`AudioOutput::queued`, `audio_lead_samples`), and the stopwatch paces only
+  without one. Checked headless as above, not by ear: 30 s of Mega Man 3 through a real device,
+  0 underruns, 0 dropped, queue between 2400 and 3194 samples, 60.14 frames a second (the device's
+  clock, not the nominal 60.0988). Not done: vsync (no portable wait in wxWidgets) and the window
+  itself was not run. Machine > Mute and Volume (100, 75, 50, 25 %) exist (commit e5c0fdf); see ONBOARDING.
 - APU mixer and resampling (step 7.4), from the wiki's APU Mixer page. Stated: the two nonlinear
   formulas and their constants, the pulse sum, the DMC's 0-127 range, the zero-group rule, the NES's
   90 Hz first-order high-pass and 14 kHz first-order low-pass (the Famicom's is a 37 Hz high-pass

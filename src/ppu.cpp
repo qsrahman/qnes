@@ -464,6 +464,13 @@ Ppu::Layer Ppu::sprite_pixel(unsigned x) const {
  * mask's bit 5 is green and bit 6 is red, the wiki's "PPU registers" (PPUMASK) and "Cycle
  * reference chart", so the two are exchanged. */
 void Ppu::store_pixel(unsigned x, std::uint8_t color) {
+    /* PAL's border (wiki "PAL video", "Larger border"; "PPU rendering"): black, not the backdrop,
+     * on the top line and the left and right 2 pixels, with rendering on or off, and neither
+     * greyscale nor emphasis applies. Sprite 0's hit is unchanged, so it is set before this. */
+    if (region_ == Region::pal && (scanline_ == 0 || x < 2 || x >= frame_width - 2)) {
+        frame_[scanline_ * frame_width + x] = 0x0F;
+        return;
+    }
     if ((mask_ & greyscale) != 0) {
         color &= 0x30;
     }

@@ -99,9 +99,10 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_mmc1.cpp
         tests/test_mmc3.cpp
         tests/test_palette.cpp
+        tests/test_debug_view.cpp
     )
     target_compile_options(qnes_tests PRIVATE ${QNES_WARNING_FLAGS})
-    target_include_directories(qnes_tests PRIVATE frontend)  # keypad.h, which has no wxWidgets
+    target_include_directories(qnes_tests PRIVATE frontend)  # keypad.h, debug_view.h: no wxWidgets
     target_link_libraries(qnes_tests PRIVATE qnes_core)
     add_test(NAME qnes_tests COMMAND qnes_tests)
 

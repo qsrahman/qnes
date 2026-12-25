@@ -45,6 +45,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches; the CHR RAM of mappers 74 and 191 |
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
+| `frontend/debug_view.h` | `format_registers` and `disassemble`: the text of the debugger pane, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -56,6 +57,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mixer.cpp` | The mixer's levels, the resampler's means, the output filters, and samples from the `Apu` and the console |
 | `tests/test_fuzz.cpp` | Seeded fuzzing of the iNES parser, the boards and the state loader (see the list of tests; `QNES_FUZZ_SCALE` and `QNES_FUZZ_SEED` in the environment make a deeper or different run) |
 | `tests/test_save_files.cpp` | `SaveFiles`: the names, and reading and writing on a scratch folder (the test target includes `frontend/` for the header) |
+| `tests/test_debug_view.cpp` | The registers line and the disassembly (the test target includes `frontend/` for the header) |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
 | `frontend/audio.h`, `frontend/audio.cpp` | `AudioOutput`: plays the APU's samples through miniaudio; the only file that includes it |
@@ -151,7 +153,7 @@ So far the frame's timing and three registers. `tick` runs one dot and moves the
 are vblank and 261 is the pre-render line. The `vblank` flag is set by the tick that reaches line
 241, dot 1 and cleared by the one that reaches line 261, dot 1, 6820 dots later.
 
-The `Ppu` takes a `Region`. NTSC is as above. PAL (`Region::pal`) has 312 lines, `frame_lines()`, so the pre-render line is 311 and the flag falls there 70 lines (23,870 dots) after it rose, and the frame is 106,392 dots with no odd-frame skipped dot (the skip is NTSC only; `odd_frame_` still toggles). The static `lines_per_frame` and `pre_render_line` stay the NTSC values. That the flag falls at dot 1 of the pre-render line, 311, on PAL is from the wiki's "PAL video" page. The pixel's emphasis bits are exchanged on PAL (`store_pixel`: the mask's bit 5 is green, bit 6 red), so `frame()` entries mean the same in both regions; `rgb` itself is the NTSC table for both.
+The `Ppu` takes a `Region`. NTSC is as above. PAL (`Region::pal`) has 312 lines, `frame_lines()`, so the pre-render line is 311 and the flag falls there 70 lines (23,870 dots) after it rose, and the frame is 106,392 dots with no odd-frame skipped dot (the skip is NTSC only; `odd_frame_` still toggles). The static `lines_per_frame` and `pre_render_line` stay the NTSC values. That the flag falls at dot 1 of the pre-render line, 311, on PAL is from the wiki's "PAL video" page. The pixel's emphasis bits are exchanged on PAL (`store_pixel`: the mask's bit 5 is green, bit 6 red), so `frame()` entries mean the same in both regions; `rgb` itself is the NTSC table for both. PAL's border is also in `store_pixel`: the top line and the left and right 2 pixels are stored as `$0F` (black) whatever the backdrop, mask or rendering state (wiki "PAL video", "PPU rendering"); NTSC has none.
 
 The odd-frame skip: when the frame the beam is about to enter is odd and rendering is on, the tick at
 line 261, dot 339 lands on line 0, dot 0, so dot 340 of the pre-render line is never run and the
@@ -470,6 +472,15 @@ console until `resume`. `set_trace` takes a function called at the end of every 
 `Debugger` itself knows breakpoints and watchpoints; the console knows only the observer and the
 stop request. The window does not use any of it yet.
 
+`frontend/debug_view.h` is the text for a pane, without wxWidgets. `format_registers(console)` gives
+`PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc CYC:7 PPU:0,21` (the flags N V - D I Z C, upper case when
+set; B is not a flag of the register, U shows as `-`; CYC is `cpu_cycles()`, PPU the scanline and
+dot). `disassemble(bus, from, count)` lists instructions with their address and length through the
+library's `m6502_disassemble`, which needs a CPU with a `peek` callback: it makes a CPU of its own over
+`CpuBus::peek` that never ticks, so the console is untouched and no register read has a side effect;
+an address past `$FFFF` wraps. Disassembling goes forward only (a listing before PC is ambiguous on a
+6502). Not shown yet: the window (9.6.2).
+
 ## Mappers
 
 ### `Mapper`
@@ -661,9 +672,12 @@ its 48,000 Hz (`Apu::set_sample_rate`). At the end of each `run` the samples mad
 The callback plays silence until the ring holds 1600 frames (two emulation frames) and again after
 it runs dry, counting that as an underrun; `push` drops what does not fit, counting it. If no
 device opens `ok()` is false and `push` does nothing, so the window still runs. The pacing is the
-timer's, not the device's: the two clocks differ by a few parts in 10,000 at most, so after a
-minute or more one side can run out or fill (a gap, or samples dropped), and pausing leaves a gap
-too. `miniaudio.h` is compiled once, in `audio.cpp`, with its decoding, encoding, generation,
+device's: `run` runs a frame (and `push`es its samples) while `AudioOutput::queued()` is under
+`audio_lead_samples` (2400, 50 ms, over the 1600 the callback primes with), at most 4 a tick, so
+the emulation speed is whatever the device consumes and the two clocks cannot drift apart. Only
+without a device (`ok()` false) the stopwatch decides, from `frames_per_second_`. Pausing still
+leaves a gap in the sound (the ring runs dry and primes again on resume). Not done: vsync (wxWidgets
+has no portable way to wait for one), so the picture is drawn from the 8 ms timer. `miniaudio.h` is compiled once, in `audio.cpp`, with its decoding, encoding, generation,
 engine and resource manager turned off; the target gets it as a system include so that the strict
 warnings do not reach it, and links CoreFoundation, CoreAudio and AudioToolbox on a Mac (the
 others: pthreads, `dl`, `m`).
@@ -778,6 +792,11 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_file_that_is_not_there_or_not_a_file_cannot_be_read` | A missing file and a folder |
 | `a_write_that_fails_leaves_no_temporary_and_the_target_alone` | A folder in the target's place, and a missing directory |
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
+| `the_registers_line_shows_the_cpu_and_where_the_beam_is` | After the reset sequence: PC, registers, `P:24`, 7 cycles, scanline 0 dot 21 |
+| `the_flags_are_upper_case_when_set` | `P` of `$FF` (kept as `$EF`) shows `NV-DIZC` |
+| `the_disassembly_lists_instructions_from_the_address_with_their_lengths` | `LDA #$12`, `STA $0200,X`, `JMP ($8010)`, `NOP` with addresses and lengths |
+| `disassembling_reads_without_side_effects_and_does_not_move_the_console` | Over `$2002`: no cycle, no dot |
+| `an_instruction_at_the_end_of_memory_wraps_to_zero` | From `$FFFF` the next line is at `$FFFF` plus its length, mod 64 KB |
 | `a_tap_shorter_than_a_frame_is_still_seen_once` | `sample` reports a press and release between frames once, a held key each time |
 | `a_key_that_is_not_bound_is_not_taken` | Unbound key: not taken, no buttons |
 | `auto_repeat_does_not_stack_and_one_release_lets_go` | Three downs, one up |
