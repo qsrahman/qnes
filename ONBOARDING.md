@@ -46,7 +46,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mmc1.cpp` | MMC1, through the `Mapper` interface, and the console's `cpu_cycle` calls |
 | `tests/test_discrete.cpp` | UxROM, CNROM, AxROM and GxROM, through `make_mapper` |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `format_registers`, `disassemble`, `between_instructions`, `TraceLog` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
+| `frontend/debug_view.h` | `format_cpu`, `format_position`, `format_registers`, `disassemble`, `between_instructions`, `TraceLog` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -484,11 +484,17 @@ an address past `$FFFF` wraps. Disassembling goes forward only (a listing before
 setting registers only there, so it sets them to what they are), because a listing from PC means
 something only then.
 
-The window: `DebugPane` (`frontend/debug_pane.h`) is a separate `wxFrame` with the status, the
-registers line, a read-only listing (`>` at PC, `*` at a breakpoint), Stop, Continue, Step, Step
-frame, an address field (hex, `$` or `0x` allowed) with Add and Remove, and the breakpoints. It keeps
-no emulation state: `show_state` takes text, and its `Actions` are `std::function`s the `Frame`
-sets. Closing only hides it. The `Frame` (Machine > Debugger) makes it on first use and keeps
+The window: `DebugPane` (`frontend/debug_pane.h`) is a separate, resizable `wxFrame`, top to bottom: a
+bold status line; Pause or Continue (one button, named for what it will do), Step and Step frame,
+with F8, F10 and F11 as keys; a CPU box with the registers on one line and the cycle and beam
+position on the next (`format_cpu`, `format_position`); and three tabs. *Code* is a `wxListCtrl` of
+the listing from PC: `▶` and bold at PC, `●` and red at a breakpoint, and a double-click on a line
+toggles a breakpoint there. *Breakpoints* is one form (a choice of Execute, Write, Read or Read or
+write; an address, or a range for the watch kinds; Add, or Return in the field) over one list of
+breakpoints and watchpoints, with Remove selected (also Delete) and Remove all. *Trace* has the
+Record trace box, a count, and the trace. The pane keeps no emulation state: `show_state` takes a
+`DebugState` (what to show, made by `Frame::refresh_debugger`), and its `Actions` are
+`std::function`s the `Frame` sets. Closing only hides it. The `Frame` (Machine > Debugger) makes it on first use and keeps
 `breakpoints_` itself, so they outlast a ROM and a closed window; a `qnes::Debugger` is attached to the
 console only while the pane shows (`attach_debugger`, `detach_debugger`), and `open` and `close_rom`
 detach it before the console goes. `run` stops the frame loop when `debugger_->stop()` has a reason,
@@ -496,10 +502,8 @@ pauses (`set_paused(true)`) and says why; `set_paused(false)` calls `Debugger::r
 Pause and a menu resume all let go of a stop. Step and Step frame (`debug_step`) pause, resume the
 debugger, run one `step_instruction` or `run_frame`, drop the audio made, redraw and refresh; a
 jammed CPU is refused (a step would never reach a boundary). The pane is refreshed at each of
-those and not while the game runs. Watchpoints: a range field (`$2000` or `$2000-$2007`,
-parsed by `parse_range`), a Write/Read/Either choice and Watch and Unwatch; the `Frame` keeps
-`watchpoints_` like `breakpoints_` and `format_watchpoint` writes them in the pane ("W $2000-$2007").
-They stop on every access that reaches the bus, as `Debugger` documents (opcode fetches and dummy
+those and not while the game runs. Watchpoints: the form's range is parsed by `parse_range` (Execute
+takes one address only); the `Frame` keeps `watchpoints_` like `breakpoints_`. They stop on every access that reaches the bus, as `Debugger` documents (opcode fetches and dummy
 reads count; the window does not filter), at the end of that cycle, and the status gives the value and
 address.
 
@@ -827,6 +831,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_write_that_fails_leaves_no_temporary_and_the_target_alone` | A folder in the target's place, and a missing directory |
 | `a_key_is_its_button_while_it_is_down` | Keypad: press and release of two keys, the mask each time |
 | `the_registers_line_shows_the_cpu_and_where_the_beam_is` | After the reset sequence: PC, registers, `P:24`, 7 cycles, scanline 0 dot 21 |
+| `the_registers_line_is_the_cpu_part_and_the_position_part` | `format_cpu` and `format_position` give the two halves and `format_registers` joins them |
 | `the_flags_are_upper_case_when_set` | `P` of `$FF` (kept as `$EF`) shows `NV-DIZC` |
 | `an_address_is_hex_with_or_without_a_prefix` | `C000`, `$c000`, `0x2002`, spaces; refuses empty, `$`, past 16 bits, non-hex, a range |
 | `a_range_is_one_address_or_two_joined_by_a_dash` | One address is a range of one; backwards, a lone dash and three parts are refused |

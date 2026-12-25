@@ -1042,7 +1042,7 @@ private:
     DebugPane::Actions debug_actions() {
         DebugPane::Actions actions;
 
-        actions.stop = [this] {
+        actions.pause = [this] {
             if (console_ && !paused_) {
                 set_paused(true);
             }
@@ -1072,6 +1072,13 @@ private:
                 debugger_->remove_breakpoint(address);
             }
             refresh_debugger();
+        };
+        actions.toggle_breakpoint = [this, add = actions.add_breakpoint,
+                                     remove = actions.remove_breakpoint](std::uint16_t address) {
+            const bool set =
+                std::find(breakpoints_.begin(), breakpoints_.end(), address) != breakpoints_.end();
+
+            (set ? remove : add)(address);
         };
         actions.add_watchpoint = [this](const qnes::Watchpoint& watch) {
             if (!same_watch_in(watch)) {
@@ -1178,16 +1185,23 @@ private:
         if (!pane_ || !pane_->IsShown()) {
             return;
         }
-        if (!console_) {
-            pane_->show_state("No ROM", "", {}, 0, breakpoints_, watchpoints_, trace_);
-            return;
-        }
-        const std::uint16_t pc = console_->cpu().registers().pc;
+        qnes::DebugState state;
 
-        pane_->show_state(paused_ ? stop_text() : wxString("Running (Stop to look)"),
-                          qnes::format_registers(*console_),
-                          qnes::disassemble(console_->bus(), pc, 20), pc, breakpoints_,
-                          watchpoints_, trace_);
+        state.breakpoints = breakpoints_;
+        state.watchpoints = watchpoints_;
+        state.trace = &trace_;
+        if (!console_) {
+            state.status = "No ROM";
+        } else {
+            state.has_game = true;
+            state.running = !paused_;
+            state.status = paused_ ? stop_text() : wxString("Running: Pause to look at it");
+            state.cpu = qnes::format_cpu(*console_);
+            state.position = qnes::format_position(*console_);
+            state.pc = console_->cpu().registers().pc;
+            state.lines = qnes::disassemble(console_->bus(), state.pc, 24);
+        }
+        pane_->show_state(state);
     }
 
     /* One instruction or one frame, with the game paused (this pauses it): the samples it makes

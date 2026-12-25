@@ -33,6 +33,17 @@ TEST(the_registers_line_shows_the_cpu_and_where_the_beam_is) {
     return true;
 }
 
+TEST(the_registers_line_is_the_cpu_part_and_the_position_part) {
+    auto console = console_with_program();
+
+    console->step_instruction();
+    CHECK(qnes::format_cpu(*console) == "PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc");
+    CHECK(qnes::format_position(*console) == "CYC:7 PPU:0,21");
+    CHECK(qnes::format_registers(*console) ==
+          qnes::format_cpu(*console) + " " + qnes::format_position(*console));
+    return true;
+}
+
 TEST(the_flags_are_upper_case_when_set) {
     auto console = console_with_program();
 

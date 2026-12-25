@@ -1,6 +1,7 @@
 #ifndef QNES_FRONTEND_DEBUG_PANE_H
 #define QNES_FRONTEND_DEBUG_PANE_H
 
+#include <wx/listctrl.h>
 #include <wx/notebook.h>
 #include <wx/wx.h>
 
@@ -15,18 +16,35 @@
 
 namespace qnes {
 
+/* What the pane shows, which the frame makes: everything it needs and nothing of the emulation. */
+struct DebugState {
+    bool has_game = false;
+    bool running = false;  // the game is running, so the first button pauses it
+    wxString status;       // "Paused", "Stopped at the breakpoint $FEC3", ...
+    std::string cpu;       // format_cpu
+    std::string position;  // format_position
+    std::vector<DisassembledLine> lines;  // the listing, from PC
+    std::uint16_t pc = 0;
+    std::vector<std::uint16_t> breakpoints;
+    std::vector<Watchpoint> watchpoints;
+    const TraceLog* trace = nullptr;
+};
+
 /*
- * The debugger's window: the registers, a listing from PC and the breakpoints, with buttons for
- * what the window does about them. It holds no emulation state; the frame hands it text through
- * `show_state` and hears of the buttons through `Actions`. Closing it only hides it, and says so.
+ * The debugger's window. Top to bottom: a status line, Pause or Continue with Step and Step frame,
+ * the CPU's registers, and three tabs: Code (the listing from PC; double-click a line to toggle a
+ * breakpoint there), Breakpoints (one form to add a breakpoint or a watchpoint and one list of
+ * both) and Trace. It holds no emulation state: the frame gives it a `DebugState` and hears of
+ * what the user does through `Actions`. Closing it only hides it, and says so.
  */
 class DebugPane : public wxFrame {
 public:
     struct Actions {
-        std::function<void()> stop;  // pause where the console is
+        std::function<void()> pause;  // where the console is
         std::function<void()> resume;
         std::function<void()> step;
         std::function<void()> step_frame;
+        std::function<void(std::uint16_t)> toggle_breakpoint;  // a double-click in the listing
         std::function<void(std::uint16_t)> add_breakpoint;
         std::function<void(std::uint16_t)> remove_breakpoint;
         std::function<void(const Watchpoint&)> add_watchpoint;
@@ -36,159 +54,316 @@ public:
     };
 
     DebugPane(wxWindow* parent, Actions actions)
-        : wxFrame(parent, wxID_ANY, "qnes - Debugger", wxDefaultPosition, wxSize(460, 580),
+        : wxFrame(parent, wxID_ANY, "qnes - Debugger", wxDefaultPosition, wxSize(500, 560),
                   wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT),
           actions_(std::move(actions)) {
-        auto* root = new wxBoxSizer(wxVERTICAL);
         const wxFont mono(wxFontInfo(12).Family(wxFONTFAMILY_TELETYPE));
+        auto* root = new wxBoxSizer(wxVERTICAL);
+        auto* panel = new wxPanel(this);  // so Tab moves between the controls
+        auto* column = new wxBoxSizer(wxVERTICAL);
 
-        status_ = new wxStaticText(this, wxID_ANY, "");
-        registers_ = new wxStaticText(this, wxID_ANY, "");
-        registers_->SetFont(mono);
-        auto* pages = new wxNotebook(this, wxID_ANY);
-        const long view_style = wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP;
+        status_ = new wxStaticText(panel, wxID_ANY, "");
+        status_->SetFont(status_->GetFont().Bold());
+        column->Add(status_, wxSizerFlags().Expand().Border(wxALL, 8));
 
-        listing_ = new wxTextCtrl(pages, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, view_style);
-        listing_->SetFont(mono);
-        trace_view_ = new wxTextCtrl(pages, wxID_ANY, "", wxDefaultPosition, wxDefaultSize, view_style);
-        trace_view_->SetFont(wxFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE)));
-        pages->AddPage(listing_, "Code");
-        pages->AddPage(trace_view_, "Trace");
-        root->Add(status_, 0, wxALL, 6);
-        root->Add(registers_, 0, wxLEFT | wxRIGHT, 6);
-        root->Add(pages, wxSizerFlags(1).Expand().Border(wxALL, 6));
+        auto* controls = new wxBoxSizer(wxHORIZONTAL);
 
-        auto* run = new wxBoxSizer(wxHORIZONTAL);
+        run_ = new wxButton(panel, id_run, "Pause");
+        step_ = new wxButton(panel, id_step, "Step");
+        frame_ = new wxButton(panel, id_frame, "Step frame");
+        run_->SetToolTip("Pause or continue the game (F8)");
+        step_->SetToolTip("Run one instruction (F10)");
+        frame_->SetToolTip("Run one frame (F11)");
+        controls->Add(run_, wxSizerFlags().Border(wxRIGHT, 6));
+        controls->Add(step_, wxSizerFlags().Border(wxRIGHT, 6));
+        controls->Add(frame_);
+        controls->AddStretchSpacer();
+        controls->Add(new wxStaticText(panel, wxID_ANY, "F8  F10  F11"), wxSizerFlags().Center());
+        column->Add(controls, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
 
-        run->Add(button("Stop", [this] { actions_.stop(); }), 0, wxRIGHT, 4);
-        run->Add(button("Continue", [this] { actions_.resume(); }), 0, wxRIGHT, 4);
-        run->Add(button("Step", [this] { actions_.step(); }), 0, wxRIGHT, 4);
-        run->Add(button("Step frame", [this] { actions_.step_frame(); }), 0, wxRIGHT, 8);
-        record_ = new wxCheckBox(this, wxID_ANY, "Record trace");
-        record_->Bind(wxEVT_CHECKBOX,
-                      [this](wxCommandEvent& event) { actions_.record_trace(event.IsChecked()); });
-        run->Add(record_, 0, wxALIGN_CENTER_VERTICAL);
-        root->Add(run, 0, wxLEFT | wxRIGHT | wxBOTTOM, 6);
+        auto* cpu_box = new wxStaticBoxSizer(wxVERTICAL, panel, "CPU");
 
-        auto* breaks = new wxBoxSizer(wxHORIZONTAL);
+        cpu_ = new wxStaticText(cpu_box->GetStaticBox(), wxID_ANY, "");
+        position_ = new wxStaticText(cpu_box->GetStaticBox(), wxID_ANY, "");
+        cpu_->SetFont(mono);
+        position_->SetFont(mono);
+        cpu_box->Add(cpu_, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxTOP, 6));
+        cpu_box->Add(position_, wxSizerFlags().Border(wxALL, 6));
+        column->Add(cpu_box, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
 
-        address_ = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxSize(80, -1));
-        address_->SetHint("hex address");
-        breaks->Add(address_, 0, wxRIGHT, 4);
-        breaks->Add(button("Add", [this] { change_breakpoint(true); }), 0, wxRIGHT, 4);
-        breaks->Add(button("Remove", [this] { change_breakpoint(false); }), 0, wxRIGHT, 4);
-        breakpoints_ = new wxStaticText(this, wxID_ANY, "Breakpoints: none");
-        breaks->Add(breakpoints_, 1, wxALIGN_CENTER_VERTICAL);
-        root->Add(breaks, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 6));
+        auto* pages = new wxNotebook(panel, wxID_ANY);
 
-        auto* watches = new wxBoxSizer(wxHORIZONTAL);
-
-        range_ = new wxTextCtrl(this, wxID_ANY, "", wxDefaultPosition, wxSize(120, -1));
-        range_->SetHint("$2000-$2007");
-        kind_ = new wxChoice(this, wxID_ANY);
-        kind_->Append("Write");
-        kind_->Append("Read");
-        kind_->Append("Either");
-        kind_->SetSelection(0);
-        watches->Add(range_, 0, wxRIGHT, 4);
-        watches->Add(kind_, 0, wxRIGHT, 4);
-        watches->Add(button("Watch", [this] { change_watchpoint(true); }), 0, wxRIGHT, 4);
-        watches->Add(button("Unwatch", [this] { change_watchpoint(false); }), 0);
-        root->Add(watches, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, 6));
-        watchpoints_ = new wxStaticText(this, wxID_ANY, "Watchpoints: none");
-        root->Add(watchpoints_, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, 6));
+        pages->AddPage(make_code_page(pages, mono), "Code");
+        pages->AddPage(make_breakpoint_page(pages, mono), "Breakpoints");
+        pages->AddPage(make_trace_page(pages), "Trace");
+        column->Add(pages, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
+        panel->SetSizer(column);
+        root->Add(panel, wxSizerFlags(1).Expand());
         SetSizer(root);
+        SetMinSize(wxSize(440, 420));
+
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { toggle_run(); }, id_run);
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { actions_.step(); }, id_step);
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { actions_.step_frame(); }, id_frame);
+        const wxAcceleratorEntry keys[] = {{wxACCEL_NORMAL, WXK_F8, id_run},
+                                           {wxACCEL_NORMAL, WXK_F10, id_step},
+                                           {wxACCEL_NORMAL, WXK_F11, id_frame}};
+
+        SetAcceleratorTable(wxAcceleratorTable(3, keys));
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { toggle_run(); }, id_run);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { actions_.step(); }, id_step);
+        Bind(wxEVT_MENU, [this](wxCommandEvent&) { actions_.step_frame(); }, id_frame);
         Bind(wxEVT_CLOSE_WINDOW, [this](wxCloseEvent&) {
             Hide();
             actions_.closed();
         });
     }
 
-    /* What the window shows: the frame's words for where the game is, the registers line, the
-     * listing from `pc` (marked `>`, and `*` for a breakpoint) and the breakpoints. */
-    void show_state(const wxString& status, const std::string& registers,
-                    const std::vector<DisassembledLine>& lines, std::uint16_t pc,
-                    const std::vector<std::uint16_t>& breakpoints,
-                    const std::vector<Watchpoint>& watchpoints, const TraceLog& trace) {
-        wxString text;
-
-        for (const DisassembledLine& line : lines) {
-            const bool broken = std::find(breakpoints.begin(), breakpoints.end(), line.address) !=
-                                breakpoints.end();
-
-            text += wxString::Format("%c%c %04X  %s\n", line.address == pc ? '>' : ' ',
-                                     broken ? '*' : ' ', line.address, line.text);
-        }
-        wxString list = "Breakpoints:";
-
-        for (const std::uint16_t address : breakpoints) {
-            list += wxString::Format(" $%04X", address);
-        }
-        wxString watching = "Watchpoints:";
-
-        for (const Watchpoint& watch : watchpoints) {
-            watching += " " + format_watchpoint(watch) + ";";
-        }
-        wxString trace_text;
-
-        for (std::size_t i = 0; i < trace.size(); ++i) {
-            trace_text += trace.line(i) + "\n";
-        }
-        trace_view_->ChangeValue(trace_text);
-        trace_view_->ShowPosition(trace_view_->GetLastPosition());  // the newest, at the end
-        watchpoints_->SetLabel(watchpoints.empty() ? wxString("Watchpoints: none") : watching);
-        status_->SetLabel(status);
-        registers_->SetLabel(registers);
-        listing_->ChangeValue(text);
-        breakpoints_->SetLabel(breakpoints.empty() ? wxString("Breakpoints: none") : list);
+    void show_state(const DebugState& state) {
+        running_ = state.running;
+        status_->SetLabel(state.status);
+        run_->SetLabel(state.running ? "Pause" : "Continue");
+        run_->Enable(state.has_game);
+        step_->Enable(state.has_game);
+        frame_->Enable(state.has_game);
+        cpu_->SetLabel(state.cpu);
+        position_->SetLabel(state.position);
+        show_code(state);
+        show_breakpoints(state);
+        show_trace(state);
         Layout();
     }
 
 private:
-    wxButton* button(const wxString& label, std::function<void()> action) {
-        auto* b = new wxButton(this, wxID_ANY, label);
+    enum : int { id_run = wxID_HIGHEST + 100, id_step, id_frame, id_add, id_remove, id_clear };
 
-        b->Bind(wxEVT_BUTTON, [action = std::move(action)](wxCommandEvent&) { action(); });
-        return b;
+    /* One row of the Breakpoints list: a breakpoint (`watch` unused) or a watchpoint. */
+    struct Row {
+        bool is_breakpoint;
+        std::uint16_t address;
+        Watchpoint watch;
+    };
+
+    void toggle_run() { (running_ ? actions_.pause : actions_.resume)(); }
+
+    wxWindow* make_code_page(wxWindow* parent, const wxFont& mono) {
+        code_ = new wxListCtrl(parent, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                               wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_NO_HEADER);
+        code_->SetFont(mono);
+        code_->InsertColumn(0, "", wxLIST_FORMAT_LEFT, 28);
+        code_->InsertColumn(1, "Address", wxLIST_FORMAT_LEFT, 70);
+        code_->InsertColumn(2, "Instruction", wxLIST_FORMAT_LEFT, 300);
+        code_->SetToolTip("Double-click a line to set or clear a breakpoint there");
+        code_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& event) {
+            const auto row = static_cast<std::size_t>(event.GetIndex());
+
+            if (row < listing_.size()) {
+                actions_.toggle_breakpoint(listing_[row].address);
+            }
+        });
+        return code_;
     }
 
-    /* The address field is hex, with or without a `$` or `0x`; a bad one is ignored. */
-    void change_breakpoint(bool add) {
-        const auto address = parse_address(address_->GetValue().ToStdString());
+    wxWindow* make_breakpoint_page(wxWindow* parent, const wxFont& mono) {
+        auto* page = new wxPanel(parent);
+        auto* column = new wxBoxSizer(wxVERTICAL);
+        auto* form = new wxBoxSizer(wxHORIZONTAL);
 
-        if (!address) {
-            address_->SetFocus();
+        kind_ = new wxChoice(page, wxID_ANY);
+        kind_->Append("Execute");
+        kind_->Append("Write");
+        kind_->Append("Read");
+        kind_->Append("Read or write");
+        kind_->SetSelection(0);
+        kind_->SetToolTip("Execute stops before the instruction at an address runs; the others stop "
+                          "after a bus access to an address or a range");
+        range_ = new wxTextCtrl(page, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                wxTE_PROCESS_ENTER);
+        range_->SetHint("$C000   or   $2000-$2007");
+        range_->SetFont(mono);
+        auto* add = new wxButton(page, id_add, "Add");
+
+        form->Add(kind_, wxSizerFlags().Center().Border(wxRIGHT, 6));
+        form->Add(range_, wxSizerFlags(1).Center().Border(wxRIGHT, 6));
+        form->Add(add, wxSizerFlags().Center());
+        column->Add(form, wxSizerFlags().Expand().Border(wxALL, 8));
+
+        list_ = new wxListCtrl(page, wxID_ANY, wxDefaultPosition, wxDefaultSize,
+                               wxLC_REPORT | wxLC_SINGLE_SEL);
+        list_->SetFont(mono);
+        list_->InsertColumn(0, "Stops on", wxLIST_FORMAT_LEFT, 150);
+        list_->InsertColumn(1, "Where", wxLIST_FORMAT_LEFT, 200);
+        column->Add(list_, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT, 8));
+
+        auto* buttons = new wxBoxSizer(wxHORIZONTAL);
+
+        buttons->Add(new wxButton(page, id_remove, "Remove selected"),
+                     wxSizerFlags().Border(wxRIGHT, 6));
+        buttons->Add(new wxButton(page, id_clear, "Remove all"));
+        column->Add(buttons, wxSizerFlags().Border(wxALL, 8));
+        page->SetSizer(column);
+
+        page->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { add_from_form(); }, id_add);
+        range_->Bind(wxEVT_TEXT_ENTER, [this](wxCommandEvent&) { add_from_form(); });
+        page->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { remove_selected(); }, id_remove);
+        page->Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { remove_all(); }, id_clear);
+        list_->Bind(wxEVT_KEY_DOWN, [this](wxKeyEvent& event) {
+            if (event.GetKeyCode() == WXK_DELETE || event.GetKeyCode() == WXK_BACK) {
+                remove_selected();
+            } else {
+                event.Skip();
+            }
+        });
+        return page;
+    }
+
+    wxWindow* make_trace_page(wxWindow* parent) {
+        auto* page = new wxPanel(parent);
+        auto* column = new wxBoxSizer(wxVERTICAL);
+        auto* header = new wxBoxSizer(wxHORIZONTAL);
+
+        record_ = new wxCheckBox(page, wxID_ANY, "Record trace");
+        record_->SetToolTip("Keeps the last 2000 instructions while this window is open");
+        record_->Bind(wxEVT_CHECKBOX,
+                      [this](wxCommandEvent& event) { actions_.record_trace(event.IsChecked()); });
+        trace_count_ = new wxStaticText(page, wxID_ANY, "");
+        header->Add(record_, wxSizerFlags().Center());
+        header->AddStretchSpacer();
+        header->Add(trace_count_, wxSizerFlags().Center());
+        column->Add(header, wxSizerFlags().Expand().Border(wxALL, 8));
+        trace_view_ = new wxTextCtrl(page, wxID_ANY, "", wxDefaultPosition, wxDefaultSize,
+                                     wxTE_MULTILINE | wxTE_READONLY | wxTE_DONTWRAP);
+        trace_view_->SetFont(wxFont(wxFontInfo(10).Family(wxFONTFAMILY_TELETYPE)));
+        column->Add(trace_view_, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
+        page->SetSizer(column);
+        return page;
+    }
+
+    void show_code(const DebugState& state) {
+        listing_ = state.lines;
+        code_->Freeze();
+        code_->DeleteAllItems();
+        for (std::size_t i = 0; i < state.lines.size(); ++i) {
+            const DisassembledLine& line = state.lines[i];
+            const bool here = line.address == state.pc;
+            const bool broken = std::find(state.breakpoints.begin(), state.breakpoints.end(),
+                                          line.address) != state.breakpoints.end();
+            const long row = code_->InsertItem(static_cast<long>(i),
+                                               wxString(here ? "\u25B6" : " ") +
+                                                   (broken ? "\u25CF" : " "));
+
+            code_->SetItem(row, 1, wxString::Format("%04X", line.address));
+            code_->SetItem(row, 2, line.text);
+            if (here) {
+                code_->SetItemFont(row, code_->GetFont().Bold());
+            }
+            if (broken) {
+                code_->SetItemTextColour(row, wxColour(200, 40, 40));
+            }
+        }
+        code_->Thaw();
+    }
+
+    void show_breakpoints(const DebugState& state) {
+        rows_.clear();
+        list_->Freeze();
+        list_->DeleteAllItems();
+        for (const std::uint16_t address : state.breakpoints) {
+            rows_.push_back({true, address, {}});
+            const long row = list_->InsertItem(list_->GetItemCount(), "Execute");
+
+            list_->SetItem(row, 1, wxString::Format("$%04X", address));
+        }
+        for (const Watchpoint& watch : state.watchpoints) {
+            rows_.push_back({false, 0, watch});
+            const char* kind = watch.kind == WatchKind::read    ? "Read"
+                               : watch.kind == WatchKind::write ? "Write"
+                                                                : "Read or write";
+            const long row = list_->InsertItem(list_->GetItemCount(), kind);
+            const std::string where = format_watchpoint(watch);
+
+            list_->SetItem(row, 1, where.substr(where.find('$')));  // the range, without the R/W
+        }
+        list_->Thaw();
+    }
+
+    void show_trace(const DebugState& state) {
+        if (state.trace == nullptr) {
             return;
         }
-        (add ? actions_.add_breakpoint : actions_.remove_breakpoint)(*address);
+        wxString text;
+
+        for (std::size_t i = 0; i < state.trace->size(); ++i) {
+            text += state.trace->line(i) + "\n";
+        }
+        trace_view_->ChangeValue(text);
+        trace_view_->ShowPosition(trace_view_->GetLastPosition());  // the newest, at the end
+        trace_count_->SetLabel(wxString::Format("%zu instructions", state.trace->size()));
     }
 
-    /* The range field is an address or two joined by a dash, and the choice is what is watched. */
-    void change_watchpoint(bool add) {
+    /* The form: Execute takes one address, the others an address or a range. A bad entry is left
+     * in the field and the field takes the focus. */
+    void add_from_form() {
         const auto range = parse_range(range_->GetValue().ToStdString());
+        const int choice = kind_->GetSelection();
 
-        if (!range) {
+        if (!range || (choice == 0 && range->first != range->second)) {
             range_->SetFocus();
+            range_->SelectAll();
             return;
         }
-        static constexpr WatchKind kinds[] = {WatchKind::write, WatchKind::read, WatchKind::access};
-        const Watchpoint watch{range->first, range->second,
-                               kinds[std::max(kind_->GetSelection(), 0)]};
+        if (choice == 0) {
+            actions_.add_breakpoint(range->first);
+        } else {
+            static constexpr WatchKind kinds[] = {WatchKind::write, WatchKind::read,
+                                                  WatchKind::access};
 
-        (add ? actions_.add_watchpoint : actions_.remove_watchpoint)(watch);
+            actions_.add_watchpoint({range->first, range->second, kinds[choice - 1]});
+        }
+        range_->Clear();
+    }
+
+    void remove_row(const Row& row) {
+        if (row.is_breakpoint) {
+            actions_.remove_breakpoint(row.address);
+        } else {
+            actions_.remove_watchpoint(row.watch);
+        }
+    }
+
+    void remove_selected() {
+        const long selected = list_->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+
+        if (selected >= 0 && static_cast<std::size_t>(selected) < rows_.size()) {
+            remove_row(rows_[static_cast<std::size_t>(selected)]);
+        }
+    }
+
+    void remove_all() {
+        const std::vector<Row> rows = rows_;  // the actions refresh the list under us
+
+        for (const Row& row : rows) {
+            remove_row(row);
+        }
     }
 
     Actions actions_;
+    bool running_ = false;
     wxStaticText* status_;
-    wxStaticText* registers_;
-    wxTextCtrl* listing_;
-    wxTextCtrl* trace_view_;
-    wxCheckBox* record_;
-    wxTextCtrl* address_;
-    wxStaticText* breakpoints_;
-    wxTextCtrl* range_;
+    wxButton* run_;
+    wxButton* step_;
+    wxButton* frame_;
+    wxStaticText* cpu_;
+    wxStaticText* position_;
+    wxListCtrl* code_;
+    std::vector<DisassembledLine> listing_;  // what `code_` shows, by row
     wxChoice* kind_;
-    wxStaticText* watchpoints_;
+    wxTextCtrl* range_;
+    wxListCtrl* list_;
+    std::vector<Row> rows_;  // what `list_` shows, by row
+    wxCheckBox* record_;
+    wxStaticText* trace_count_;
+    wxTextCtrl* trace_view_;
 };
 
 }  // namespace qnes

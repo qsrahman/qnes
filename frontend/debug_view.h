@@ -27,12 +27,11 @@ struct DisassembledLine {
 };
 
 /*
- * The text of the debugger pane, with no wxWidgets: where the CPU is and where the PPU's beam is,
- * in the form "PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc CYC:7 PPU:0,21". The flags are N V - D I Z C,
- * upper case when set (bit 4, B, is no flag of the register; U is shown as '-'); CYC is the CPU's cycle
- * count, and PPU is the scanline and dot.
+ * The text of the debugger pane, with no wxWidgets. `format_cpu` is the registers, as
+ * "PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc": the flags are N V - D I Z C, upper case when set
+ * (bit 4, B, is no flag of the register; U is shown as '-').
  */
-inline std::string format_registers(Console& console) {
+inline std::string format_cpu(Console& console) {
     const m6502_registers_t regs = console.cpu().registers();
     static constexpr char letters[] = "NV-DIZC";
     static constexpr unsigned bits[] = {7, 6, 5, 3, 2, 1, 0};  // B (bit 4) is not a flag
@@ -45,13 +44,26 @@ inline std::string format_registers(Console& console) {
         flags[i] = letter == '-' || set ? letter : static_cast<char>(letter + ('a' - 'A'));
     }
     flags[7] = '\0';
-    char line[96];
+    char line[64];
 
-    std::snprintf(line, sizeof line, "PC:%04X A:%02X X:%02X Y:%02X SP:%02X P:%02X %s CYC:%llu PPU:%u,%u",
-                  regs.pc, regs.a, regs.x, regs.y, regs.sp, regs.p, flags,
+    std::snprintf(line, sizeof line, "PC:%04X A:%02X X:%02X Y:%02X SP:%02X P:%02X %s", regs.pc,
+                  regs.a, regs.x, regs.y, regs.sp, regs.p, flags);
+    return line;
+}
+
+/* "CYC:7 PPU:0,21": the cycles run, and the beam's scanline and dot. */
+inline std::string format_position(Console& console) {
+    char line[48];
+
+    std::snprintf(line, sizeof line, "CYC:%llu PPU:%u,%u",
                   static_cast<unsigned long long>(console.cpu_cycles()), console.ppu().scanline(),
                   console.ppu().dot());
     return line;
+}
+
+/* Both, in one line: "PC:8000 A:00 X:00 Y:00 SP:FD P:24 nv-dIzc CYC:7 PPU:0,21". */
+inline std::string format_registers(Console& console) {
+    return format_cpu(console) + " " + format_position(console);
 }
 
 namespace detail {

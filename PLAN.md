@@ -11,7 +11,7 @@ mappers. PAL is step 10. Out of scope until the end: Dendy, Famicom Disk System,
 
 ## Status
 
-Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (447 tests) build with strict warnings
+Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (448 tests) build with strict warnings
 and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM` and `_LOG`,
 `QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
 cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU
@@ -226,6 +226,13 @@ the rest; the numbers stay as they are.
     watchpoint is usually mid-instruction, so the listing from PC is wrong until a Step; the status
     says so (`between_instructions`, which asks the library to set the registers to themselves).
     The registers are shown as of a stop, not live while running.
+    Redesigned (2026-12-25, after the first versions put every control in one column): one
+    Pause/Continue button with Step and Step frame and F8/F10/F11, a CPU box, and Code,
+    Breakpoints and Trace tabs, with a double-click in the listing to toggle a breakpoint and one form
+    and list for breakpoints and watchpoints. Driven in the real window: the double-click, a hit
+    breakpoint, Remove selected, a Write watch on `$2000-$2007` stopping the game, the trace tab.
+    Not driven: F8/F10/F11 (the automation does not send F-keys), Delete in the list, Remove all,
+    Return in the field, a smaller window.
 - **9.7 — Watchpoints, a trace and vsync in the window** (added 2026-12-25; one review each):
   - [x] **9.7.1 — Watchpoints:** An address or range (`$2000-$2007`) and read, write or access, added
     and removed in the pane over `Debugger::add_watchpoint`, kept by the `Frame` like the
