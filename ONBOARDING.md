@@ -66,6 +66,8 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
 | `frontend/audio.h`, `frontend/audio.cpp` | `AudioOutput`: plays the APU's samples through miniaudio; the only file that includes it |
 | `frontend/third_party/` | `miniaudio.h` (v0.11.25, public domain or MIT-0) and `miniaudio-LICENSE.txt` |
+| `frontend/qnes.icns` | The app's icon (a pixel-art game pad on a rounded square), copied into the macOS bundle's Resources and named by `MACOSX_BUNDLE_ICON_FILE`; a generated file, kept in the repository |
+| `tools/make_icon.py` | Draws the icon with Pillow and runs macOS's `iconutil` to write `frontend/qnes.icns`; `--png FILE` writes the 1024 px picture only. Not part of any build |
 | `tools/dump.cpp` | `qnes_dump [--region ntsc|pal] rom.nes frames out.ppm`, the image dump executable (always built) |
 | `tests/nestest.cpp` | The optional nestest runner, its own executable |
 | `tests/blargg.cpp` | The optional runner for blargg's test ROMs, its own executable |

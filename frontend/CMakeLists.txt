@@ -9,6 +9,13 @@ add_executable(qnes MACOSX_BUNDLE main.cpp audio.cpp)
 set_target_properties(qnes PROPERTIES
     MACOSX_BUNDLE_BUNDLE_NAME "qnes"
     MACOSX_BUNDLE_GUI_IDENTIFIER "com.qsrahman.qnes")
+if(APPLE)
+    # The app's icon, made by tools/make_icon.py.
+    set(QNES_ICON ${CMAKE_CURRENT_SOURCE_DIR}/qnes.icns)
+    set_source_files_properties(${QNES_ICON} PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(qnes PRIVATE ${QNES_ICON})
+    set_target_properties(qnes PROPERTIES MACOSX_BUNDLE_ICON_FILE "qnes.icns")
+endif()
 target_compile_options(qnes PRIVATE ${QNES_WARNING_FLAGS})
 # miniaudio is a single third-party header: SYSTEM keeps the strict warnings off it.
 target_include_directories(qnes SYSTEM PRIVATE third_party)
