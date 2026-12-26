@@ -690,7 +690,12 @@ Each sub-step also updates `ONBOARDING.md`.
   model, which runs both reads in full, prints `33 44 55 66 77`. The wiki's PPU registers and
   programmer reference pages say nothing of back-to-back `$2007` reads (no minimum spacing, no
   ignored second read, no buffer corruption), so no rule can be chosen from them: it needs a
-  source on the PPU's read timing (Visual2C02 notes or a forum thread) before anything is changed.
+  source on the PPU's read timing (Visual2C02 notes or a forum thread) before anything is changed. Searched on
+  2026-12-26: the wiki's DMA, PPU registers, PPU scrolling, open bus, APU DMC and tricky-to-emulate
+  pages say only that `$2007` reads on adjacent cycles "may have unexpected behavior"; nothing
+  explains the `$02`/`$32` buffer values or maps CPU-PPU alignments to the four outputs. Unread:
+  Visual2C02 notes, Fiskbit's DMA test thread and the forum thread "SMB title screen woes". Skipped
+  by the user: the model keeps its one fixed alignment, and `double_2007_read` stays "no result".
 - The 2C07's OAM refresh (2026-12-26), from the wiki's PPU registers (OAMDATA, OAMDMA) and PPU OAM
   (Dynamic RAM decay) pages. Stated: the 2C07 refreshes OAM itself from 24 scanlines after NMI (241),
   scanlines 265 to 310, and OAM cannot be written then (so OAM DMA is limited to the start of vblank
