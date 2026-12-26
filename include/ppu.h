@@ -173,6 +173,16 @@ private:
     Layer background_pixel(unsigned x) const;
     Layer sprite_pixel(unsigned x) const;
     void store_pixel(unsigned x, std::uint8_t color);
+    /* The 2C07 refreshes OAM by itself from 24 scanlines after NMI (241), so lines 265 to 310, up to
+     * the pre-render line, and OAM cannot be written then (the wiki's PPU registers, OAMDMA, and PPU
+     * OAM, Dynamic RAM decay). The pages give no dot for the start, so whole lines are used, and
+     * say nothing of rendering being off, which the wiki's "sprite evaluation can never be fully
+     * disabled" on the 2C07 is taken to cover: it applies whatever $2001 holds. A dropped write
+     * does not move OAMADDR, as during the picture. */
+    bool oam_refreshing() const {
+        return region_ == Region::pal && scanline_ >= vblank_line + 24 && scanline_ < pre_render_line_;
+    }
+
     /* Rendering is on and the beam is on a line that fetches (visible or pre-render), so the PPU
      * itself is using v and the OAM. */
     bool rendering_now() const {

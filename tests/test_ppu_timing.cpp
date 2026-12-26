@@ -153,6 +153,61 @@ TEST(a_pal_frame_is_312_lines_with_vblank_70_lines_long) {
     return true;
 }
 
+/* The 2C07 refreshes OAM itself from 24 lines after NMI, lines 265 to 310, and OAM cannot be written
+ * then (the wiki's PPU registers and PPU OAM pages): a $2004 write is dropped and OAMADDR stays, with
+ * rendering off or on, and it is stored again from the pre-render line. */
+void tick_to(Ppu& ppu, unsigned line, unsigned dot) {
+    while (ppu.scanline() != line || ppu.dot() != dot) {
+        ppu.tick();
+    }
+}
+
+TEST(a_pal_ppu_drops_oam_writes_in_lines_265_to_310) {
+    PalRig rig;
+    Ppu& ppu = rig.ppu;
+
+    tick_to(ppu, 264, 340);  // the last dot before the refresh: a write is stored
+    ppu.write_register(3, 0x10);
+    ppu.write_register(4, 0xAA);
+    CHECK(ppu.oam()[0x10] == 0xAA && ppu.oam_addr() == 0x11);
+
+    for (const unsigned line : {265U, 266U, 288U, 310U}) {
+        tick_to(ppu, line, 0);
+        ppu.write_register(3, 0x20);
+        ppu.write_register(4, 0xBB);
+        CHECK(ppu.oam()[0x20] == 0 && ppu.oam_addr() == 0x20);  // dropped, and the address stays
+        tick_to(ppu, line, 340);
+        ppu.write_register(4, 0xBB);
+        CHECK(ppu.oam()[0x20] == 0);
+    }
+    ppu.write_register(1, 0x18);  // rendering on makes no difference (the picture is not drawn here)
+    tick_to(ppu, 300, 100);
+    ppu.write_register(4, 0xCC);
+    CHECK(ppu.oam()[0x20] == 0);
+
+    ppu.write_register(1, 0x00);
+    tick_to(ppu, 311, 5);  // the pre-render line, rendering off: stored again
+    ppu.write_register(3, 0x20);
+    ppu.write_register(4, 0xDD);
+    CHECK(ppu.oam()[0x20] == 0xDD && ppu.oam_addr() == 0x21);
+    return true;
+}
+
+/* An NTSC PPU has no such lines: vblank there ends at line 261, and writes in vblank are stored. */
+TEST(an_ntsc_ppu_stores_oam_writes_through_vblank) {
+    auto mapper = board({0xEA});
+    Ppu ppu(*mapper);
+
+    for (const unsigned line : {241U, 250U, 260U}) {
+        tick_to(ppu, line, 10);
+        ppu.write_register(3, 0x30);
+        ppu.write_register(4, 0x5A);
+        CHECK(ppu.oam()[0x30] == 0x5A && ppu.oam_addr() == 0x31);
+        ppu.poke_oam(0x30, 0);
+    }
+    return true;
+}
+
 /* PAL has no skipped dot: with rendering on, no frame is short and (339,311) is followed by (340,311). */
 TEST(a_pal_frame_has_no_skipped_dot_with_rendering_on) {
     PalRig rig;

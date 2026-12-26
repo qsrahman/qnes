@@ -196,6 +196,11 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   hardware also bumps the address in a glitchy way (not modeled), a read on dots 1-64 returns $FF
   as the secondary OAM is being cleared, and `oam_addr` is 0 on dots 257-320. A read on other dots
   returns the byte at `oam_addr` as usual, where the hardware shows the evaluation (not modeled).
+  On a PAL PPU (the 2C07) a write is also dropped, with `oam_addr` unmoved, in lines 265-310
+  (`Ppu::oam_refreshing`): the PPU refreshes OAM itself from 24 lines after NMI and OAM cannot be written,
+  which is also why PAL's OAM DMA must come early in vblank (the wiki's PPU registers and PPU OAM pages).
+  Whole lines, since the pages give no dot; whatever `$2001` holds; no other effect of the refresh
+  (reads, the evaluation it implies) is modeled, nor is Dendy (no region for it).
 - `$2000` also copies its bits 1-0 into `t` bits 11-10. `$2005` and `$2006` fill `t` (15 bits), `x`
   (`fine_x`, 3 bits) and `v` as the wiki's scrolling page lists: `$2005` first write: `x` = bits
   2-0, `t` 4-0 = bits 7-3; second: `t` 14-12 = bits 2-0, `t` 9-5 = bits 7-3. `$2006` first write:
@@ -1058,6 +1063,8 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `without_rendering_no_frame_is_short` | Five frames, each 89,342 dots, with rendering off |
 | `with_rendering_every_other_frame_is_one_dot_short` | The 89,341 and 89,342 alternation, and (339,261) followed by (0,0) |
 | `a_pal_frame_is_312_lines_with_vblank_70_lines_long` | PAL: 106,392-dot frames, vblank rises at (241,1) and falls at (311,1), 70 lines later; an NTSC `Ppu` still has 262 lines |
+| `a_pal_ppu_drops_oam_writes_in_lines_265_to_310` | PAL: stored on (264,340), dropped on lines 265, 266, 288 and 310 with `oam_addr` unmoved, rendering off or on, stored again on line 311 |
+| `an_ntsc_ppu_stores_oam_writes_through_vblank` | NTSC: stored on lines 241, 250 and 260 |
 | `a_pal_frame_has_no_skipped_dot_with_rendering_on` | PAL with rendering on: four full frames, and (339,311) is followed by (340,311) |
 | `the_skip_sees_a_rendering_switch_three_dots_late` | A switch on or off at dot 337 of the pre-render line is seen by the skip, one at dot 338 is not; one at dot 340 does nothing |
 | `rendering_is_on_with_background_or_sprites` | Mask bits 3 and 4 turn rendering on; the other six bits do not |

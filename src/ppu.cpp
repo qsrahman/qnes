@@ -656,8 +656,9 @@ void Ppu::write_register(unsigned reg, std::uint8_t value) {
         oam_addr_ = value;
         break;
     case port::oam_data:
-        /* While the picture is drawn the PPU is using OAM, and a write changes nothing. */
-        if (!rendering_now()) {
+        /* While the picture is drawn the PPU is using OAM, and a write changes nothing; nor does it
+         * during the 2C07's forced refresh (see oam_refreshing). */
+        if (!rendering_now() && !oam_refreshing()) {
             oam_[oam_addr_++] = value;
         }
         break;

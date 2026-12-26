@@ -11,7 +11,7 @@ mappers. PAL is step 10. Out of scope until the end: Dendy, Famicom Disk System,
 
 ## Status
 
-Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (463 tests) build with strict warnings
+Every step is done (2026-12-25) but 9.7.3 (vsync). `qnes_core` and `qnes_tests` (465 tests) build with strict warnings
 and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM` and `_LOG`,
 `QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
 cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU
@@ -380,7 +380,8 @@ other.
   the top line and the left and right 2 pixels are black (`$0F`) whatever the backdrop, with rendering
   on or off, untouched by greyscale and emphasis, in `Ppu::store_pixel`; sprite 0's hit is unchanged.
   The TV's blank bars of the 288-line picture are not the PPU's and are not modeled. Not done: the
-  2C07's forced OAM refresh from 24 lines after vblank (PPU registers, OAMDATA).
+  2C07's forced OAM refresh was
+  done later (2026-12-26): see Open decisions, "The 2C07's OAM refresh".
 - **10.6 — Loader and frontends:** Split in two, as the pieces are different reviews.
   - [x] **10.6.1 — Loader and state:** `parse_ines` reads the NES 2.0 timing field (byte 12, bits
     0-1: 0 RP2C02, 1 RP2C07, 2 multiple-region, 3 UA6538 "Dendy"; the wiki's NES 2.0 page) into
@@ -667,6 +668,28 @@ Each sub-step also updates `ONBOARDING.md`.
   write on the cycle of a step, what a `$4015` enable does when a sample is already playing
   (nothing here), the 2A07's and the RF Famicom's differences, and the IRQ flag's value at power-on
   (clear). The output has no mixer yet.
+- The 2C07's OAM refresh (2026-12-26), from the wiki's PPU registers (OAMDATA, OAMDMA) and PPU OAM
+  (Dynamic RAM decay) pages. Stated: the 2C07 refreshes OAM itself from 24 scanlines after NMI (241),
+  scanlines 265 to 310, and OAM cannot be written then (so OAM DMA is limited to the start of vblank
+  on PAL); sprite evaluation can never be fully disabled on the 2C07 and always starts 24 lines after
+  vblank. Done: `Ppu::oam_refreshing`: on a PAL PPU a `$2004` write (OAM DMA's too) in lines 265-310
+  is dropped. Chosen, not stated: whole lines (no page gives the dot the refresh starts on); it
+  applies whatever `$2001` holds (the wiki's line is unconditional; the rendering-off remark on the
+  PPU OAM page is about decay on the other lines); a dropped write leaves OAMADDR where it was, as a
+  write during the picture does here. Not modeled: what OAMADDR and an OAMDATA read do during the
+  refresh (the pages are silent; a read still returns the stored byte), the sprite evaluation the
+  wiki implies for those lines (nothing on the overflow flag or sprite 0 is stated), the 6538's and
+  Dendy's behavior (the pages do not say; no Dendy region exists). No test ROM has been run.
+- The 2A07's DMC DMA (2026-12-26, not implemented): the wiki's APU DMC page says the 2A07 fixes the
+  controller and PPU read conflict "by forcing DMA to halt on the first cycle of an instruction,
+  which fetches an instruction opcode", while its DMA page says "The 2A07 fixes these extra read
+  problems, but the mechanism is not yet understood", and that the CPU still reads on the halting
+  cycle (OAM DMA from `$4000` sees the next opcode), joypad reads do not clock the other joypad, and
+  it is not known whether the 2A07 has the aborted-DMA bugs. No stall count for the 2A07 is given.
+  Implementing the APU page's wording would delay every DMC fetch to the next opcode fetch, a timing
+  change of several cycles that the DMA page does not support, so it is not done; the rules of the
+  APU DMC DMA entry above stand for the 2A07 too. Needs a measurement (a PAL test ROM, or a hardware
+  note) before anything is chosen.
 - OAM DMA (step 5.2): the wiki says the DMA is 513 or 514 cycles, 514 when the halt lands on the
   other half of the APU clock, and that this half is random at power-on and is not "odd or even CPU
   cycle". Here a write on an odd CPU cycle number (as `m6502_cycle_info_t::cycle` counts) takes 514.
