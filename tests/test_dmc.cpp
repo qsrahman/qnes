@@ -594,4 +594,58 @@ TEST(the_sample_goes_on_after_an_oam_dma_wherever_it_lands) {
     return true;
 }
 
+/* The same program, run to the OAM DMA: the cycles it holds the CPU, minus the 513 or 514 of an
+ * OAM DMA alone, and whether the sample was fetched in it. */
+bool oam_dma_overhead(unsigned padding, bool odd, unsigned& overhead) {
+    std::vector<std::uint8_t> program = {0xA9, 0x0F, 0x8D, 0x10, 0x40, 0xA9, 0xFF, 0x8D,
+                                         0x13, 0x40, 0xA9, 0x10, 0x8D, 0x15, 0x40};
+
+    program.insert(program.end(), padding, 0xEA);
+    if (odd) {
+        program.insert(program.end(), {0xA5, 0x00});
+    }
+    program.insert(program.end(), {0xA9, 0x02, 0x8D, 0x14, 0x40, 0x4C, 0x00, 0x00});
+    const std::size_t jump = 0x8000 + program.size() - 3;
+
+    program[program.size() - 2] = static_cast<std::uint8_t>(jump & 0xFF);
+    program[program.size() - 1] = static_cast<std::uint8_t>(jump >> 8);
+    auto console = console_with(program);
+    Tick t{};
+
+    do {
+        t = console->tick();
+    } while (!(t.cycle.rw == M6502_BUS_WRITE && t.cycle.addr == 0x4014));
+    const std::uint64_t write_cycle = t.cycle.cycle;
+    const unsigned before = console->bus().apu().dmc().bytes_remaining();
+    unsigned held = 0;
+
+    for (t = console->tick(); t.cycle.held; t = console->tick()) {
+        ++held;
+    }
+    overhead = held - 513 - static_cast<unsigned>(write_cycle % 2);
+    return console->bus().apu().dmc().bytes_remaining() + 1 == before;
+}
+
+/* The wiki's DMC DMA during an OAM DMA (and blargg's sprdma_and_dmc_dma, which measures it): 2
+ * cycles in the middle and at the start, 1 on the OAM DMA's next-to-next-to-last cycle and 3 on its
+ * last. The sweep puts the sample's fetch request on every cycle of the OAM DMA, for both parities. */
+TEST(a_dmc_fetch_costs_an_oam_dma_one_two_or_three_cycles_by_where_it_lands) {
+    unsigned seen[8] = {};
+
+    for (unsigned padding = 100; padding < 900; ++padding) {
+        for (const bool odd : {false, true}) {
+            unsigned overhead = 0;
+
+            if (oam_dma_overhead(padding, odd, overhead)) {
+                CHECK(overhead >= 1 && overhead <= 3);
+                ++seen[overhead];
+            }
+        }
+    }
+    CHECK(seen[2] > 100);
+    CHECK(seen[1] > 0);
+    CHECK(seen[3] > 0);
+    return true;
+}
+
 }  // namespace

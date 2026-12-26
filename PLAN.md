@@ -661,13 +661,36 @@ Each sub-step also updates `ONBOARDING.md`.
   halting read counting as the controller's first clock and the CPU's own read after the DMA as
   the second, which is what makes one extra clock of the well-known bit deletion; the halted
   read at a DMC DMA being repeated for every cycle but the get, where the page lists 1 or 3 extra
-  reads for `$4016` and 3 for `$2007` without the cycles. Not modeled: a DMC DMA arriving during
-  the OAM DMA's last cycles (1 or 3 cycles on the wiki; here the request waits for the next get
-  cycle, which a request cannot make wait past the end), the aborted one-cycle DMAs of an explicit
+  reads for `$4016` and 3 for `$2007` without the cycles. Done later (see the gate run below): a DMC
+  DMA arriving during the OAM DMA's last cycles costs it 1 or 3. Not modeled: the aborted one-cycle DMAs of an explicit
   or implicit stop near a reload, the extra reload on RP2A03H and late G, the effect of a `$4011`
   write on the cycle of a step, what a `$4015` enable does when a sample is already playing
   (nothing here), the 2A07's and the RF Famicom's differences, and the IRQ flag's value at power-on
   (clear). The output has no mixer yet.
+  The external gate was run on 2026-12-26 (blargg's `dmc_dma_during_read4` and `sprdma_and_dmc_dma`,
+  from github.com/christopherpow/nes-test-roms, NTSC, through `qnes_blargg`; not committed): PASSED
+  `dma_2007_write`, `dma_4016_read`, `read_write_2007`; "no result" for `dma_2007_read` and
+  `double_2007_read` (they print their checksum, which blargg's framework does only when it does not
+  match the one compiled in, with no verdict line; see the diagnosis below), and FAILED `sprdma_and_dmc_dma` and its `_512` form (a
+  clock table and "Failed"). Diagnosed (2026-12-26): `sprdma_and_dmc_dma`: blargg's forum thread
+  ("DMA operation in APU", post of Jun 2010) lists the table the ROM expects (rows 00-0F: 527 528
+  527 528 527 526 525 526 525 526 ...) and the rules behind it: a DMC DMA adds 4 cycles normally, 3 on
+  a CPU write, 2 on the `$4014` write or during the OAM DMA, 1 on its next-to-next-to-last cycle and
+  3 on its last (the wiki's DMA page agrees, with 2 for the start cases). The model matched 15 of the
+  16 rows; row 05, a DMC halt on the `$4014` write's own cycle, cost 4 where the thread says 2.
+  Fixed: that halt becomes `with_oam`, and a DMC DMA inside an OAM DMA now runs its halt, dummy and
+  alignment cycles as the OAM DMA's own, going on alone if the OAM DMA ends in them (1 or 3 cycles
+  at its end, rows 204-207). Both sprdma ROMs now print "Passed" (`QNES_BLARGG_DIR` run, 6 of 8
+  ROMs pass). `dma_2007_read` is not a failure: its source lists two valid results
+  that depend on the CPU-PPU alignment at reset (`33 44`, checksum 159A7A8F, or `44 55`, 5E3DF9C4)
+  and the ROM carries only the first checksum; the model prints `44 55` and 5E3DF9C4, the other
+  valid one, so the checksum it prints is the pass. `double_2007_read` does deviate: its source lists
+  four valid second lines (`22 44 55 66 77`, `22 33 44 55 66`, `02 44 55 66 77`, `32 44 55 66 77`,
+  by alignment) for two `$2007` reads in consecutive cycles (an indexed load across a page); the
+  model, which runs both reads in full, prints `33 44 55 66 77`. The wiki's PPU registers and
+  programmer reference pages say nothing of back-to-back `$2007` reads (no minimum spacing, no
+  ignored second read, no buffer corruption), so no rule can be chosen from them: it needs a
+  source on the PPU's read timing (Visual2C02 notes or a forum thread) before anything is changed.
 - The 2C07's OAM refresh (2026-12-26), from the wiki's PPU registers (OAMDATA, OAMDMA) and PPU OAM
   (Dynamic RAM decay) pages. Stated: the 2C07 refreshes OAM itself from 24 scanlines after NMI (241),
   scanlines 265 to 310, and OAM cannot be written then (so OAM DMA is limited to the start of vblank

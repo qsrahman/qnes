@@ -52,6 +52,11 @@ Tick Console::tick() {
          * alignment cycle, the usual "513, or 514 on an odd cycle".
          */
         dma_ = Dma::running;
+        if (dmc_ == DmcDma::halting) {
+            /* The DMC's halt was on this write's cycle, which the CPU does not give up: its halt is
+             * the OAM DMA's own, on the next cycle (blargg's sprdma_and_dmc_dma, T+05: 2 cycles, not 4). */
+            dmc_ = DmcDma::with_oam;
+        }
         dma_step_ = 0;
         dma_cycles_ = 513 + static_cast<unsigned>(tick.cycle.cycle % 2);
     }
@@ -65,12 +70,11 @@ Tick Console::tick() {
 /*
  * Starts the DMC's DMA if the APU wants one and none is under way. The CPU is halted from its next
  * read, so that cycle is the halt cycle, and the wiki says a load halts on a get cycle and a
- * reload on a put cycle: the halt waits for the cycle of the right half. A halt on a write cycle
+ * reload on a put cycle: the halt waits for a cycle of the right half. A halt on a write cycle
  * does not happen, the halt comes on the next read, which can be the other half: this is how a
- * reload takes 3 cycles and not 4. Behind a running OAM DMA, which already holds the CPU, the DMC
- * takes the next get cycle. (A request cannot arrive on the OAM DMA's last cycle and be left
- * waiting: that cycle is a put one, and a reload comes on an odd cycle, so after a get one. The
- * timer of the output unit starts at an odd tick and every period is even.)
+ * reload takes 3 cycles and not 4. With an OAM DMA running, which already holds the CPU, the DMC's
+ * halt, dummy and alignment cycles are cycles of the OAM DMA too (it goes on through them), and
+ * only the fetch takes a get cycle from it (the wiki's DMA page, DMC DMA during OAM DMA).
  */
 void Console::start_dmc_dma() {
     const Dmc::Dma request = bus_.apu().dmc().dma_request();
@@ -78,12 +82,8 @@ void Console::start_dmc_dma() {
     if (dmc_ != DmcDma::idle || request == Dmc::Dma::none) {
         return;
     }
-    if (dma_ == Dma::running) {
-        dmc_ = DmcDma::with_oam;
-        return;
-    }
     if (next_is_get() == (request == Dmc::Dma::load)) {
-        dmc_ = DmcDma::halting;
+        dmc_ = dma_ == Dma::running ? DmcDma::with_oam : DmcDma::halting;
         dmc_step_ = 0;
     }
 }
@@ -97,9 +97,19 @@ void Console::dmc_fetch() {
 void Console::held_cycle(std::uint16_t address, Access kind) {
     if (dmc_ == DmcDma::halting) {
         dmc_cycle(address, kind);
-    } else if (dmc_ == DmcDma::with_oam && next_is_get()) {
-        dmc_fetch();  // the OAM DMA waits a cycle, and then for its own get cycle
-        dmc_ = DmcDma::finished;
+    } else if (dmc_ == DmcDma::with_oam) {
+        if (dmc_step_ >= 2 && next_is_get()) {
+            dmc_fetch();  // the OAM DMA loses this get cycle, and waits a cycle for its next one
+            dmc_ = DmcDma::finished;
+            return;
+        }
+        ++dmc_step_;
+        dma_cycle();
+        if (dma_ != Dma::running) {
+            /* The OAM DMA ended inside the DMC's halt, dummy or alignment cycles: the rest of the
+             * DMC's is on its own (the wiki's last two OAM cycles: 1 cycle more, or 3). */
+            dmc_ = DmcDma::halting;
+        }
     } else {
         dma_cycle();
     }

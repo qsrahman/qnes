@@ -181,8 +181,8 @@ private:
     unsigned dot_fifths_per_cycle_ = 15;
     unsigned dot_fifths_left_ = 0;
 
-    /* The DMC's DMA: waiting to be started, holding the CPU, queued behind a running OAM DMA, or
-     * done and waiting for the CPU to be let go. */
+    /* The DMC's DMA: holding the CPU, running its halt, dummy and alignment cycles inside a running
+     * OAM DMA (`with_oam`), or done and waiting for the CPU to be let go. */
     enum class DmcDma { idle, halting, with_oam, finished };
 
     Dma dma_ = Dma::idle;

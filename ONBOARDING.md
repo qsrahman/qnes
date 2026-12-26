@@ -403,9 +403,12 @@ for a reload that was not delayed: a halt that lands on a write cycle does not h
 next read, which is on the other half. In the halt, dummy and alignment cycles the halted CPU
 repeats its read through `CpuBus`, with the side effects of a register read (the `$2007` address
 steps); a controller port is read only on the first of them, as it clocks once for a set of reads.
-Behind a running OAM DMA a DMC request waits for the next get cycle, which it takes: the OAM DMA
-does not advance in it, and its next read, which belongs on a get cycle, waits for the next one,
-so a fetch costs it 2 cycles.
+With an OAM DMA running (or starting on the same cycle: `CycleBus::write` turns a DMC halt that
+sits on the `$4014` write into the same state) the DMC DMA is `DmcDma::with_oam`: its halt, dummy and
+alignment cycles are cycles of the OAM DMA, which goes on through them, and the get takes a get
+cycle from it, so a fetch costs the OAM DMA 2 cycles. If the OAM DMA ends inside those first cycles
+the DMC DMA goes on alone as a halt, which makes it cost 1 or 3 at the very end (the wiki's last two
+OAM cycles).
 
 OAM DMA: `CycleBus::write` notes a write to `$4014` (`CpuBus` itself ignores it) with the page.
 `tick`, once the write's cycle is over, lowers RDY (at the start of the next `tick`, from the state),
@@ -1001,6 +1004,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_fetched_byte_comes_from_the_sample_address_and_the_reader_steps` | The count and the address after the first fetch |
 | `the_halted_cpu_repeats_a_ppu_data_read_and_each_repeat_moves_the_address` | A stretch that begins on a `$2007` read moves v by its length |
 | `a_dmc_fetch_during_an_oam_dma_costs_it_two_cycles` | The OAM DMA is 513/514 plus 2 per fetch, and the fetch is on a get (even) cycle |
+| `a_dmc_fetch_costs_an_oam_dma_one_two_or_three_cycles_by_where_it_lands` | A sweep of the fetch request over the whole OAM DMA, both parities: 1, 2 or 3 cycles, all three seen |
 | `the_fetched_bytes_are_the_ones_at_the_sample_address` | The buffer holds the PRG byte at `$C001` after the second fetch |
 | `a_dma_on_a_controller_read_clocks_it_twice` | The halt's read and the CPU's own: 6 zeros left of 8 |
 | `the_sample_goes_on_after_an_oam_dma_wherever_it_lands` | 180 placements of the OAM DMA among the fetch requests |
