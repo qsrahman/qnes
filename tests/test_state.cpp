@@ -326,7 +326,7 @@ std::unique_ptr<Console> elsewhere() {
 }
 
 void tick_until_held(Console& console) {
-    for (unsigned guard = 0; guard < 1000000 && !console.cpu().snapshot().held; ++guard) {
+    for (unsigned guard = 0; guard < 1000000 && !console.cpu().snapshot().rdy_held; ++guard) {
         (void)console.tick();
     }
 }
@@ -361,11 +361,11 @@ TEST(a_state_saved_during_dma_resumes_exactly) {
         first.run_frame();
     }
     tick_until_held(first);
-    CHECK(first.cpu().snapshot().held);
+    CHECK(first.cpu().snapshot().rdy_held);
     for (unsigned i = 0; i < 100; ++i) {  // an OAM DMA is still going after 100 cycles
         (void)first.tick();
     }
-    CHECK(first.cpu().snapshot().held);
+    CHECK(first.cpu().snapshot().rdy_held);
     const std::vector<std::uint8_t> saved = first.save_state();
     auto second = elsewhere();
 
@@ -387,7 +387,7 @@ TEST(a_state_saved_during_a_dmc_fetch_resumes_exactly) {
             (void)first.tick();
         }
         tick_until_held(first);
-        CHECK(first.cpu().snapshot().held);
+        CHECK(first.cpu().snapshot().rdy_held);
         for (unsigned i = 0; i < extra; ++i) {
             (void)first.tick();
         }
