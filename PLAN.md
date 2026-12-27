@@ -503,16 +503,19 @@ Each sub-step also updates `ONBOARDING.md`.
   window ends at the pre-render line. Do it with a test ROM (blargg `ppu_vbl_nmi` or the power-up
   tests), with the power-on values the wiki calls random (the vblank flag starts clear here).
   Cross-check against the transistor-level netlist of metalnes (2026-12-27; same provenance and
-  limits as the note under the odd-frame decision above): only `$2001` was tried. After the reset
-  its harness gives (res held high for 192 half-clock steps, then low), `$2001` writes in the first
-  frame's vblank had no effect on the mask bits: at (241,~25) `$1E`, at (249,~339) `$08`, at
-  (258,~312) `$10`; a write of `$18` at (5,~285) of the next frame did. So the window ends between
-  (258,312) of the first frame and (5,285) of the second; the ~29,658 cycles of the wiki are 88,974
-  dots, (260,314) counting from the first frame's (0,0), which is inside that range. The netlist
-  does not say more: the lines 259-261 and the dots around the end were not tried, nor `$2000`,
-  `$2005` and `$2006`, nor the window after a reset button press (the harness only has the power-on
-  reset). A sweep of a `$2001` write across 259-261 of the first frame, on the same harness as the
-  odd-frame one, would pin the end to a dot.
+  limits as the note under the odd-frame decision above): only `$2001` was tried. Counting from the
+  PPU's (0,0) after the reset (its harness holds `res` high for 192 half-clock steps, then low),
+  `$2001` writes in the first frame's vblank had no effect on the mask bits: at (241,~25) `$1E`, at
+  (249,~339) `$08`, at (258,~312) `$10`; a write of `$18` at (5,~285) of the next frame did. A sweep
+  of one write at 1-cycle steps over 121 runs found the end: a write latched at (260,338) is
+  ignored, one latched at (261,0) takes effect 3 half-clock steps later, at (261,1), and one latched
+  at (261,3) takes effect at its own latch, as usual. So the window ends at dot 1 of the pre-render
+  line (where the vblank flag clears; a write already in progress is not lost, its strobe is still
+  on when the window releases), 261 * 341 + 1 = 89,022 dots or 29,674 CPU cycles after the PPU's
+  (0,0). The wiki's "about 29,658" is 16 cycles less; unexplained (where the CPU's reset sequence
+  starts relative to the PPU's (0,0), or the figure is approximate). Not traced: `$2000`, `$2005`
+  and `$2006` (likely the same), and the window after a reset button press (the harness has only
+  the power-on reset).
 - The NMI pin's delay after the flag (step 3.3): the wiki says a status read on the dot before the
   flag rises, or on the same dot or the one after, keeps the NMI from firing, and one two or more
   dots after does not, without dot numbers or the CPU's alignment. It is modeled as a pin that rises
