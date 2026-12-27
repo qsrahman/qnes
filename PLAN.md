@@ -483,7 +483,8 @@ Each sub-step also updates `ONBOARDING.md`.
   (see the unmodeled list below), as the ROM does not show that it lags. Not shown by it: whether
   sprites alone (bit 4) enable the skip as the background does (both do here), and which frame is
   odd at power-on, which stays provisional. Across 600 frames of the 35 ROMs that load, frames and
-  audio are identical with and without the lag.
+  audio are identical with and without the lag. After a reset button press the netlist restarts its
+  beam at (0,0) (see the write-ignore decision below); `Ppu::reset` keeps the beam.
   Cross-check against the transistor-level netlist of metalnes (2026-12-27; MIT, but its
   Visual2C02/2A03 data has terms not seen, so nothing was copied; run headless in a scratch folder
   outside the repository, with small test ROMs sweeping a `$2001` write across (261,339)): the
@@ -531,8 +532,17 @@ Each sub-step also updates `ONBOARDING.md`.
   window: three writes in it, three after it and one swept across the release all pulse the write
   trigger, take the PPU's /WR low 31 half-clock steps after the latch and step `v` at its end 8
   steps later, the same before and after (261,1). Not traced: the toggle's power-on value in
-  hardware (0 in the netlist, which is not evidence; `v` also starts at 0 there), and the window
-  after a reset button press (the harness has only the power-on reset).
+  hardware (0 in the netlist, which is not evidence; `v` also starts at 0 there). The reset button
+  (the netlist's `res` pulled high for 192 half-clock steps and let go, pressed mid-frame and in
+  vblank): the window starts over at the release and ends at (261,1) of the first frame after it,
+  89,002 dots later, the same as at power-on; writes to `$2005` and `$2006` in it were ignored and
+  left the toggle alone. The press also cleared the mask bits (`$2001`), the NMI enable (`$2000`
+  bit 7) and the write toggle, as `Ppu::reset` does, but it also put the beam at (0,0) at the
+  release (the next vblank came 654,720 steps, 240 lines, later), which `Ppu::reset` does not (it
+  leaves the beam as it is). A vblank flag that was set stayed set through the press and fell at
+  (0,73), unexplained. Not checked: that the beam reset is real-hardware behavior and not only the
+  Visual2C02 model's (the wiki's reset table is the check), the odd-frame state and `v`, `t` and
+  the palette across a press.
 - The NMI pin's delay after the flag (step 3.3): the wiki says a status read on the dot before the
   flag rises, or on the same dot or the one after, keeps the NMI from firing, and one two or more
   dots after does not, without dot numbers or the CPU's alignment. It is modeled as a pin that rises
