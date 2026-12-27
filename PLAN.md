@@ -513,9 +513,13 @@ Each sub-step also updates `ONBOARDING.md`.
   line (where the vblank flag clears; a write already in progress is not lost, its strobe is still
   on when the window releases), 261 * 341 + 1 = 89,022 dots or 29,674 CPU cycles after the PPU's
   (0,0). The wiki's "about 29,658" is 16 cycles less; unexplained (where the CPU's reset sequence
-  starts relative to the PPU's (0,0), or the figure is approximate). Not traced: `$2000`, `$2005`
-  and `$2006` (likely the same), and the window after a reset button press (the harness has only
-  the power-on reset).
+  starts relative to the PPU's (0,0), or the figure is approximate). The same sweep with `$2000`
+  (`$03`), `$2005` (`$F8`) and `$2006` (`$3F`) gave the same result, run for run: ignored when
+  latched at (260,338), the bits of `t` set at (261,1) for a write latched at (261,0), and at the
+  write's own latch from (261,3) on. So the four registers share one release, at (261,1). Not
+  traced: whether an ignored write still flips the write toggle (`w`; it matters for two `$2006`
+  writes right after power-on), `$2007`, and the window after a reset button press (the harness
+  has only the power-on reset).
 - The NMI pin's delay after the flag (step 3.3): the wiki says a status read on the dot before the
   flag rises, or on the same dot or the one after, keeps the NMI from firing, and one two or more
   dots after does not, without dot numbers or the CPU's alignment. It is modeled as a pin that rises
