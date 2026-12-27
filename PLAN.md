@@ -521,10 +521,15 @@ Each sub-step also updates `ONBOARDING.md`.
   `$2002` read and one more `$2006` write in the window, the netlist's toggle (`hvtog`, 0 from
   power-on there) never moved and every write was taken as a first write (`$2005` horizontal,
   `$2006` high byte); after the window the same ROM flips it at the end of each write. So the
-  second of two `$2006` writes right after power-on is lost with the first. Not traced: a write
-  straddling the release, the toggle's power-on value in hardware (0 in the netlist, which is not
-  evidence), `$2007`, and the window after a reset button press (the harness has only the power-on
-  reset).
+  second of two `$2006` writes right after power-on is lost with the first. A write whose strobe
+  (12 half-clock steps from the data latch, half a CPU cycle) is still on at the release counts in
+  full: the one latched at (261,0) is taken at (261,1) as a first write and flips the toggle at the
+  strobe's end, and a following write 4 cycles later is the second (`$2006` high then low, `$2005`
+  horizontal then vertical); one whose strobe ended before the release (latched at (260,338)) is
+  ignored and does not flip it, so a write after it is the first. In whole CPU cycles that is one
+  case, the write whose cycle starts at (260,340) and latches at (261,0). Not traced: the toggle's
+  power-on value in hardware (0 in the netlist, which is not evidence), `$2007`, and the window
+  after a reset button press (the harness has only the power-on reset).
 - The NMI pin's delay after the flag (step 3.3): the wiki says a status read on the dot before the
   flag rises, or on the same dot or the one after, keeps the NMI from firing, and one two or more
   dots after does not, without dot numbers or the CPU's alignment. It is modeled as a pin that rises
