@@ -235,11 +235,11 @@ void state_cpu(StateIo& io, m6502_snapshot_t& s) {
     io.value(s.regs.pc);
     io.value(s.regs.p);
     io.value(s.cycles);
-    io.value(s.addr);
-    io.value(s.base);
+    io.value(s.work_addr);
+    io.value(s.unindexed_addr);
     io.value(s.opcode);
     io.value(s.step);
-    io.value(s.data);
+    io.value(s.carried_data);
     for (bool* flag : {&s.jammed, &s.index_fixed, &s.store_unmasked, &s.rdy_held, &s.so_edge_pending, &s.so_edge_blocked,
                        &s.interrupt_entry, &s.irq_last_poll, &s.irq_prev_poll, &s.nmi_last_poll, &s.nmi_prev_poll,
                        &s.reset_pending, &s.irq, &s.nmi, &s.nmi_latched, &s.rdy, &s.so}) {
