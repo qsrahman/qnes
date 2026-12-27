@@ -484,15 +484,54 @@ Each sub-step also updates `ONBOARDING.md`.
   sprites alone (bit 4) enable the skip as the background does (both do here), and which frame is
   odd at power-on, which stays provisional. Across 600 frames of the 35 ROMs that load, frames and
   audio are identical with and without the lag.
+  Cross-check against the transistor-level netlist of metalnes (2026-12-27; MIT, but its
+  Visual2C02/2A03 data has terms not seen, so nothing was copied; run headless in a scratch folder
+  outside the repository, with small test ROMs sweeping a `$2001` write across (261,339)): the
+  skip is decided by whether the rendering signal is high at (261,339). That signal follows a
+  `$2001` write 3 dots after the write cycle starts (the mask bits themselves 1.5 dots after it,
+  at the cycle's second half). An enabling write whose data is latched at dot 337 or earlier gets
+  the skip and one latched at 338 or later does not; a disabling write latched at 336 or earlier
+  loses it and one at 337 or later keeps it. With the latch 1.5 dots into the cycle that is a
+  write starting 3 or more dots before dot 339: the lag of 3 agrees. The odd frames of the
+  netlist are those ending at vblank 1, 3, 5, ... as here (seen at 3, 5 and 7; the first could not
+  be tried, as the write-ignore window below blocks `$2001` in it), so the choice above agrees too.
+  Limits: one CPU/PPU alignment (the netlist's), and qnes's own boundary was only read to about a
+  dot, as the beam position after a skipped dot is off by one in the probe. Whether the rest of
+  rendering follows the write at once, as here, or at the 3 dots, was not traced.
 - The PPU ignores writes to `$2000`, `$2001`, `$2005` and `$2006` for about 29,658 CPU cycles after
   power-on or reset. Not done in step 3.2: the wiki gives the cycle count, not a dot, and says the
   window ends at the pre-render line. Do it with a test ROM (blargg `ppu_vbl_nmi` or the power-up
   tests), with the power-on values the wiki calls random (the vblank flag starts clear here).
+  Cross-check against the transistor-level netlist of metalnes (2026-12-27; same provenance and
+  limits as the note under the odd-frame decision above): only `$2001` was tried. After the reset
+  its harness gives (res held high for 192 half-clock steps, then low), `$2001` writes in the first
+  frame's vblank had no effect on the mask bits: at (241,~25) `$1E`, at (249,~339) `$08`, at
+  (258,~312) `$10`; a write of `$18` at (5,~285) of the next frame did. So the window ends between
+  (258,312) of the first frame and (5,285) of the second; the ~29,658 cycles of the wiki are 88,974
+  dots, (260,314) counting from the first frame's (0,0), which is inside that range. The netlist
+  does not say more: the lines 259-261 and the dots around the end were not tried, nor `$2000`,
+  `$2005` and `$2006`, nor the window after a reset button press (the harness only has the power-on
+  reset). A sweep of a `$2001` write across 259-261 of the first frame, on the same harness as the
+  odd-frame one, would pin the end to a dot.
 - The NMI pin's delay after the flag (step 3.3): the wiki says a status read on the dot before the
   flag rises, or on the same dot or the one after, keeps the NMI from firing, and one two or more
   dots after does not, without dot numbers or the CPU's alignment. It is modeled as a pin that rises
   2 dots after the flag (`Ppu::nmi_rise_delay`), so reads at (241,0), (241,1) and (241,2) cancel it.
   `ppu_vbl_nmi` 02, 03, 04, 06, 07 and 08 agree with it (06 is the one that pins the 2 dots).
+  Cross-check against the transistor-level netlist of metalnes (2026-12-27; same provenance and
+  limits as the note under the odd-frame decision above): the PPU's /INT pin falls in the same dot
+  as the flag rises, so the 2 dots are not a pin delay but the window in which a `$2002` read
+  takes the pin back up before the CPU has latched the edge. Test ROMs that poll `$2002` in a loop
+  and enable NMI, with the loop's phase swept over 20 cases, gave (offsets in dots from the flag's
+  dot (241,1), taken where the read's data is latched; the data flips from `00` to `80` between
+  -1 and 0 in the netlist and in qnes alike): a read at -4 to -2 does not stop the NMI; at -1
+  (reads `00`) and at 0 (reads `80`) it does; at +1 (reads `80`) it does not (one sample) and
+  from +2 to +4 it does not. qnes, given the same ROMs, cancels at -1, 0 and +1 and not at -2 or
+  +2 and later. So the one dot where they differ is +1: the netlist's window is 2 dots wide, qnes's
+  3. The wiki's "or one later" supports qnes. Not settled: the netlist has a single CPU/PPU
+  alignment and its pin is low for only 1-2 dots at +1, so the edge the CPU latches there depends
+  on where its sample falls; the alignment is itself open (first decision above). Not changed
+  (`ppu_vbl_nmi` 06 pins the 2 dots, and it passes); a ROM that sweeps the alignment would tell.
 - Left unmodeled in step 4.2, all stated on the wiki (PPU_scrolling, PPU_registers): v takes `t`
   1-1.5 dots after the second `$2006` write (here at once); a `$2001` write turns rendering on or off
   3-4 dots later (here at once); a `$2000` write on dots 257-258 with vertical or four-screen
