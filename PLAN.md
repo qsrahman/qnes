@@ -527,8 +527,11 @@ Each sub-step also updates `ONBOARDING.md`.
   strobe's end, and a following write 4 cycles later is the second (`$2006` high then low, `$2005`
   horizontal then vertical); one whose strobe ended before the release (latched at (260,338)) is
   ignored and does not flip it, so a write after it is the first. In whole CPU cycles that is one
-  case, the write whose cycle starts at (260,340) and latches at (261,0). Not traced: the toggle's
-  power-on value in hardware (0 in the netlist, which is not evidence), `$2007`, and the window
+  case, the write whose cycle starts at (260,340) and latches at (261,0). `$2007` is not in the
+  window: three writes in it, three after it and one swept across the release all pulse the write
+  trigger, take the PPU's /WR low 31 half-clock steps after the latch and step `v` at its end 8
+  steps later, the same before and after (261,1). Not traced: the toggle's power-on value in
+  hardware (0 in the netlist, which is not evidence; `v` also starts at 0 there), and the window
   after a reset button press (the harness has only the power-on reset).
 - The NMI pin's delay after the flag (step 3.3): the wiki says a status read on the dot before the
   flag rises, or on the same dot or the one after, keeps the NMI from firing, and one two or more
