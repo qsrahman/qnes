@@ -706,6 +706,11 @@ void Ppu::reset() {
     nmi_line_ = false;
     nmi_delay_ = 0;
     vblank_suppressed_ = false;
+    /* The netlist's reset puts the beam at (0,0) (PLAN.md, Open decisions). It clears a set vblank
+     * flag at (0,73), for a reason not found; here it goes with the beam, 73 dots early. */
+    vblank_ = false;
+    scanline_ = 0;
+    dot_ = 0;
     write_ignore_ = window_dots();
 }
 

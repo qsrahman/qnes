@@ -203,7 +203,7 @@ TEST(a_status_read_after_the_flag_has_fallen_changes_nothing_else) {
     return true;
 }
 
-TEST(reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam) {
+TEST(reset_clears_control_mask_toggle_and_flag_and_puts_the_beam_at_the_origin) {
     Ppu ppu = at(241, 1);
 
     ppu.write_register(0, 0x80);
@@ -211,7 +211,9 @@ TEST(reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam) {
     ppu.write_register(5, 0x00);
     ppu.reset();
     CHECK(ppu.ctrl() == 0 && ppu.mask() == 0 && !ppu.write_toggle());
-    CHECK(ppu.vblank() && ppu.scanline() == 241 && ppu.dot() == 1);
+    CHECK(!ppu.vblank() && ppu.scanline() == 0 && ppu.dot() == 0);
+    ppu.tick();
+    CHECK(ppu.scanline() == 0 && ppu.dot() == 1);
     return true;
 }
 
@@ -351,7 +353,7 @@ TEST(reset_drops_the_pin) {
     ppu.write_register(0, 0x80);
     CHECK(ppu.nmi_line());
     ppu.reset();
-    CHECK(!ppu.nmi_line() && ppu.vblank());
+    CHECK(!ppu.nmi_line() && !ppu.vblank());
     return true;
 }
 

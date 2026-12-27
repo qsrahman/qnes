@@ -284,8 +284,8 @@ With rendering on, on each visible line:
   relative wording turned into a delay, which blargg's `ppu_vbl_nmi` 06 agrees with (see `PLAN.md`).
   `Console` hands the pin to the CPU's NMI line after each dot, and the CPU's poll at the end of
   the same cycle sees it; the CPU library does the edge detection.
-- `reset` (the button) clears `$2000`, `$2001`, the toggle and the pin, and starts the write-ignore window again. The flag, the beam, `t`, `v`,
-  `x` and the memories stay (the wiki's power-up page is unclear about whether the reset signal
+- `reset` (the button) clears `$2000`, `$2001`, the toggle and the pin, and starts the write-ignore window again and puts the beam at (0,0) (the netlist does; no
+  other evidence yet). It clears the vblank flag (the netlist does at (0,73); here at once). `t`, `v`, `x` and the memories stay (the wiki's power-up page is unclear about whether the reset signal
   clears `t` and `x`; PLAN.md, Open decisions).
 - The background (`render_dot`, called from `tick` for each dot of a visible or the pre-render line):
   when `$2001` bit 3 or 4 is set, tiles are fetched in 8-dot groups on dots 1-256 and 321-336,
@@ -1087,14 +1087,14 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_status_read_clears_the_write_toggle_and_the_others_do_not` | `$2005`/`$2006` flip the toggle; `$2000`, `$2001`, `$2003` and other reads do not; `$2002` clears it |
 | `the_vblank_race` | A read at (241,0) returns it clear and the flag never rises; at (241,1)-(241,3) it returns it set and clears it; from (240,340) nothing special |
 | `a_status_read_after_the_flag_has_fallen_changes_nothing_else` | A read on the pre-render line, with the flag clear, returns bit 7 clear |
-| `reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam` | What `reset` touches |
+| `reset_clears_control_mask_toggle_and_flag_and_puts_the_beam_at_the_origin` | What `reset` touches: the flag clears and the beam goes to (0,0) and runs on |
 | `the_nmi_line_rises_two_dots_after_the_flag_and_falls_with_it` | The pin down until dot 3 of line 241, up through vblank, down at the pre-render clear |
 | `without_the_enable_bit_the_pin_stays_down` | Two frames with `$2000` bit 7 clear |
 | `a_status_read_in_the_first_three_dots_cancels_the_nmi` | Reads at (241,0), (241,1) and (241,2) keep the pin down for good; at (241,3) it is up and a read drops it |
 | `enabling_nmi_during_vblank_raises_the_pin_at_once` | The write that sets bit 7 raises it, clearing drops it, a new enable is a new edge, and a cleared flag keeps it down |
 | `disabling_before_the_pin_rises_cancels_it` | Clearing bit 7 in the two dots before the pin |
 | `a_write_that_keeps_nmi_enabled_does_not_raise_the_pin_early` | A modeled corner: a write with bit 7 still set in the delay window does not hurry the pin |
-| `reset_drops_the_pin` | `reset` takes the pin down with the flag still up |
+| `reset_drops_the_pin` | `reset` takes the pin down, and with the flag cleared it stays down |
 | `writes_to_the_four_registers_are_ignored_until_the_window_ends` | Writes at 88,999 dots change nothing but the latch; at 89,000 they count |
 | `an_ignored_write_does_not_flip_the_toggle` | A `$2006` and a `$2005` write in the window leave the toggle clear; the next `$2006` pair is first then second |
 | `the_window_does_not_cover_the_other_ports` | `$2003`, `$2004` and `$2007` writes count in the window |

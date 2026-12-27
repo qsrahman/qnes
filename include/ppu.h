@@ -72,8 +72,8 @@ public:
     void write_register(unsigned reg, std::uint8_t value);
 
     /* What the reset button does: clears $2000, $2001, the write toggle and the NMI pin, and starts
-     * the write-ignore window again. The vblank flag, the beam, the address registers and the
-     * memories are left as they are. */
+     * the write-ignore window again, and puts the beam at line 0, dot 0 with the vblank flag clear. The
+     * address registers and the memories are left as they are. */
     void reset();
 
     unsigned scanline() const { return scanline_; }
