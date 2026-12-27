@@ -13,8 +13,12 @@ using qnes::Console;
 std::unique_ptr<Console> console_with(const std::vector<std::uint8_t>& program,
                                       const std::vector<std::uint8_t>& nmi_handler = {}) {
     auto nrom = board(program, nmi_handler);
+    auto console = nrom ? std::make_unique<Console>(std::move(nrom)) : nullptr;
 
-    return nrom ? std::make_unique<Console>(std::move(nrom)) : nullptr;
+    if (console) {
+        console->ppu().end_write_ignore();  // programs here write the PPU's registers at once
+    }
+    return console;
 }
 
 /* A console, and the PPU and APU in it, are NTSC unless built with a region. */
@@ -53,8 +57,12 @@ TEST(every_cpu_cycle_brings_three_dots) {
 std::unique_ptr<Console> pal_console_with(const std::vector<std::uint8_t>& program,
                                           const std::vector<std::uint8_t>& nmi_handler = {}) {
     auto nrom = board(program, nmi_handler);
+    auto console = nrom ? std::make_unique<Console>(std::move(nrom), qnes::Region::pal) : nullptr;
 
-    return nrom ? std::make_unique<Console>(std::move(nrom), qnes::Region::pal) : nullptr;
+    if (console) {
+        console->ppu().end_write_ignore();
+    }
+    return console;
 }
 
 /* PAL: 3.2 dots a cycle, so 16 dots in every 5 cycles, as three, three, three, three and four. */
@@ -192,6 +200,7 @@ TEST(a_program_drives_the_ppu_registers) {
                                  0x4C, 0x05, 0x80});  // 8008 JMP $8005, polling the status
     CHECK(console != nullptr);
     console->reset();
+    console->ppu().end_write_ignore();
     (void)console->step_instruction();  // the reset
     (void)console->step_instruction();  // LDA #$18
     CHECK(!console->ppu().rendering_enabled());
@@ -212,6 +221,7 @@ TEST(a_program_drives_the_ppu_registers) {
 
     /* A reset through the console clears the mask again. */
     console->reset();
+    console->ppu().end_write_ignore();
     CHECK(console->ppu().mask() == 0);
     return true;
 }
@@ -254,6 +264,7 @@ TEST(the_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give) {
 
     CHECK(console != nullptr);
     console->reset();
+    console->ppu().end_write_ignore();
     console->bus().write(0x2000, 0x80, qnes::Access::data);
     run_to(*console, 27390, nmis);
     CHECK(nmis.completed.empty() && !console->ppu().nmi_line());
@@ -278,6 +289,7 @@ TEST(a_pin_raised_in_a_cycle_is_seen_by_that_cycles_poll) {
 
     CHECK(console != nullptr);
     console->reset();
+    console->ppu().end_write_ignore();
     console->bus().write(0x2000, 0x80, qnes::Access::data);
     run_to(*console, 27395, nmis);
     CHECK(nmis.completed.empty() && console->ppu().nmi_line());  // the pin rose in cycle 27,395
@@ -304,6 +316,7 @@ TEST(one_nmi_per_vblank) {
 
     CHECK(console != nullptr);
     console->reset();
+    console->ppu().end_write_ignore();
     console->bus().write(0x2000, 0x80, qnes::Access::data);
     run_to(*console, 3 * cycles_per_frame, nmis);
     CHECK(nmis.completed.size() == 3);
@@ -321,6 +334,7 @@ TEST(a_status_read_at_241_1_keeps_the_nmi_from_firing) {
 
     CHECK(console != nullptr);
     console->reset();
+    console->ppu().end_write_ignore();
     console->bus().write(0x2000, 0x80, qnes::Access::data);
     run_to(*console, 27394, nmis);  // 82,182 dots: the beam is at (241,1)
     CHECK(console->ppu().scanline() == 241 && console->ppu().dot() == 1);
@@ -341,6 +355,7 @@ TEST(a_status_read_at_241_4_is_too_late) {
 
     CHECK(console != nullptr);
     console->reset();
+    console->ppu().end_write_ignore();
     console->bus().write(0x2000, 0x80, qnes::Access::data);
     run_to(*console, 27395, nmis);  // 82,185 dots: (241,4)
     CHECK(console->ppu().scanline() == 241 && console->ppu().dot() == 4);
@@ -357,6 +372,7 @@ TEST(enabling_nmi_in_vblank_gives_an_immediate_nmi) {
 
     CHECK(console != nullptr);
     console->reset();
+    console->ppu().end_write_ignore();
     run_to(*console, 27500, nmis);
     CHECK(console->ppu().vblank() && nmis.completed.empty());
     /* Enabled after cycle 27,500, the first of a NOP (even cycles start them), so the pin is seen
@@ -390,6 +406,7 @@ TEST(the_pal_nmi_enters_the_handler_at_the_cycle_the_pin_and_the_polling_give) {
 
     CHECK(console != nullptr);
     console->reset();
+    console->ppu().end_write_ignore();
     console->bus().write(0x2000, 0x80, qnes::Access::data);
     run_to(*console, 25680, nmis);
     CHECK(nmis.completed.empty() && !console->ppu().nmi_line());

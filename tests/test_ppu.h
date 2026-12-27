@@ -45,6 +45,7 @@ inline Trace run(qnes::Ppu& ppu, std::uint64_t dots) {
 inline qnes::Ppu at(unsigned scanline, unsigned dot) {
     qnes::Ppu ppu;
 
+    ppu.end_write_ignore();
     for (unsigned i = 0; i < scanline * qnes::Ppu::dots_per_line + dot; ++i) {
         ppu.tick();
     }

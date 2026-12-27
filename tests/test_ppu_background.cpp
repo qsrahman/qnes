@@ -54,6 +54,7 @@ struct Scene {
         cart.mirroring = mode;
         nrom = qnes::Nrom::create(std::move(cart));
         ppu = std::make_unique<Ppu>(*nrom);
+        ppu->end_write_ignore();
         store(0x0000, pattern.data(), pattern.size());
         store(0x2000, page[0].data(), 1024);
         store(mode == Mirroring::vertical ? 0x2400 : 0x2800, page[1].data(), 1024);
@@ -244,6 +245,7 @@ void start_with(Ppu& ppu, std::uint8_t ctrl, std::uint8_t scroll_x, std::uint8_t
  * The line starts at tile 2, the two before it having been fetched on the line before. */
 TEST(v_steps_at_the_dots_the_wiki_gives) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     start_with(ppu, 0x00, 0, 0);
     CHECK(ppu.v() == 0);
@@ -271,6 +273,7 @@ TEST(v_steps_at_the_dots_the_wiki_gives) {
 /* Y: fine Y 0-7, then coarse Y; row 29 wraps to 0 and switches the table, row 31 wraps without. */
 TEST(y_wraps_at_row_29_with_a_table_switch_and_at_31_without) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     /* Y scroll 239: fine Y 7 of row 29, so v = t has 0x73A0 in its vertical bits. */
     ppu.write_register(5, 0);
@@ -286,6 +289,7 @@ TEST(y_wraps_at_row_29_with_a_table_switch_and_at_31_without) {
     CHECK(ppu.v() == 0x0800);  // vertical bits are not t's until the pre-render line
 
     Ppu other;
+    other.end_write_ignore();
 
     /* Y scroll 255: fine Y 7 of row 31, 0x73E0. X scroll 240, coarse X 30, makes the line's tiles
      * wrap past the table's end twice, so bit 10 is back to 0 at dot 256 and a carry out of the
@@ -302,6 +306,7 @@ TEST(y_wraps_at_row_29_with_a_table_switch_and_at_31_without) {
 /* The pre-render line copies t's vertical bits into v from dot 280 to 304, and not before. */
 TEST(the_pre_render_line_copies_the_vertical_bits_from_dot_280) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(1, 0x08);
     ppu.write_register(5, 0);
@@ -390,6 +395,7 @@ TEST(with_rendering_on_v_in_the_palette_is_not_drawn) {
  */
 TEST(a_data_access_while_rendering_steps_x_and_y_together) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     start_with(ppu, 0x04, 0, 0);  // $2000 bit 2: the usual step is 32
     run_to(ppu, 0, 100);
@@ -415,6 +421,7 @@ TEST(a_data_access_while_rendering_steps_x_and_y_together) {
 
 TEST(a_data_access_with_the_picture_off_steps_as_usual) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     set_address(ppu, 0x0000);
     run_to(ppu, 100, 100);
@@ -434,6 +441,7 @@ TEST(a_data_access_with_the_picture_off_steps_as_usual) {
  */
 TEST(the_documented_split_sequence_sets_t_and_v) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(6, 0x04);
     CHECK(ppu.t() == 0x0400 && ppu.write_toggle());

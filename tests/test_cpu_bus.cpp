@@ -149,6 +149,7 @@ TEST(the_cartridge_answers_from_4020_up) {
 TEST(peek_reads_without_effects) {
     auto nrom = board({0x12});
     Ppu ppu;
+    ppu.end_write_ignore();
     CpuBus bus(*nrom, ppu);
 
     CHECK(nrom != nullptr);
@@ -169,6 +170,7 @@ TEST(peek_reads_without_effects) {
 TEST(the_ppu_window_is_eight_registers_repeated_to_3fff) {
     auto nrom = board({});
     Ppu ppu;
+    ppu.end_write_ignore();
     CpuBus bus(*nrom, ppu);
 
     CHECK(nrom != nullptr);
@@ -187,6 +189,7 @@ TEST(the_ppu_window_is_eight_registers_repeated_to_3fff) {
     /* The reads repeat too: the status register, with its flag, at every one of its addresses. */
     for (const std::uint16_t address : Addresses{0x2002, 0x200A, 0x2FFA, 0x3FFA}) {
         Ppu raised;
+        raised.end_write_ignore();
         CpuBus other(*nrom, raised);
 
         for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 1; ++i) {

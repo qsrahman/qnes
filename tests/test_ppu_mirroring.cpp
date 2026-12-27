@@ -65,6 +65,7 @@ TEST(each_arrangement_shares_the_tables_it_should) {
         for (const std::uint16_t offset : Offsets{0x000, 0x123, 0x3C0, 0x3C5, 0x3FF}) {
             MirrorBoard board;
             Ppu ppu(board);
+            ppu.end_write_ignore();
 
             board.mode = c.mode;
             for (unsigned table = 0; table < 4; ++table) {
@@ -154,6 +155,7 @@ TEST(peeking_at_a_nametable_reads_as_the_port_does_and_changes_nothing) {
 TEST(every_byte_of_four_tables_is_its_own) {
     MirrorBoard board;
     Ppu ppu(board);
+    ppu.end_write_ignore();
 
     board.mode = qnes::Mirroring::four_screen;
     auto pattern = [](unsigned i) {
@@ -175,6 +177,7 @@ TEST(every_byte_of_four_tables_is_its_own) {
 TEST(the_single_screen_boards_use_different_tables) {
     MirrorBoard board;
     Ppu ppu(board);
+    ppu.end_write_ignore();
 
     board.mode = qnes::Mirroring::single_low;
     write_vram(ppu, 0x2000, 0xA1);
@@ -191,6 +194,7 @@ TEST(the_single_screen_boards_use_different_tables) {
 TEST(changing_the_arrangement_keeps_the_memory) {
     MirrorBoard board;
     Ppu ppu(board);
+    ppu.end_write_ignore();
 
     board.mode = qnes::Mirroring::vertical;  // $2000=$2800 (the first table), $2400=$2C00
     write_vram(ppu, 0x2000, 0x41);
@@ -212,6 +216,7 @@ TEST(a_cartridge_decides_through_its_mirroring) {
         auto nrom = qnes::Nrom::create(std::move(cart));
         CHECK(nrom != nullptr);
         Ppu ppu(*nrom);
+        ppu.end_write_ignore();
 
         write_vram(ppu, 0x2000, 0x77);
         const bool vertical = mode == qnes::Mirroring::vertical;

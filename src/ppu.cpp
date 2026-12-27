@@ -95,6 +95,9 @@ std::size_t palette_index(std::uint16_t address) {
 
 void Ppu::tick() {
     ++dots_;
+    if (write_ignore_ != 0) {
+        --write_ignore_;
+    }
     if (nmi_delay_ != 0 && --nmi_delay_ == 0) {
         nmi_line_ = true;
     }
@@ -633,6 +636,9 @@ std::uint8_t Ppu::read_register(unsigned reg) {
 
 void Ppu::write_register(unsigned reg, std::uint8_t value) {
     drive_io_bus(value, 0xFF);
+    if (write_ignore_ != 0 && (reg <= port::mask || reg == port::scroll || reg == port::address)) {
+        return;  // the window after power-on or reset; the latch was still loaded
+    }
     switch (reg) {
     case port::control: {
         const bool was_enabled = (ctrl_ & nmi_enable) != 0;
@@ -700,6 +706,7 @@ void Ppu::reset() {
     nmi_line_ = false;
     nmi_delay_ = 0;
     vblank_suppressed_ = false;
+    write_ignore_ = window_dots();
 }
 
 void Ppu::state(StateIo& io) {
@@ -713,6 +720,7 @@ void Ppu::state(StateIo& io) {
     io.value(io_bus_);
     io.value(io_refreshed_);
     io.value(write_toggle_);
+    io.bounded(write_ignore_, window_dots() + 1);
     io.value(nmi_line_);
     io.value(nmi_delay_);
     io.bounded(v_, 0x8000);

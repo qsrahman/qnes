@@ -39,7 +39,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_ppu_mirroring.cpp` | The PPU's nametable mirroring tests |
 | `tests/test_ppu_sprites.cpp` | The sprites: a `Rig` loading OAM, patterns and palette through the ports, whole frames against a reference, the evaluation, the overflow bug, sprite 0's hit, `$2004` while drawing |
 | `tests/test_ppu_background.cpp` | The background: whole frames against a reference lookup, and the dots at which `v` steps |
-| `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position) and `set_address` |
+| `tests/test_ppu.h` | The helpers those four share: `run` (a trace of the flag's edges), `at` (a PPU moved to a position, past the write-ignore window) and `set_address` |
 | `tests/test_ines.cpp` | The loader's tests |
 | `tests/test_mapper.cpp` | NROM's tests, through the `Mapper` interface, and the table of boards |
 | `tests/test_mmc3.cpp` | MMC3 banking, RAM, the IRQ counter and its A12 filter, and the counter against the PPU's own fetches; the CHR RAM of mappers 74 and 191 |
@@ -189,6 +189,11 @@ passes `address & 7`, which is the repeat of the eight every 8 bytes up to `$3FF
   all 8, a palette read drives bits 5-0, and a `$2002` read drives bits 7-5 only.
 - The write toggle (`write_toggle`, "w") is flipped by each write to `$2005` and `$2006`, and cleared
   by a `$2002` read.
+- The write-ignore window: after power-on or `reset`, `write_ignore_` counts `window_dots()` (the
+  pre-render line's dots, less 1) down in `tick`, and while it is above 0 a write to `$2000`, `$2001`,
+  `$2005` or `$2006` only loads the I/O latch: no register, `t`, `v`, fine X or toggle changes. `$2003`,
+  `$2004` and `$2007` are not covered. `write_ignore_dots` reads it and `end_write_ignore` ends it at
+  once (for tests and callers that skip the first frame). The counter is in the state file.
 - `$2003`/`$2004` (OAM): `$2003` sets `oam_addr`; a `$2004` write stores at it and adds 1 (wrapping at
   256); a `$2004` read returns the byte there and leaves the address alone. The 256-byte OAM stores the
   third byte of each sprite whole, but a read returns it with bits 2-4 clear, as the hardware does.
@@ -279,7 +284,7 @@ With rendering on, on each visible line:
   relative wording turned into a delay, which blargg's `ppu_vbl_nmi` 06 agrees with (see `PLAN.md`).
   `Console` hands the pin to the CPU's NMI line after each dot, and the CPU's poll at the end of
   the same cycle sees it; the CPU library does the edge detection.
-- `reset` (the button) clears `$2000`, `$2001`, the toggle and the pin. The flag, the beam, `t`, `v`,
+- `reset` (the button) clears `$2000`, `$2001`, the toggle and the pin, and starts the write-ignore window again. The flag, the beam, `t`, `v`,
   `x` and the memories stay (the wiki's power-up page is unclear about whether the reset signal
   clears `t` and `x`; PLAN.md, Open decisions).
 - The background (`render_dot`, called from `tick` for each dot of a visible or the pre-render line):
@@ -304,7 +309,7 @@ With rendering on, on each visible line:
   While the picture is drawn (lines 0-239 and 261, rendering on), an access of `$2007` steps v by a
   coarse X and a Y increment together instead of 1 or 32.
 - What the PPU leaves out (the picture's output delay, the lags of `$2006` and `$2001` writes, some
-  glitches, and the writes it ignores after power-on or reset) is listed in `PLAN.md`, Open decisions.
+  glitches) is listed in `PLAN.md`, Open decisions.
 
 ### `Apu` (`src/apu.cpp`)
 
@@ -449,7 +454,7 @@ either: the buttons the host holds (the host sets them again), the IRQ sources a
 sound being made: after a load `Apu::state` starts the resampler and filters over at the rate they
 had, so the samples waiting are gone and the sound has a seam there.
 
-`save_state` frames the payload with the magic `QNST`, the format version (4), the payload's length
+`save_state` frames the payload with the magic `QNST`, the format version (5), the payload's length
 and its CRC-32 (`frame_state`, a hand-written bit loop, as the standard library has none and the
 project has no zlib). `load_state` checks the frame first (`unframe_state`: a cut, lengthened,
 altered or other-version file is refused before anything is touched; the payload then starts with the console's `Region`, which a console of the other region refuses), then saves the console's own
@@ -1090,6 +1095,11 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `disabling_before_the_pin_rises_cancels_it` | Clearing bit 7 in the two dots before the pin |
 | `a_write_that_keeps_nmi_enabled_does_not_raise_the_pin_early` | A modeled corner: a write with bit 7 still set in the delay window does not hurry the pin |
 | `reset_drops_the_pin` | `reset` takes the pin down with the flag still up |
+| `writes_to_the_four_registers_are_ignored_until_the_window_ends` | Writes at 88,999 dots change nothing but the latch; at 89,000 they count |
+| `an_ignored_write_does_not_flip_the_toggle` | A `$2006` and a `$2005` write in the window leave the toggle clear; the next `$2006` pair is first then second |
+| `the_window_does_not_cover_the_other_ports` | `$2003`, `$2004` and `$2007` writes count in the window |
+| `reset_starts_the_window_again` | After the window, `reset` restores it, and a write after its length counts |
+| `the_pal_window_ends_at_its_own_pre_render_line` | `write_ignore_dots` at construction for PAL |
 | `oam_data_stores_and_increments_the_address_on_a_write_only` | `$2003`, a `$2004` write moves on, a read does not, the 8-bit wrap, and the read loads the latch |
 | `oam_attribute_bits_2_to_4_read_as_zero` | Eight bytes of `$FF`: every third byte of four reads `$E3` |
 | `a_control_write_sets_the_nametable_bits_of_t` | `$2000` bits 1-0 become `t` bits 11-10 and nothing else changes |
@@ -1289,6 +1299,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_reader_fails_when_short_or_when_a_value_is_out_of_range` | Too few bytes, leftovers (`done`), a bound, a bool of 2 and an enumeration out of range |
 | `a_state_file_is_a_header_and_a_payload_that_must_be_whole` | A flipped bit anywhere in the header or the payload, an extra byte, a missing one, a short file: all refused |
 | `a_loaded_state_runs_exactly_as_the_saved_console_did` | A program using the PPU, all five channels and OAM DMA, saved 14,000 cycles into a frame with the top drawn and loaded into a console run elsewhere, runs 3 frames with the same pictures, registers, RAM, channel outputs and bus; and the saving console loaded back does too |
+| `a_state_saved_in_the_write_ignore_window_keeps_it` | A state saved a frame after power-on loads into a console past the window and restores the dots left |
 | `a_state_saved_during_dma_resumes_exactly` | Saved 100 cycles into an OAM DMA: the next 600 cycles' bus traffic match, then 3 frames |
 | `a_state_saved_during_a_dmc_fetch_resumes_exactly` | Saved at each of the first five cycles of a DMC fetch: 3000 cycles of traffic match, in a console run elsewhere and in one at power-on |
 | `the_apu_keeps_its_parity_through_a_load` | A `$4017` write after a load takes effect on the cycle it would have |

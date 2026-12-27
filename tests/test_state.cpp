@@ -353,10 +353,28 @@ TEST(a_loaded_state_runs_exactly_as_the_saved_console_did) {
     return true;
 }
 
+/* The write-ignore window is part of the state: one saved inside it ends where it would have. */
+TEST(a_state_saved_in_the_write_ignore_window_keeps_it) {
+    Console first(busy_board());
+
+    first.run_frame();
+    const unsigned left = first.ppu().write_ignore_dots();
+
+    CHECK(left > 0);
+    const std::vector<std::uint8_t> saved = first.save_state();
+    auto second = elsewhere();
+
+    CHECK(second->ppu().write_ignore_dots() == 0);
+    CHECK(second->load_state(saved));
+    CHECK(second->ppu().write_ignore_dots() == left);
+    return true;
+}
+
 /* The same, saved while an OAM DMA or the DMC's holds the CPU. */
 TEST(a_state_saved_during_dma_resumes_exactly) {
     Console first(busy_board());
 
+    first.ppu().end_write_ignore();  // the program writes $4015 and the PPU's registers at once
     for (unsigned i = 0; i < 3; ++i) {
         first.run_frame();
     }

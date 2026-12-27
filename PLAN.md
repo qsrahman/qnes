@@ -500,9 +500,17 @@ Each sub-step also updates `ONBOARDING.md`.
   dot, as the beam position after a skipped dot is off by one in the probe. Whether the rest of
   rendering follows the write at once, as here, or at the 3 dots, was not traced.
 - The PPU ignores writes to `$2000`, `$2001`, `$2005` and `$2006` for about 29,658 CPU cycles after
-  power-on or reset. Not done in step 3.2: the wiki gives the cycle count, not a dot, and says the
-  window ends at the pre-render line. Do it with a test ROM (blargg `ppu_vbl_nmi` or the power-up
-  tests), with the power-on values the wiki calls random (the vblank flag starts clear here).
+  power-on or reset. Modeled (2026-12-27, `Ppu::write_ignore_`): writes to the four registers load
+  the I/O latch and do nothing else, the toggle included, until 261 * 341 - 1 = 88,999 dots have run
+  since power-on or `Ppu::reset`, so a write whose cycle starts at (260,340), 89,000 dots in, is the
+  first to count (the derived rule below, from the netlist). The wiki gives the cycle count, not a
+  dot, and says the window ends at the pre-render line; the dot comes from the netlist, and no
+  test ROM covers it (the blargg ROMs wait two vblanks, so they pass either way). The count starts
+  at the power-on or reset call, not at a beam position: qnes keeps the beam on reset. PAL uses the
+  same formula with its own pre-render line (311), the wiki's cycle count unchecked there. The state
+  file carries the counter (format version 5). Open: `Ppu::reset` and the beam, the 16 cycles
+  against the wiki, and the power-on values the wiki calls random (the vblank flag starts clear
+  here). Tests that write to a fresh PPU call `end_write_ignore()` first.
   Cross-check against the transistor-level netlist of metalnes (2026-12-27; same provenance and
   limits as the note under the odd-frame decision above): only `$2001` was tried. Counting from the
   PPU's (0,0) after the reset (its harness holds `res` high for 192 half-clock steps, then low),
@@ -512,7 +520,7 @@ Each sub-step also updates `ONBOARDING.md`.
   ignored, one latched at (261,0) takes effect 3 half-clock steps later, at (261,1), and one latched
   at (261,3) takes effect at its own latch, as usual. So the window ends at dot 1 of the pre-render
   line (where the vblank flag clears; a write already in progress is not lost, its strobe is still
-  on when the window releases), 261 * 341 + 1 = 89,022 dots or 29,674 CPU cycles after the PPU's
+  on when the window releases), 261 * 341 + 1 = 89,002 dots or 29,674 CPU cycles after the PPU's
   (0,0). The wiki's "about 29,658" is 16 cycles less; unexplained (where the CPU's reset sequence
   starts relative to the PPU's (0,0), or the figure is approximate). The same sweep with `$2000`
   (`$03`), `$2005` (`$F8`) and `$2006` (`$3F`) gave the same result, run for run: ignored when

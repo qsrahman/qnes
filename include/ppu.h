@@ -71,8 +71,9 @@ public:
     /* A write to register 0-7: it loads the latch, whatever the register. */
     void write_register(unsigned reg, std::uint8_t value);
 
-    /* What the reset button does: clears $2000, $2001, the write toggle and the NMI pin. The vblank
-     * flag, the beam, the address registers and the memories are left as they are. */
+    /* What the reset button does: clears $2000, $2001, the write toggle and the NMI pin, and starts
+     * the write-ignore window again. The vblank flag, the beam, the address registers and the
+     * memories are left as they are. */
     void reset();
 
     unsigned scanline() const { return scanline_; }
@@ -88,6 +89,12 @@ public:
     /* The write toggle ("w") $2005 and $2006 share: set by the first of a pair of writes, cleared
      * by the second and by a $2002 read. */
     bool write_toggle() const { return write_toggle_; }
+    /* Dots left of the window after power-on or reset in which writes to $2000, $2001, $2005 and
+     * $2006 are ignored; 0 once it is over. */
+    unsigned write_ignore_dots() const { return write_ignore_; }
+    /* Ends the window at once, leaving the beam where it is: for a caller that wants a console as
+     * it is after the first frame (tests that write to the registers before running one). */
+    void end_write_ignore() { write_ignore_ = 0; }
     /* The VRAM address ("v") and the temporary one ("t"), 15 bits each, and the fine X scroll
      * (3 bits): https://www.nesdev.org/wiki/PPU_scrolling */
     std::uint16_t v() const { return v_; }
@@ -196,6 +203,17 @@ private:
     void fetch_sprite();
     bool in_sprite_range(std::uint8_t y) const;
     static Mapper& no_cartridge();
+    /*
+     * The write-ignore window, in dots from power-on or from the reset button's release: writes to
+     * $2000, $2001, $2005 and $2006 have no effect, the write toggle included, until the pre-render
+     * line's dot 1 (https://www.nesdev.org/wiki/PPU_power_up_state: "about 29658" CPU cycles,
+     * 33,132 on PAL). A transistor-level simulation (metalnes, PLAN.md, Open decisions) shows the
+     * release at (261,1) for each of the four registers, the same after the reset button; a write
+     * whose strobe (the second half of its CPU cycle) is still on then counts, so a write whose
+     * cycle starts at (260,340) or later is taken, and one before it is not: 261 * 341 - 1 dots
+     * have run before the first taken write. The PAL line is the wiki's, from its cycle count.
+     */
+    unsigned window_dots() const { return pre_render_line_ * dots_per_line - 1; }
 
     Mapper* mapper_;
     Region region_;
@@ -216,6 +234,7 @@ private:
     std::uint8_t io_bus_ = 0;
     std::array<std::uint64_t, 8> io_refreshed_{};  // the dot each bit of io_bus_ was last set at
     bool write_toggle_ = false;
+    unsigned write_ignore_ = window_dots();
     bool nmi_line_ = false;
     unsigned nmi_delay_ = 0;  // dots until a risen flag raises the line
     std::uint16_t v_ = 0;

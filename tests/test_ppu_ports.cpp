@@ -50,6 +50,7 @@ TEST(oam_attribute_bits_2_to_4_read_as_zero) {
 
 TEST(a_control_write_sets_the_nametable_bits_of_t) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(0, 0x03);
     CHECK(ppu.t() == 0x0C00 && ppu.v() == 0);
@@ -62,6 +63,7 @@ TEST(a_control_write_sets_the_nametable_bits_of_t) {
 
 TEST(the_two_scroll_writes_fill_t_and_fine_x) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(0, 0x02);  // t keeps the nametable bits it has
     ppu.write_register(5, 0xAB);  // 10101 011: coarse X 0x15, fine X 3
@@ -79,6 +81,7 @@ TEST(the_two_scroll_writes_fill_t_and_fine_x) {
 
 TEST(the_two_address_writes_fill_t_and_then_v) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(5, 0x00);
     ppu.write_register(5, 0xFF);  // t bits 14-12 and 9-5 set
@@ -98,6 +101,7 @@ TEST(the_two_address_writes_fill_t_and_then_v) {
 
 TEST(a_status_read_makes_the_next_address_write_a_first_one) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(6, 0x21);
     CHECK(ppu.write_toggle());
@@ -113,6 +117,8 @@ TEST(a_status_read_makes_the_next_address_write_a_first_one) {
 struct Rig {
     std::unique_ptr<qnes::Nrom> nrom = board({});
     Ppu ppu{*nrom};
+
+    Rig() { ppu.end_write_ignore(); }
 };
 
 /* Reads below the palettes are one behind: the first returns the buffer, then refills it. */
@@ -182,6 +188,7 @@ TEST(the_address_wraps_at_15_bits_and_the_port_uses_14) {
     CHECK(rig.nrom->ppu_read(0x0000) == 0x34 && ppu.v() == 0x4001);
 
     Ppu high(*rig.nrom);
+    high.end_write_ignore();
     high.write_register(6, 0x3F);
     high.write_register(6, 0xFF);
     for (unsigned i = 0; i < 0x4001; ++i) {

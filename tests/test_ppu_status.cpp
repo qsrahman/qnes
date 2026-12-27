@@ -12,6 +12,7 @@ using qnes::Ppu;
 
 TEST(control_and_mask_keep_what_was_written) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(0, 0xA5);
     ppu.write_register(1, 0x5A);
@@ -24,6 +25,7 @@ TEST(control_and_mask_keep_what_was_written) {
 /* Write-only ports return the latch, and any write, $2002's included, loads it. */
 TEST(the_io_latch_is_what_write_only_ports_return) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     for (const unsigned reg : {0u, 1u, 3u, 5u, 6u}) {
         CHECK(ppu.read_register(reg) == ppu.io_bus());
@@ -93,6 +95,7 @@ TEST(each_bit_of_the_latch_decays_from_when_it_was_last_set) {
 /* A palette read answers with the latch in bits 7-6 and refreshes only the six it defines. */
 TEST(a_palette_read_refreshes_the_low_six_bits_of_the_latch_only) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(6, 0x3F);
     ppu.write_register(6, 0x00);
@@ -130,6 +133,7 @@ TEST(a_status_read_returns_the_flag_over_the_latch_and_clears_it) {
 
 TEST(the_status_read_clears_the_write_toggle_and_the_others_do_not) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     CHECK(!ppu.write_toggle());
     ppu.write_register(5, 0x00);
@@ -214,6 +218,7 @@ TEST(reset_clears_control_mask_and_toggle_but_not_the_flag_or_beam) {
 /* The pin rises 2 dots after the flag when NMI is enabled, and stays up until the flag goes. */
 TEST(the_nmi_line_rises_two_dots_after_the_flag_and_falls_with_it) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(0, 0x80);
     CHECK(!ppu.nmi_line());
@@ -221,6 +226,7 @@ TEST(the_nmi_line_rises_two_dots_after_the_flag_and_falls_with_it) {
     CHECK(trace.rises.size() == 1);
 
     Ppu probe;
+    probe.end_write_ignore();
     probe.write_register(0, 0x80);
     for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 2; ++i) {
         probe.tick();
@@ -268,6 +274,7 @@ TEST(a_status_read_in_the_first_three_dots_cancels_the_nmi) {
     late.write_register(0, 0x80);  // (with the flag up, this raises it at once, as it should)
     CHECK(late.nmi_line());
     Ppu enabled_before;
+    enabled_before.end_write_ignore();
     enabled_before.write_register(0, 0x80);
     for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 3; ++i) {
         enabled_before.tick();
@@ -324,6 +331,7 @@ TEST(disabling_before_the_pin_rises_cancels_it) {
 /* Modeled, not documented: a write that leaves the enable bit set does not hurry the pin. */
 TEST(a_write_that_keeps_nmi_enabled_does_not_raise_the_pin_early) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(0, 0x80);
     for (unsigned i = 0; i < 241 * Ppu::dots_per_line + 2; ++i) {
@@ -344,6 +352,94 @@ TEST(reset_drops_the_pin) {
     CHECK(ppu.nmi_line());
     ppu.reset();
     CHECK(!ppu.nmi_line() && ppu.vblank());
+    return true;
+}
+
+/*
+ * The write-ignore window after power-on (PLAN.md, Open decisions): $2000, $2001, $2005 and $2006
+ * do nothing until 261 * 341 - 1 dots have run, and the first write that counts is the one whose
+ * cycle starts at that dot (the pre-render line's dot 340 before it, absolute dot 89,000).
+ */
+constexpr unsigned window = 261 * Ppu::dots_per_line - 1;
+
+Ppu after_dots(unsigned dots) {
+    Ppu ppu;
+
+    for (unsigned i = 0; i < dots; ++i) {
+        ppu.tick();
+    }
+    return ppu;
+}
+
+TEST(writes_to_the_four_registers_are_ignored_until_the_window_ends) {
+    Ppu early = after_dots(window - 1);
+    Ppu on_time = after_dots(window);
+
+    early.write_register(0, 0x83);
+    early.write_register(1, 0x1E);
+    early.write_register(5, 0x7D);
+    early.write_register(6, 0x21);
+    CHECK(early.ctrl() == 0 && early.mask() == 0 && !early.write_toggle());
+    CHECK(early.t() == 0 && early.v() == 0 && early.fine_x() == 0);
+    CHECK(early.io_bus() == 0x21);  // the latch still took the value
+    on_time.write_register(0, 0x83);
+    on_time.write_register(1, 0x1E);
+    on_time.write_register(5, 0x7D);
+    CHECK(on_time.ctrl() == 0x83 && on_time.mask() == 0x1E && on_time.write_toggle());
+    CHECK(on_time.fine_x() == 5);
+    return true;
+}
+
+/* An ignored write is no first write: the next one that counts is taken as the first. */
+TEST(an_ignored_write_does_not_flip_the_toggle) {
+    Ppu ppu = after_dots(window - 3);
+
+    ppu.write_register(6, 0x21);
+    ppu.write_register(5, 0x08);
+    CHECK(!ppu.write_toggle());
+    for (unsigned i = 0; i < 3; ++i) {
+        ppu.tick();
+    }
+    ppu.write_register(6, 0x21);
+    CHECK(ppu.write_toggle());
+    ppu.write_register(6, 0x34);
+    CHECK(!ppu.write_toggle() && ppu.v() == 0x2134);
+    return true;
+}
+
+TEST(the_window_does_not_cover_the_other_ports) {
+    Ppu ppu;
+
+    ppu.write_register(3, 0x10);
+    ppu.write_register(4, 0xAB);
+    CHECK(ppu.oam_addr() == 0x11);
+    ppu.write_register(7, 0x55);  // $2007 writes count in the window
+    CHECK(ppu.v() == 1);
+    return true;
+}
+
+/* The reset button starts the window again, whatever the beam is doing. */
+TEST(reset_starts_the_window_again) {
+    Ppu ppu = after_dots(window + 500);
+
+    ppu.write_register(0, 0x80);
+    CHECK(ppu.ctrl() == 0x80 && ppu.write_ignore_dots() == 0);
+    ppu.reset();
+    ppu.write_register(1, 0x1E);
+    CHECK(ppu.mask() == 0 && ppu.write_ignore_dots() == window);
+    for (unsigned i = 0; i < window; ++i) {
+        ppu.tick();
+    }
+    ppu.write_register(1, 0x1E);
+    CHECK(ppu.mask() == 0x1E);
+    return true;
+}
+
+TEST(the_pal_window_ends_at_its_own_pre_render_line) {
+    auto nrom = board({});
+    Ppu ppu(*nrom, qnes::Region::pal);
+
+    CHECK(ppu.write_ignore_dots() == 311 * Ppu::dots_per_line - 1);
     return true;
 }
 

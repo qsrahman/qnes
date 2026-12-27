@@ -581,7 +581,10 @@ std::unique_ptr<qnes::Console> idle_console(qnes::Mapper*& mapper_out) {
     auto owned = qnes::Mmc3::create(std::move(cart));
 
     mapper_out = owned.get();
-    return std::make_unique<qnes::Console>(std::move(owned));
+    auto console = std::make_unique<qnes::Console>(std::move(owned));
+
+    console->ppu().end_write_ignore();  // the tests write the PPU's registers at once
+    return console;
 }
 
 TEST(rendering_with_sprites_at_1000_clocks_once_a_line_near_dot_260) {

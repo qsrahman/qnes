@@ -24,8 +24,12 @@ using qnes::WatchKind;
 std::unique_ptr<Console> console_with(const std::vector<std::uint8_t>& program,
                                       const std::vector<std::uint8_t>& nmi_handler = {}) {
     auto nrom = board(program, nmi_handler);
+    auto console = nrom ? std::make_unique<Console>(std::move(nrom)) : nullptr;
 
-    return nrom ? std::make_unique<Console>(std::move(nrom)) : nullptr;
+    if (console) {
+        console->ppu().end_write_ignore();  // programs here write the PPU's registers at once
+    }
+    return console;
 }
 
 /* Keeps everything it is told. */

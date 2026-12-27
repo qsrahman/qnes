@@ -22,7 +22,10 @@ struct Rig {
     std::array<std::uint8_t, 8192> pattern{};
     std::array<std::uint8_t, 32> palette{};
 
-    Rig() { oam.fill(0xFF); }  // every sprite off the bottom of the screen
+    Rig() {
+        oam.fill(0xFF);  // every sprite off the bottom of the screen
+        ppu.end_write_ignore();
+    }
 
     void sprite(unsigned index, std::uint8_t y, std::uint8_t tile, std::uint8_t attribute,
                 std::uint8_t x) {

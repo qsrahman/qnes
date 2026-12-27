@@ -70,6 +70,7 @@ TEST(without_rendering_no_frame_is_short) {
 /* Rendering on: every other frame is one dot short, and (339,261) is followed by (0,0). */
 TEST(with_rendering_every_other_frame_is_one_dot_short) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(1, 0x08);
     const Trace trace = run(ppu, 4 * full_frame);
@@ -82,6 +83,7 @@ TEST(with_rendering_every_other_frame_is_one_dot_short) {
 
     /* The dot itself: the tick at (339,261) lands on (0,0), and (340,261) is never visited. */
     Ppu next;
+    next.end_write_ignore();
     next.write_register(1, 0x18);
     for (std::uint64_t i = 0; i < full_frame - 2; ++i) {
         next.tick();
@@ -96,6 +98,7 @@ TEST(with_rendering_every_other_frame_is_one_dot_short) {
  * (dot, 261) after it was `before`. */
 bool skipped_with_switch(std::uint8_t before, std::uint8_t value, unsigned dot) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     ppu.write_register(1, before);
     while (ppu.scanline() != 261 || ppu.dot() != dot) {
@@ -132,6 +135,8 @@ constexpr std::uint64_t pal_frame = 341 * 312;  // 106392, the Cycle reference c
 struct PalRig {
     std::unique_ptr<qnes::Mapper> mapper = board({0xEA});
     Ppu ppu{*mapper, qnes::Region::pal};
+
+    PalRig() { ppu.end_write_ignore(); }
 };
 
 /* A PAL frame is 312 lines, with vblank set at (241,1) as on NTSC and cleared 70 lines later at the
@@ -235,6 +240,7 @@ TEST(a_pal_frame_has_no_skipped_dot_with_rendering_on) {
 /* $2001 bits 3 and 4 are what turn rendering on; the left-edge and other bits do not. */
 TEST(rendering_is_on_with_background_or_sprites) {
     Ppu ppu;
+    ppu.end_write_ignore();
 
     CHECK(!ppu.rendering_enabled());
     ppu.write_register(1, 0x08);

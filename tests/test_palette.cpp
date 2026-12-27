@@ -113,6 +113,7 @@ TEST(each_emphasis_bit_raises_its_own_color_over_the_others) {
 std::uint16_t backdrop_pixel(std::uint8_t mask, std::uint8_t color) {
     auto nrom = board({});
     qnes::Ppu ppu(*nrom);
+    ppu.end_write_ignore();
 
     set_address(ppu, 0x3F00);
     ppu.write_register(7, color);
@@ -143,6 +144,8 @@ TEST(emphasis_bits_go_with_the_pixel_above_the_color) {
 std::uint16_t pal_backdrop_pixel(std::uint8_t mask, std::uint8_t color) {
     auto nrom = board({});
     qnes::Ppu ppu(*nrom, qnes::Region::pal);
+    ppu.end_write_ignore();
+    ppu.end_write_ignore();
 
     set_address(ppu, 0x3F00);
     ppu.write_register(7, color);
@@ -169,6 +172,8 @@ TEST(pal_exchanges_the_red_and_green_emphasis_bits) {
 std::uint16_t pal_pixel_at(std::uint8_t mask, unsigned x, unsigned y) {
     auto nrom = board({});
     qnes::Ppu ppu(*nrom, qnes::Region::pal);
+    ppu.end_write_ignore();
+    ppu.end_write_ignore();
 
     set_address(ppu, 0x3F00);
     ppu.write_register(7, 0x2A);
@@ -201,6 +206,8 @@ TEST(ntsc_has_no_border) {
     CHECK(backdrop_pixel(0x00, 0x2A) == 0x2A);  // x = 5, line 1
     auto nrom = board({});
     qnes::Ppu ppu(*nrom);
+    ppu.end_write_ignore();
+    ppu.end_write_ignore();
 
     set_address(ppu, 0x3F00);
     ppu.write_register(7, 0x2A);
@@ -215,6 +222,8 @@ TEST(ntsc_has_no_border) {
 TEST(copy_rgb_fills_the_callers_buffer_from_the_frame) {
     auto nrom = board({});
     qnes::Ppu ppu(*nrom);
+    ppu.end_write_ignore();
+    ppu.end_write_ignore();
 
     set_address(ppu, 0x3F00);
     ppu.write_register(7, 0x11);
