@@ -8,7 +8,10 @@ include(${wxWidgets_USE_FILE})
 add_executable(qnes MACOSX_BUNDLE main.cpp audio.cpp)
 set_target_properties(qnes PROPERTIES
     MACOSX_BUNDLE_BUNDLE_NAME "qnes"
-    MACOSX_BUNDLE_GUI_IDENTIFIER "com.qsrahman.qnes")
+    MACOSX_BUNDLE_GUI_IDENTIFIER "com.qsrahman.qnes"
+    # The project's version, so Finder's Get Info and the About box of macOS agree with qnes::version().
+    MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")
 if(APPLE)
     # The app's icon, made by tools/make_icon.py.
     set(QNES_ICON ${CMAKE_CURRENT_SOURCE_DIR}/qnes.icns)
