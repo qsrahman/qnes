@@ -11,7 +11,7 @@
 namespace {
 
 TEST(the_library_reports_the_project_version) {
-    CHECK(qnes::version() == "0.10.1");
+    CHECK(qnes::version() == "0.11.0");
     return true;
 }
 
