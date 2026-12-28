@@ -93,6 +93,8 @@ public:
     auto& cpu() { return cpu_; }
     CpuBus& bus() { return bus_; }
     Ppu& ppu() { return ppu_; }
+    /* How the cartridge arranges the nametables now (a mapper can change it). */
+    Mirroring mirroring() const { return mapper_->mirroring(); }
     /* The controller in port 0 or 1, whose buttons the caller sets. */
     Controller& controller(unsigned port) { return bus_.controller(port); }
 

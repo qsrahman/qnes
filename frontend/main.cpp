@@ -1405,6 +1405,20 @@ private:
                 },
                 [this](unsigned index) -> std::uint8_t {
                     return console_ ? console_->ppu().peek_palette(index) : 0;
+                },
+                [this](std::uint16_t address) -> std::uint8_t {
+                    return console_ ? console_->ppu().peek_nametable(address) : 0;
+                },
+                [this]() {
+                    qnes::NametableState state;
+
+                    if (console_) {
+                        state.ctrl = console_->ppu().ctrl();
+                        state.t = console_->ppu().t();
+                        state.fine_x = console_->ppu().fine_x();
+                        state.mirroring = console_->mirroring();
+                    }
+                    return state;
                 }};
     }
 

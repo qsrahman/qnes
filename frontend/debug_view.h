@@ -269,6 +269,119 @@ inline std::vector<std::uint32_t> pattern_table_image(
     return pixels;
 }
 
+/*
+ * The four nametables as one picture, 512 by 480 pixels: $2000 top left, $2400 top right, $2800
+ * bottom left, $2C00 bottom right (each 32 by 30 tiles), as `peek_nametable` gives them, so tables
+ * the board shares show the same tiles. A tile's byte names the pattern in the table `$2000` bit 4
+ * selects, and the attribute byte at $23C0 + (row / 4) * 8 + column / 4 of its table gives the 2 bits
+ * of its palette, per 2 by 2 tiles: bits 0-1 top left, 2-3 top right, 4-5 bottom left, 6-7 bottom
+ * right (https://www.nesdev.org/wiki/PPU_attribute_tables). The palettes are the background's:
+ * pixel 0 is the universal backdrop.
+ */
+constexpr unsigned nametables_pixels_wide = 512;
+constexpr unsigned nametables_pixels_high = 480;
+
+inline std::vector<std::uint32_t> nametables_image(
+    const std::function<std::uint8_t(std::uint16_t)>& peek_nametable,
+    const std::function<std::uint8_t(std::uint16_t)>& peek_pattern,
+    const std::function<std::uint8_t(unsigned)>& peek_palette, unsigned pattern_table) {
+    std::vector<std::uint32_t> pixels(nametables_pixels_wide * nametables_pixels_high);
+    std::array<std::array<std::uint32_t, 4>, 4> palettes{};
+
+    for (unsigned which = 0; which < 4; ++which) {
+        palettes[which] = palette_colors(peek_palette, which);
+    }
+    for (unsigned ty = 0; ty < 60; ++ty) {
+        for (unsigned tx = 0; tx < 64; ++tx) {
+            const unsigned table = (tx / 32) + 2 * (ty / 30);
+            const unsigned column = tx % 32;
+            const unsigned row = ty % 30;
+            const auto base = static_cast<std::uint16_t>(0x2000 + table * 0x400);
+            const std::uint8_t tile = peek_nametable(static_cast<std::uint16_t>(base + row * 32 + column));
+            const std::uint8_t attribute = peek_nametable(
+                static_cast<std::uint16_t>(base + 0x3C0 + (row / 4) * 8 + column / 4));
+            const unsigned shift = ((row % 4) / 2) * 4 + ((column % 4) / 2) * 2;
+            const auto& colors = palettes[(attribute >> shift) & 3U];
+
+            for (unsigned y = 0; y < 8; ++y) {
+                const auto address = static_cast<std::uint16_t>(pattern_table * 0x1000 + tile * 16 + y);
+                const std::uint8_t low = peek_pattern(address);
+                const std::uint8_t high = peek_pattern(static_cast<std::uint16_t>(address + 8));
+
+                for (unsigned x = 0; x < 8; ++x) {
+                    const unsigned bit = 7 - x;
+                    const unsigned value = ((low >> bit) & 1U) | (((high >> bit) & 1U) << 1);
+
+                    pixels[(ty * 8 + y) * nametables_pixels_wide + tx * 8 + x] = colors[value];
+                }
+            }
+        }
+    }
+    return pixels;
+}
+
+/* The top left of the 256 by 240 window the PPU shows, in the 512 by 480 picture, from the
+ * temporary VRAM address t and the fine X (https://www.nesdev.org/wiki/PPU_scrolling): t is
+ * `yyy NN YYYYY XXXXX`, the fine Y, the nametable (bit 10 the right half, 11 the lower), the coarse Y
+ * and the coarse X. This is what the game last wrote with $2000 and $2005 (the PPU copies it to the
+ * address it draws from at the start of a frame, and the X part at the start of a line), so a split
+ * screen shows its last setting. The picture wraps: the window can run off its right or bottom edge
+ * onto the left or top. */
+struct ScrollPosition {
+    unsigned x;
+    unsigned y;
+};
+
+inline ScrollPosition scroll_position(std::uint16_t t, std::uint8_t fine_x) {
+    const unsigned x = ((t >> 10) & 1U) * 256 + (t & 31U) * 8 + (fine_x & 7U);
+    const unsigned y = ((t >> 11) & 1U) * 240 + ((t >> 5) & 31U) * 8 + ((t >> 12) & 7U);
+
+    return {x % nametables_pixels_wide, y % nametables_pixels_high};
+}
+
+inline const char* mirroring_name(Mirroring mirroring) {
+    switch (mirroring) {
+    case Mirroring::horizontal:
+        return "horizontal";
+    case Mirroring::vertical:
+        return "vertical";
+    case Mirroring::four_screen:
+        return "four-screen";
+    case Mirroring::single_low:
+        return "single-screen (low)";
+    case Mirroring::single_high:
+        return "single-screen (high)";
+    }
+    return "?";
+}
+
+/* What is at a pixel (x, y) of the nametable picture, as a line of text: the table, the tile's
+ * column and row, the address of its byte and the byte, the attribute byte's address and the palette
+ * it gives. Empty outside the picture. */
+inline std::string nametable_tile_text(const std::function<std::uint8_t(std::uint16_t)>& peek_nametable,
+                                       int x, int y) {
+    if (x < 0 || y < 0 || x >= static_cast<int>(nametables_pixels_wide) ||
+        y >= static_cast<int>(nametables_pixels_high)) {
+        return {};
+    }
+    const unsigned tx = static_cast<unsigned>(x) / 8;
+    const unsigned ty = static_cast<unsigned>(y) / 8;
+    const unsigned table = (tx / 32) + 2 * (ty / 30);
+    const unsigned column = tx % 32;
+    const unsigned row = ty % 30;
+    const unsigned base = 0x2000 + table * 0x400;
+    const unsigned tile_address = base + row * 32 + column;
+    const unsigned attribute_address = base + 0x3C0 + (row / 4) * 8 + column / 4;
+    const std::uint8_t attribute = peek_nametable(static_cast<std::uint16_t>(attribute_address));
+    const unsigned shift = ((row % 4) / 2) * 4 + ((column % 4) / 2) * 2;
+    char text[128];
+
+    std::snprintf(text, sizeof text, "$%04X  column %u row %u  tile $%02X  attribute $%04X = $%02X, palette %u",
+                  tile_address, column, row, peek_nametable(static_cast<std::uint16_t>(tile_address)),
+                  attribute_address, attribute, (attribute >> shift) & 3U);
+    return text;
+}
+
 /* Where each part of a `format_hex_row` line is, in characters from its start, so that a pane can
  * draw a byte or a character on its own (to mark it): the two hex digits of byte i begin at
  * `byte[i]`, and the character of byte i is at `ascii + i`. */

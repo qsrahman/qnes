@@ -50,7 +50,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/colors.h` | The colors the frontend's own drawing shares: `secondary_text` (the text color part of the way to the background, since the system's gray is too faint on a light window), `changed_color` (amber, darker on a light window) and `blend` |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent`, `palette_colors`, `pattern_table_image` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
+| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent`, `palette_colors`, `pattern_table_image`, `nametables_image`, `scroll_position`, `nametable_tile_text`, `mirroring_name` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -542,7 +542,18 @@ leftmost pixel in bit 7, 16 tiles a row; `palette_colors(peek_palette, which)` g
 universal backdrop. Both read through `GraphicsPeek` in `DebugState` (`Frame::debug_graphics`, from
 `Ppu::peek_pattern` and `Ppu::peek_palette`, which tell the board nothing, unlike the PPU's own bus whose
 addresses the MMC3's A12 filter watches). `refresh_graphics` redraws every 200 ms while the tab shows, as
-the Memory tab does. *Trace* has the
+the Memory tab does. A "Show" choice switches to the *Nametables* view: `nametables_image` makes the
+512 by 480 picture of the four tables ($2000 top left, $2400 top right, $2800 and $2C00 below, as
+`Ppu::peek_nametable` has them, so tables the board shares look alike): a tile byte names the pattern in
+the table `$2000` bit 4 picks and the attribute byte at `$23C0 + (row / 4) * 8 + column / 4` gives
+the palette of each 2 by 2 tiles. `scroll_position(t, fine_x)` is the top left of the window the PPU shows,
+from `yyy NN YYYYY XXXXX`; it uses t, the temporary address, which holds what the game last wrote with
+`$2000` and `$2005`, so a split screen shows its last setting, not the mid-frame one. The `PixelView` marks it as
+a red rectangle that wraps at the picture's edges, draws dotted lines between the tables, and reports the pixel under the
+pointer, which `nametable_tile_text` turns into a line (table address of the tile and of its attribute byte,
+the byte, the palette). `Console::mirroring()` gives the arrangement for the line above the picture;
+`NametableState` carries `$2000`, t, the fine X and the mirroring in `GraphicsPeek`. The page is a
+`wxScrolledWindow`, since the picture is as tall as the window. *Trace* has the
 Record trace box, a count, and the trace. The pane keeps no emulation state: `show_state` takes a
 `DebugState` (what to show, made by `Frame::refresh_debugger`), and its `Actions` are
 `std::function`s the `Frame` sets. Closing only hides it. The `Frame` (Machine > Debugger) makes it on first use and keeps
@@ -942,6 +953,11 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_pattern_tile_has_its_planes_in_8_and_8_bytes_and_the_left_pixel_in_bit_7` | Row 0's two planes give colors 1, 2, 0; row 3 with both planes is color 3 across the tile's 8 pixels |
 | `the_tiles_are_16_to_a_row_and_the_second_table_is_at_1000` | Tile 17 is column 1 of row 1; table 1 reads from `$1000` |
 | `a_palette_is_the_backdrop_and_three_entries_of_its_own` | Palette 1 is entries 0, 5, 6, 7; palette 4 (the sprites') is 0, 17, 18, 19 |
+| `a_nametable_picture_has_the_four_tables_in_order_and_each_tile_in_its_pattern` | Tiles set in each of the four tables land in their quarter; the last pixel is the fourth table's |
+| `an_attribute_byte_gives_its_four_quadrants_their_palettes` | `$E4` gives palettes 0, 1, 2, 3 to the top left, top right, bottom left and bottom right of 4 by 4 tiles |
+| `the_pattern_table_of_the_picture_is_the_one_asked_for` | The same tile is color 0 from table 0 and color 3 from table 1 |
+| `the_scroll_window_comes_from_t_and_the_fine_x` | Coarse X, fine X, the nametable bits, coarse Y and fine Y, and the wrap past the picture |
+| `a_tile_under_the_pointer_is_named_with_its_addresses_and_palette` | The tile's address, column and row, byte, its attribute's address and value, the palette; nothing outside the picture |
 | `a_trace_as_text_is_its_lines_oldest_first_each_ended_by_a_newline` | `text()` joins the lines in order with newlines; an empty trace is empty |
 | `clearing_a_trace_empties_it` | `clear` leaves none |
 | `the_cpu_is_between_instructions_only_at_a_boundary` | After reset and a step, yes; one tick into `LDA #$12`, no; asking changes no register |

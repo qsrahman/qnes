@@ -289,8 +289,19 @@ the rest; the numbers stay as they are.
       a peek touches no board state; the window driven on Mega Man 3 (the title screen's tiles and
       colors, and a change as the game runs). The debugger window is taller (700) so the palette shows.
       Not done: the palette in use is not outlined; no tile can be clicked to show its address.
-    - [ ] **9.7.4.2 — Nametables:** the four tables as a 512 by 480 picture from the nametable,
-      attribute and pattern bytes, with the scroll window and the mirroring shown.
+    - [x] **9.7.4.2 — Nametables:** a "Show" choice on the Graphics tab (Pattern tables or
+      Nametables): the four tables as a 512 by 480 picture from the nametable, attribute and pattern
+      bytes (`nametables_image`; the background's pattern table from `$2000` bit 4), dotted lines between
+      the tables, the scroll window as a red rectangle that wraps (`scroll_position`, from the
+      temporary address t and the fine X, so it is what the game last wrote with `$2000` and `$2005`,
+      not the mid-frame address), a line with the mirroring (`Console::mirroring`), the scroll and the
+      pattern table, and a line under the picture naming the tile under the pointer (its address, byte,
+      attribute address and palette). The tab now scrolls. **Gate, met:** tests of the table order, the
+      attribute quadrants, the pattern table choice, the scroll from t, and the tile text; the window
+      driven on Mega Man 3 (vertical mirroring shows `$2000` equal to `$2800`; the red window at 0, 0;
+      scrolling the tab to the palette; five seconds of play with the view open). Not done: the hover
+      line was not driven (the tools cannot move the pointer without a click); only tested by its text;
+      no click to edit a tile; no per-line scroll for split screens.
     - [ ] **9.7.4.3 — Sprites:** the 64 sprites of OAM as tiles with their position, tile, attribute
       and flags, and the 8 of the line just evaluated.
   - [ ] **9.7.3 — Vsync:** Whether the picture can be drawn on the display's refresh with

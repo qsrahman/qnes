@@ -332,4 +332,111 @@ TEST(a_palette_is_the_backdrop_and_three_entries_of_its_own) {
     return true;
 }
 
+/* A nametable memory of four 1 KB tables that are all zero, with the bytes set so far. */
+struct Tables {
+    std::array<std::uint8_t, 0x1000> bytes{};
+
+    std::function<std::uint8_t(std::uint16_t)> peek() const {
+        return [this](std::uint16_t address) { return bytes[address - 0x2000]; };
+    }
+};
+
+/* Tile 1 is solid color 3; every other tile is empty (color 0). Table selects are 0x1000 apart. */
+std::uint8_t solid_tile_1(std::uint16_t address) {
+    const unsigned tile = (address & 0xFFF) / 16;
+
+    return tile == 1 ? 0xFF : 0x00;
+}
+
+TEST(a_nametable_picture_has_the_four_tables_in_order_and_each_tile_in_its_pattern) {
+    Tables tables;
+
+    tables.bytes[0x000] = 1;              // $2000: the top left tile
+    tables.bytes[0x400 + 32 * 5 + 7] = 1;  // $2400, row 5, column 7: the top right table
+    tables.bytes[0x800 + 29 * 32 + 31] = 1;  // $2800, row 29, column 31: the bottom left
+    tables.bytes[0xC00 + 29 * 32 + 31] = 1;  // $2C00: the last tile of the picture
+    const auto palette = [](unsigned index) -> std::uint8_t { return static_cast<std::uint8_t>(index == 0 ? 0x0F : 0x30 + index); };
+    const auto image = qnes::nametables_image(tables.peek(), solid_tile_1, palette, 0);
+    const std::uint32_t backdrop = qnes::rgb(0x0F);
+    const std::uint32_t solid = qnes::rgb(0x33);  // palette 0, color 3
+
+    CHECK(image.size() == 512 * 480);
+    CHECK(image[0] == solid && image[7 * 512 + 7] == solid && image[8] == backdrop);
+    CHECK(image[(5 * 8) * 512 + 256 + 7 * 8] == solid);          // table $2400
+    CHECK(image[(30 * 8 + 29 * 8) * 512 + 31 * 8] == solid);     // table $2800
+    CHECK(image[(480 - 1) * 512 + 511] == solid);                // the last pixel is table $2C00's
+    CHECK(image[256] == backdrop);
+    return true;
+}
+
+/* An attribute byte gives a palette to each 2 by 2 tiles: bits 0-1 top left, 2-3 top right, 4-5
+ * bottom left, 6-7 bottom right, one byte to 4 by 4 tiles. */
+TEST(an_attribute_byte_gives_its_four_quadrants_their_palettes) {
+    Tables tables;
+
+    for (unsigned row = 0; row < 4; ++row) {
+        for (unsigned column = 0; column < 4; ++column) {
+            tables.bytes[row * 32 + column] = 1;  // the first 4 by 4 tiles, all solid
+        }
+    }
+    tables.bytes[0x3C0] = 0xE4;  // quadrants 0, 1, 2, 3 (11 10 01 00 from the high bits)
+    const auto palette = [](unsigned index) -> std::uint8_t { return static_cast<std::uint8_t>(index == 0 ? 0x0F : 0x10 + index); };
+    const auto image = qnes::nametables_image(tables.peek(), solid_tile_1, palette, 0);
+    // The solid color is entry 3 of the palette: index palette * 4 + 3, number 0x10 + that.
+    const auto at = [&](unsigned tile_x, unsigned tile_y) { return image[tile_y * 8 * 512 + tile_x * 8]; };
+
+    CHECK(at(0, 0) == qnes::rgb(0x13));  // top left: palette 0
+    CHECK(at(2, 0) == qnes::rgb(0x17));  // top right: palette 1
+    CHECK(at(0, 2) == qnes::rgb(0x1B));  // bottom left: palette 2
+    CHECK(at(2, 2) == qnes::rgb(0x1F));  // bottom right: palette 3
+    CHECK(at(1, 1) == qnes::rgb(0x13));  // the quadrant is 2 by 2 tiles
+    return true;
+}
+
+TEST(the_pattern_table_of_the_picture_is_the_one_asked_for) {
+    Tables tables;
+
+    tables.bytes[0] = 1;
+    const auto palette = [](unsigned index) -> std::uint8_t { return index == 0 ? 0x0F : 0x20; };
+    const auto second = [](std::uint16_t address) -> std::uint8_t {
+        return address >= 0x1000 && address < 0x1020 ? 0xFF : 0x00;  // table 1: tiles 0 and 1 solid
+    };
+
+    CHECK(qnes::nametables_image(tables.peek(), second, palette, 0)[0] == qnes::rgb(0x0F));
+    CHECK(qnes::nametables_image(tables.peek(), second, palette, 1)[0] == qnes::rgb(0x20));
+    return true;
+}
+
+/* t is `yyy NN YYYYY XXXXX`. */
+TEST(the_scroll_window_comes_from_t_and_the_fine_x) {
+    using qnes::scroll_position;
+
+    CHECK(scroll_position(0, 0).x == 0 && scroll_position(0, 0).y == 0);
+    CHECK(scroll_position(0x0005, 3).x == 5 * 8 + 3);                 // coarse X 5, fine X 3
+    CHECK(scroll_position(0x0400, 0).x == 256);                       // the right table
+    CHECK(scroll_position(0x0800, 0).y == 240);                       // the lower table
+    CHECK(scroll_position(0x0060 | (5U << 12), 0).y == 3 * 8 + 5);   // coarse Y 3, fine Y 5
+    CHECK(scroll_position(0x0400 | 31U, 7).x == (256 + 31 * 8 + 7) % 512);
+    CHECK(scroll_position(0x03E0, 0).y == 31 * 8);                    // coarse Y 31 is below the 240: kept, wrapped
+    CHECK(scroll_position(0x0800 | 0x03E0, 7).y == (240 + 248) % 480);
+    return true;
+}
+
+TEST(a_tile_under_the_pointer_is_named_with_its_addresses_and_palette) {
+    Tables tables;
+
+    tables.bytes[0x400 + 32 * 5 + 7] = 0x3A;       // $2400 row 5 column 7
+    tables.bytes[0x400 + 0x3C0 + 1 * 8 + 1] = 0x4C;  // its attribute byte, $23C0 + 9
+    const std::string text = qnes::nametable_tile_text(tables.peek(), 256 + 7 * 8 + 3, 5 * 8 + 1);
+
+    CHECK(text.find("$24A7") != std::string::npos);  // $2400 + 5 * 32 + 7
+    CHECK(text.find("column 7 row 5") != std::string::npos);
+    CHECK(text.find("tile $3A") != std::string::npos);
+    CHECK(text.find("attribute $27C9 = $4C") != std::string::npos);  // $27C0 + 1 * 8 + 1
+    CHECK(text.find("palette 3") != std::string::npos);  // quadrant bits 2-3 of $4C: 11
+    CHECK(qnes::nametable_tile_text(tables.peek(), -1, 0).empty());
+    CHECK(qnes::nametable_tile_text(tables.peek(), 512, 0).empty());
+    return true;
+}
+
 }  // namespace

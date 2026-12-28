@@ -25,9 +25,18 @@ namespace qnes {
 /* What the pane shows, which the frame makes: everything it needs and nothing of the emulation. */
 /* What the Graphics tab reads: a byte of the pattern tables ($0000-$1FFF as the board maps them
  * now) and an entry (0-31) of the palette RAM. Both stay valid until the next `show_state`. */
+struct NametableState {
+    std::uint8_t ctrl = 0;  // $2000: bit 4 is the background's pattern table
+    std::uint16_t t = 0;    // the temporary VRAM address, which holds the scroll the game set
+    std::uint8_t fine_x = 0;
+    Mirroring mirroring = Mirroring::horizontal;
+};
+
 struct GraphicsPeek {
     std::function<std::uint8_t(std::uint16_t)> pattern;
     std::function<std::uint8_t(unsigned)> palette;
+    std::function<std::uint8_t(std::uint16_t)> nametable;  // $2000-$2FFF as the board mirrors it
+    std::function<NametableState()> state;
 };
 
 struct DebugState {
@@ -46,45 +55,112 @@ struct DebugState {
     GraphicsPeek graphics;  // for the Graphics tab, with no side effect; empty without a game
 };
 
-/* A square picture of 0x00RRGGBB pixels, shown a whole number of times larger with no smoothing. */
+/* A picture of 0x00RRGGBB pixels, shown a whole number of times larger with no smoothing. It can
+ * mark a rectangle that wraps around its edges (the scroll window), draw lines between equal cells
+ * (the nametables), and say which picture pixel the pointer is over. */
 class PixelView : public wxPanel {
 public:
-    PixelView(wxWindow* parent, unsigned size, unsigned scale)
+    PixelView(wxWindow* parent, unsigned width, unsigned height, unsigned scale)
         : wxPanel(parent, wxID_ANY, wxDefaultPosition,
-                  wxSize(static_cast<int>(size * scale), static_cast<int>(size * scale))),
-          size_(size),
+                  wxSize(static_cast<int>(width * scale), static_cast<int>(height * scale))),
+          width_(width),
+          height_(height),
           scale_(scale) {
-        SetMinSize(wxSize(static_cast<int>(size * scale), static_cast<int>(size * scale)));
+        SetMinSize(wxSize(static_cast<int>(width * scale), static_cast<int>(height * scale)));
         SetBackgroundStyle(wxBG_STYLE_PAINT);
-        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
-            wxPaintDC dc(this);
-
-            dc.SetBackground(*wxBLACK_BRUSH);
-            dc.Clear();
-            if (bitmap_.IsOk()) {
-                dc.DrawBitmap(bitmap_, 0, 0);
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) { paint(); });
+        Bind(wxEVT_MOTION, [this](wxMouseEvent& event) {
+            if (hover_) {
+                hover_(static_cast<int>(event.GetX() / static_cast<int>(scale_)),
+                       static_cast<int>(event.GetY() / static_cast<int>(scale_)));
+            }
+        });
+        Bind(wxEVT_LEAVE_WINDOW, [this](wxMouseEvent&) {
+            if (hover_) {
+                hover_(-1, -1);
             }
         });
     }
 
     void set(const std::vector<std::uint32_t>& pixels) {
-        wxImage image(static_cast<int>(size_), static_cast<int>(size_), false);
+        const int w = static_cast<int>(width_);
+        const int h = static_cast<int>(height_);
+        wxImage image(w, h, false);
         unsigned char* data = image.GetData();
 
-        for (std::size_t i = 0; i < pixels.size() && i < size_ * size_; ++i) {
+        for (std::size_t i = 0; i < pixels.size() && i < width_ * height_; ++i) {
             data[i * 3] = static_cast<unsigned char>(pixels[i] >> 16);
             data[i * 3 + 1] = static_cast<unsigned char>(pixels[i] >> 8);
             data[i * 3 + 2] = static_cast<unsigned char>(pixels[i]);
         }
-        bitmap_ = wxBitmap(image.Scale(static_cast<int>(size_ * scale_), static_cast<int>(size_ * scale_),
+        bitmap_ = wxBitmap(image.Scale(w * static_cast<int>(scale_), h * static_cast<int>(scale_),
                                        wxIMAGE_QUALITY_NEAREST));
         Refresh();
     }
 
+    /* The rectangle at (x, y), size w by h in picture pixels; it wraps past the right and bottom. */
+    void set_marker(unsigned x, unsigned y, unsigned w, unsigned h) {
+        marker_ = {static_cast<int>(x), static_cast<int>(y), static_cast<int>(w), static_cast<int>(h), true};
+        Refresh();
+    }
+    void clear_marker() {
+        marker_.on = false;
+        Refresh();
+    }
+    /* Faint lines every cell_w and cell_h picture pixels. */
+    void set_grid(unsigned cell_w, unsigned cell_h) {
+        cell_w_ = static_cast<int>(cell_w);
+        cell_h_ = static_cast<int>(cell_h);
+    }
+    /* Called with the picture pixel under the pointer, or (-1, -1) when it leaves. */
+    void on_hover(std::function<void(int, int)> hover) { hover_ = std::move(hover); }
+
 private:
-    unsigned size_;
+    struct Marker {
+        int x = 0, y = 0, w = 0, h = 0;
+        bool on = false;
+    };
+
+    void paint() {
+        wxPaintDC dc(this);
+        const int scale = static_cast<int>(scale_);
+        const int total_w = static_cast<int>(width_) * scale;
+        const int total_h = static_cast<int>(height_) * scale;
+
+        dc.SetBackground(*wxBLACK_BRUSH);
+        dc.Clear();
+        if (bitmap_.IsOk()) {
+            dc.DrawBitmap(bitmap_, 0, 0);
+        }
+        dc.SetBrush(*wxTRANSPARENT_BRUSH);
+        if (cell_w_ > 0 && cell_h_ > 0) {
+            dc.SetPen(wxPen(wxColour(128, 128, 128, 160), 1, wxPENSTYLE_DOT));
+            for (int x = cell_w_ * scale; x < total_w; x += cell_w_ * scale) {
+                dc.DrawLine(x, 0, x, total_h);
+            }
+            for (int y = cell_h_ * scale; y < total_h; y += cell_h_ * scale) {
+                dc.DrawLine(0, y, total_w, y);
+            }
+        }
+        if (marker_.on) {
+            dc.SetPen(wxPen(wxColour(255, 59, 48), 2));
+            for (const int dx : {0, -total_w}) {
+                for (const int dy : {0, -total_h}) {
+                    dc.DrawRectangle(marker_.x * scale + dx, marker_.y * scale + dy, marker_.w * scale,
+                                     marker_.h * scale);
+                }
+            }
+        }
+    }
+
+    unsigned width_;
+    unsigned height_;
     unsigned scale_;
     wxBitmap bitmap_;
+    Marker marker_;
+    int cell_w_ = 0;
+    int cell_h_ = 0;
+    std::function<void(int, int)> hover_;
 };
 
 /* The 32 entries of the palette RAM as swatches, the background's 16 above the sprites' 16, each
@@ -723,11 +799,21 @@ private:
         pc_button_->Enable(state.has_game && chosen_space() == MemorySpace::cpu);
     }
 
+    /* The Graphics tab: a choice of view, over the pattern tables or the nametables, and under them
+     * the palette. It scrolls, since the nametables' picture is as tall as the window. */
     wxWindow* make_graphics_page(wxWindow* parent) {
-        auto* page = new wxPanel(parent);
+        auto* page = new wxScrolledWindow(parent);
         auto* column = new wxBoxSizer(wxVERTICAL);
         auto* header = new wxBoxSizer(wxHORIZONTAL);
 
+        graphics_view_ = new wxChoice(page, wxID_ANY);
+        graphics_view_->Append("Pattern tables");
+        graphics_view_->Append("Nametables");
+        graphics_view_->SetSelection(0);
+        graphics_view_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
+            show_graphics_view();
+            draw_graphics();
+        });
         pattern_palette_ = new wxChoice(page, wxID_ANY);
         for (unsigned i = 0; i < 8; ++i) {
             pattern_palette_->Append(wxString::Format("%s palette %u", i < 4 ? "Background" : "Sprite", i % 4));
@@ -735,45 +821,98 @@ private:
         pattern_palette_->SetSelection(0);
         pattern_palette_->SetToolTip("The palette the pattern tables are drawn in");
         pattern_palette_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { draw_graphics(); });
-        header->Add(new wxStaticText(page, wxID_ANY, "Draw in"), wxSizerFlags().Center().Border(wxRIGHT, 8));
+        header->Add(new wxStaticText(page, wxID_ANY, "Show"), wxSizerFlags().Center().Border(wxRIGHT, 8));
+        header->Add(graphics_view_, wxSizerFlags().Border(wxRIGHT, 16));
+        pattern_palette_label_ = new wxStaticText(page, wxID_ANY, "Draw in");
+        header->Add(pattern_palette_label_, wxSizerFlags().Center().Border(wxRIGHT, 8));
         header->Add(pattern_palette_);
         column->Add(header, wxSizerFlags().Border(wxALL, 8));
 
-        auto* tables = new wxBoxSizer(wxHORIZONTAL);
-
+        pattern_box_ = new wxBoxSizer(wxHORIZONTAL);
         for (unsigned table = 0; table < 2; ++table) {
             auto* one = new wxBoxSizer(wxVERTICAL);
 
-            pattern_views_[table] = new PixelView(page, pattern_table_pixels, 2);
+            pattern_views_[table] = new PixelView(page, pattern_table_pixels, pattern_table_pixels, 2);
             one->Add(new wxStaticText(page, wxID_ANY, table == 0 ? "Pattern table $0000" : "Pattern table $1000"),
                      wxSizerFlags().Border(wxBOTTOM, 4));
             one->Add(pattern_views_[table]);
-            tables->Add(one, wxSizerFlags().Border(wxLEFT | wxRIGHT, 8));
+            pattern_box_->Add(one, wxSizerFlags().Border(wxLEFT | wxRIGHT, 8));
         }
-        column->Add(tables, wxSizerFlags().Border(wxBOTTOM, 8));
-        column->Add(new wxStaticText(page, wxID_ANY, "Palette: background above, sprites below"),
-                    wxSizerFlags().Border(wxLEFT | wxBOTTOM, 8));
+        column->Add(pattern_box_, wxSizerFlags().Border(wxBOTTOM, 8));
+
+        nametable_box_ = new wxBoxSizer(wxVERTICAL);
+        nametable_info_ = new wxStaticText(page, wxID_ANY, "");
+        nametable_tile_ = new wxStaticText(page, wxID_ANY, " ");
+        nametable_view_ = new PixelView(page, nametables_pixels_wide, nametables_pixels_high, 1);
+        nametable_view_->set_grid(256, 240);
+        nametable_view_->on_hover([this](int x, int y) {
+            if (!graphics_.nametable) {
+                return;
+            }
+            const std::string text = nametable_tile_text(graphics_.nametable, x, y);
+
+            nametable_tile_->SetLabel(text.empty() ? wxString(" ") : wxString(text));
+        });
+        nametable_box_->Add(nametable_info_, wxSizerFlags().Border(wxBOTTOM, 4));
+        nametable_box_->Add(nametable_view_);
+        nametable_box_->Add(nametable_tile_, wxSizerFlags().Border(wxTOP, 4));
+        column->Add(nametable_box_, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
+
+        palette_label_ = new wxStaticText(page, wxID_ANY, "Palette: background above, sprites below");
+        column->Add(palette_label_, wxSizerFlags().Border(wxLEFT | wxBOTTOM, 8));
         palette_view_ = new PaletteView(page);
-        column->Add(palette_view_, wxSizerFlags().Border(wxLEFT, 8));
+        column->Add(palette_view_, wxSizerFlags().Border(wxLEFT | wxBOTTOM, 8));
         page->SetSizer(column);
+        page->SetScrollRate(0, 10);
+        graphics_page_ = page;
+        show_graphics_view();
         return page;
+    }
+
+    bool showing_nametables() const { return graphics_view_->GetSelection() == 1; }
+
+    void show_graphics_view() {
+        const bool nametables = showing_nametables();
+
+        graphics_page_->GetSizer()->Show(pattern_box_, !nametables);
+        graphics_page_->GetSizer()->Show(nametable_box_, nametables);
+        pattern_palette_->Show(!nametables);
+        pattern_palette_label_->Show(!nametables);
+        graphics_page_->GetSizer()->Layout();
+        graphics_page_->FitInside();
     }
 
     void draw_graphics() {
         if (!graphics_.pattern || !graphics_.palette) {
             return;
         }
-        const auto colors = palette_colors(graphics_.palette,
-                                           static_cast<unsigned>(std::max(0, pattern_palette_->GetSelection())));
         std::array<std::uint8_t, 32> numbers{};
 
-        for (unsigned table = 0; table < 2; ++table) {
-            pattern_views_[table]->set(pattern_table_image(graphics_.pattern, table, colors));
-        }
         for (unsigned i = 0; i < 32; ++i) {
             numbers[i] = graphics_.palette(i);
         }
         palette_view_->set(numbers);
+        if (showing_nametables()) {
+            if (!graphics_.nametable || !graphics_.state) {
+                return;
+            }
+            const NametableState state = graphics_.state();
+            const ScrollPosition scroll = scroll_position(state.t, state.fine_x);
+
+            nametable_view_->set(nametables_image(graphics_.nametable, graphics_.pattern, graphics_.palette,
+                                                  (state.ctrl >> 4) & 1U));
+            nametable_view_->set_marker(scroll.x, scroll.y, 256, 240);
+            nametable_info_->SetLabel(wxString::Format("Mirroring: %s    Scroll: x %u, y %u    Background patterns: $%04X",
+                                                       mirroring_name(state.mirroring), scroll.x, scroll.y,
+                                                       ((state.ctrl >> 4) & 1U) * 0x1000U));
+            return;
+        }
+        const auto colors = palette_colors(graphics_.palette,
+                                           static_cast<unsigned>(std::max(0, pattern_palette_->GetSelection())));
+
+        for (unsigned table = 0; table < 2; ++table) {
+            pattern_views_[table]->set(pattern_table_image(graphics_.pattern, table, colors));
+        }
     }
 
     wxWindow* make_breakpoint_page(wxWindow* parent, const wxFont& mono) {
@@ -1004,8 +1143,17 @@ private:
     static constexpr int memory_tab = 1;  // Code, Memory, Breakpoints, Trace, Graphics
     static constexpr int graphics_tab = 4;
     GraphicsPeek graphics_;
+    wxScrolledWindow* graphics_page_ = nullptr;
+    wxChoice* graphics_view_ = nullptr;
     wxChoice* pattern_palette_ = nullptr;
+    wxStaticText* pattern_palette_label_ = nullptr;
+    wxStaticText* palette_label_ = nullptr;
+    wxBoxSizer* pattern_box_ = nullptr;
+    wxBoxSizer* nametable_box_ = nullptr;
     PixelView* pattern_views_[2] = {nullptr, nullptr};
+    PixelView* nametable_view_ = nullptr;
+    wxStaticText* nametable_info_ = nullptr;
+    wxStaticText* nametable_tile_ = nullptr;
     PaletteView* palette_view_ = nullptr;
     std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek_;
     std::uint16_t pc_ = 0;
