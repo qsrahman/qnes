@@ -302,8 +302,16 @@ the rest; the numbers stay as they are.
       scrolling the tab to the palette; five seconds of play with the view open). Not done: the hover
       line was not driven (the tools cannot move the pointer without a click); only tested by its text;
       no click to edit a tile; no per-line scroll for split screens.
-    - [ ] **9.7.4.3 — Sprites:** the 64 sprites of OAM as tiles with their position, tile, attribute
-      and flags, and the 8 of the line just evaluated.
+    - [x] **9.7.4.3 — Sprites:** a "Sprites" choice on the Graphics tab: the 64 sprites of OAM as a
+      sheet of 8 by 8 cells (`sprite_sheet_image`; 8 by 8 or 8 by 16 by `$2000` bit 5, each in its own
+      sprite palette with its flips, transparent pixels dark grey, hidden sprites (Y of `$EF` or more)
+      dimmed), a line naming the sprite under the pointer (`sprite_text`: OAM address, x, y, tile,
+      palette, behind, flips) with a rectangle on its cell. **Gate, met:** tests of the palette, the
+      flips, 8 by 16 tile and table choice, the 8 by 8 table from `$2000` bit 3, hidden Y and the
+      text; the window driven on Mega Man 3's title screen (the cursor is sprite 0, the other 63
+      dimmed). Not done: the hover line was not driven in the app; the 8 sprites of the line just
+      evaluated (secondary OAM) are not shown; the sheet is a list by OAM index, not positioned on
+      the screen.
   - [ ] **9.7.3 — Vsync:** Whether the picture can be drawn on the display's refresh with
     wxWidgets or a platform call, found out and recorded before any code (the plan's note that
     wxWidgets has no portable wait is from 2026-12-25 and was not looked up). **Gate:** the evidence

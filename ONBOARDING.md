@@ -50,7 +50,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/colors.h` | The colors the frontend's own drawing shares: `secondary_text` (the text color part of the way to the background, since the system's gray is too faint on a light window), `changed_color` (amber, darker on a light window) and `blend` |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent`, `palette_colors`, `pattern_table_image`, `nametables_image`, `scroll_position`, `nametable_tile_text`, `mirroring_name` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
+| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent`, `palette_colors`, `pattern_table_image`, `nametables_image`, `scroll_position`, `nametable_tile_text`, `mirroring_name`, `sprite_info`, `sprite_sheet_image`, `sprite_text` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -552,8 +552,15 @@ from `yyy NN YYYYY XXXXX`; it uses t, the temporary address, which holds what th
 a red rectangle that wraps at the picture's edges, draws dotted lines between the tables, and reports the pixel under the
 pointer, which `nametable_tile_text` turns into a line (table address of the tile and of its attribute byte,
 the byte, the palette). `Console::mirroring()` gives the arrangement for the line above the picture;
-`NametableState` carries `$2000`, t, the fine X and the mirroring in `GraphicsPeek`. The page is a
-`wxScrolledWindow`, since the picture is as tall as the window. *Trace* has the
+`PpuState` carries `$2000`, t, the fine X and the mirroring in `GraphicsPeek`. The page is a
+`wxScrolledWindow`, since the picture is as tall as the window. The third choice, *Sprites*, shows
+OAM (`Ppu::oam()` through `GraphicsPeek::oam`): `sprite_sheet_image` draws the 64 sprites as 8 columns by 8
+rows of cells, each 8 wide and 8 or 16 tall (`$2000` bit 5), in the sprite palette of its attribute with its
+flips and the pattern table the PPU would use (bit 3 for 8 by 8; the tile's bit 0 for 8 by 16, where the
+sprite is the even tile over the next, as `Ppu::fetch_sprite` does); transparent pixels are dark grey and
+sprites with a Y of `$EF` or more, which never show, are dimmed. `sprite_text` names one (OAM address,
+position, tile, palette, behind, flips); pointing at a cell shows it and outlines the cell. The picture
+resizes with the sprite height, so `PixelView::set` takes its height from the pixels. *Trace* has the
 Record trace box, a count, and the trace. The pane keeps no emulation state: `show_state` takes a
 `DebugState` (what to show, made by `Frame::refresh_debugger`), and its `Actions` are
 `std::function`s the `Frame` sets. Closing only hides it. The `Frame` (Machine > Debugger) makes it on first use and keeps
@@ -958,6 +965,12 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `the_pattern_table_of_the_picture_is_the_one_asked_for` | The same tile is color 0 from table 0 and color 3 from table 1 |
 | `the_scroll_window_comes_from_t_and_the_fine_x` | Coarse X, fine X, the nametable bits, coarse Y and fine Y, and the wrap past the picture |
 | `a_tile_under_the_pointer_is_named_with_its_addresses_and_palette` | The tile's address, column and row, byte, its attribute's address and value, the palette; nothing outside the picture |
+| `a_sprite_is_drawn_in_its_palette_with_transparent_pixels_grey` | A sprite's colors come from its own sprite palette; color 0 is grey |
+| `the_flips_turn_the_sprite_across_and_down` | Attribute bits 6 and 7 turn an asymmetric tile |
+| `a_tall_sprite_is_two_tiles_and_its_tile_bit_0_picks_the_table` | 8 by 16: the even tile over the next, table from bit 0, flipped down swaps the halves |
+| `the_small_sprites_pattern_table_is_the_one_bit_3_of_ctrl_picks` | The same tile is empty from table 0 and solid from table 1 |
+| `a_sprite_at_ef_or_below_is_hidden_and_drawn_dimmed` | `$EE` shows, `$EF` is hidden and a third as bright |
+| `a_sprite_is_named_with_its_place_tile_palette_and_flags` | The line for a sprite, with and without flags and the hidden mark |
 | `a_trace_as_text_is_its_lines_oldest_first_each_ended_by_a_newline` | `text()` joins the lines in order with newlines; an empty trace is empty |
 | `clearing_a_trace_empties_it` | `clear` leaves none |
 | `the_cpu_is_between_instructions_only_at_a_boundary` | After reset and a step, yes; one tick into `LDA #$12`, no; asking changes no register |

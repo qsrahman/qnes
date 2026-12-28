@@ -25,7 +25,7 @@ namespace qnes {
 /* What the pane shows, which the frame makes: everything it needs and nothing of the emulation. */
 /* What the Graphics tab reads: a byte of the pattern tables ($0000-$1FFF as the board maps them
  * now) and an entry (0-31) of the palette RAM. Both stay valid until the next `show_state`. */
-struct NametableState {
+struct PpuState {
     std::uint8_t ctrl = 0;  // $2000: bit 4 is the background's pattern table
     std::uint16_t t = 0;    // the temporary VRAM address, which holds the scroll the game set
     std::uint8_t fine_x = 0;
@@ -36,7 +36,8 @@ struct GraphicsPeek {
     std::function<std::uint8_t(std::uint16_t)> pattern;
     std::function<std::uint8_t(unsigned)> palette;
     std::function<std::uint8_t(std::uint16_t)> nametable;  // $2000-$2FFF as the board mirrors it
-    std::function<NametableState()> state;
+    std::function<std::uint8_t(unsigned)> oam;              // a byte of sprite memory, 0-255
+    std::function<PpuState()> state;
 };
 
 struct DebugState {
@@ -82,9 +83,16 @@ public:
         });
     }
 
+    /* The picture is as wide as the view and as tall as the pixels make it, which resizes the view. */
     void set(const std::vector<std::uint32_t>& pixels) {
         const int w = static_cast<int>(width_);
-        const int h = static_cast<int>(height_);
+        const int h = static_cast<int>(pixels.size() / width_);
+
+        if (static_cast<unsigned>(h) != height_) {
+            height_ = static_cast<unsigned>(h);
+            SetMinSize(wxSize(w * static_cast<int>(scale_), h * static_cast<int>(scale_)));
+            SetSize(GetMinSize());
+        }
         wxImage image(w, h, false);
         unsigned char* data = image.GetData();
 
@@ -809,6 +817,7 @@ private:
         graphics_view_ = new wxChoice(page, wxID_ANY);
         graphics_view_->Append("Pattern tables");
         graphics_view_->Append("Nametables");
+        graphics_view_->Append("Sprites");
         graphics_view_->SetSelection(0);
         graphics_view_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) {
             show_graphics_view();
@@ -858,6 +867,33 @@ private:
         nametable_box_->Add(nametable_tile_, wxSizerFlags().Border(wxTOP, 4));
         column->Add(nametable_box_, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
 
+        sprite_box_ = new wxBoxSizer(wxVERTICAL);
+        sprite_info_ = new wxStaticText(page, wxID_ANY, "");
+        sprite_text_ = new wxStaticText(page, wxID_ANY, " ");
+        sprite_view_ = new PixelView(page, sprite_sheet_columns * 8, sprite_sheet_rows * 16, sprite_scale);
+        sprite_view_->on_hover([this](int x, int y) {
+            if (!graphics_.oam || !graphics_.state || x < 0 || y < 0) {
+                sprite_text_->SetLabel(" ");
+                sprite_view_->clear_marker();
+                return;
+            }
+            const unsigned height = sprite_height(graphics_.state().ctrl);
+            const unsigned column = static_cast<unsigned>(x) / 8;
+            const unsigned row = static_cast<unsigned>(y) / height;
+
+            if (column >= sprite_sheet_columns || row >= sprite_sheet_rows) {
+                sprite_text_->SetLabel(" ");
+                sprite_view_->clear_marker();
+                return;
+            }
+            sprite_text_->SetLabel(sprite_text(graphics_.oam, row * sprite_sheet_columns + column));
+            sprite_view_->set_marker(column * 8, row * height, 8, height);
+        });
+        sprite_box_->Add(sprite_info_, wxSizerFlags().Border(wxBOTTOM, 4));
+        sprite_box_->Add(sprite_view_);
+        sprite_box_->Add(sprite_text_, wxSizerFlags().Border(wxTOP, 4));
+        column->Add(sprite_box_, wxSizerFlags().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
+
         palette_label_ = new wxStaticText(page, wxID_ANY, "Palette: background above, sprites below");
         column->Add(palette_label_, wxSizerFlags().Border(wxLEFT | wxBOTTOM, 8));
         palette_view_ = new PaletteView(page);
@@ -870,14 +906,16 @@ private:
     }
 
     bool showing_nametables() const { return graphics_view_->GetSelection() == 1; }
+    bool showing_sprites() const { return graphics_view_->GetSelection() == 2; }
 
     void show_graphics_view() {
-        const bool nametables = showing_nametables();
+        const bool patterns = !showing_nametables() && !showing_sprites();
 
-        graphics_page_->GetSizer()->Show(pattern_box_, !nametables);
-        graphics_page_->GetSizer()->Show(nametable_box_, nametables);
-        pattern_palette_->Show(!nametables);
-        pattern_palette_label_->Show(!nametables);
+        graphics_page_->GetSizer()->Show(pattern_box_, patterns);
+        graphics_page_->GetSizer()->Show(nametable_box_, showing_nametables());
+        graphics_page_->GetSizer()->Show(sprite_box_, showing_sprites());
+        pattern_palette_->Show(patterns);
+        pattern_palette_label_->Show(patterns);
         graphics_page_->GetSizer()->Layout();
         graphics_page_->FitInside();
     }
@@ -892,11 +930,28 @@ private:
             numbers[i] = graphics_.palette(i);
         }
         palette_view_->set(numbers);
+        if (showing_sprites()) {
+            if (!graphics_.oam || !graphics_.state) {
+                return;
+            }
+            const std::uint8_t ctrl = graphics_.state().ctrl;
+            const unsigned height = sprite_height(ctrl);
+
+            sprite_view_->set_grid(8, height);
+            sprite_view_->set(sprite_sheet_image(graphics_.oam, graphics_.pattern, graphics_.palette, ctrl));
+            sprite_info_->SetLabel(wxString::Format("8 by %u sprites, patterns from %s; hidden sprites (Y of $EF or more) are dimmed",
+                                                    height,
+                                                    height == 16 ? "the tile's bit 0"
+                                                                 : ((ctrl & 8U) != 0 ? "$1000" : "$0000")));
+            graphics_page_->GetSizer()->Layout();
+            graphics_page_->FitInside();
+            return;
+        }
         if (showing_nametables()) {
             if (!graphics_.nametable || !graphics_.state) {
                 return;
             }
-            const NametableState state = graphics_.state();
+            const PpuState state = graphics_.state();
             const ScrollPosition scroll = scroll_position(state.t, state.fine_x);
 
             nametable_view_->set(nametables_image(graphics_.nametable, graphics_.pattern, graphics_.palette,
@@ -1154,6 +1209,11 @@ private:
     PixelView* nametable_view_ = nullptr;
     wxStaticText* nametable_info_ = nullptr;
     wxStaticText* nametable_tile_ = nullptr;
+    wxBoxSizer* sprite_box_ = nullptr;
+    PixelView* sprite_view_ = nullptr;
+    wxStaticText* sprite_info_ = nullptr;
+    wxStaticText* sprite_text_ = nullptr;
+    static constexpr unsigned sprite_scale = 3;
     PaletteView* palette_view_ = nullptr;
     std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek_;
     std::uint16_t pc_ = 0;

@@ -1409,8 +1409,11 @@ private:
                 [this](std::uint16_t address) -> std::uint8_t {
                     return console_ ? console_->ppu().peek_nametable(address) : 0;
                 },
+                [this](unsigned index) -> std::uint8_t {
+                    return console_ ? console_->ppu().oam()[index & 0xFF] : 0;
+                },
                 [this]() {
-                    qnes::NametableState state;
+                    qnes::PpuState state;
 
                     if (console_) {
                         state.ctrl = console_->ppu().ctrl();

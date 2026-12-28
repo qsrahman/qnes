@@ -382,6 +382,98 @@ inline std::string nametable_tile_text(const std::function<std::uint8_t(std::uin
     return text;
 }
 
+/*
+ * Sprite memory (OAM) as 64 sprites of 4 bytes: Y, tile, attribute, X
+ * (https://www.nesdev.org/wiki/PPU_OAM). Y is one less than the line the sprite's top row is drawn
+ * on, so a Y of $EF or more puts it below the last line, where it never shows. The attribute's bits 0-1
+ * are the palette (the sprites' four), bit 5 draws it behind the background, bits 6 and 7 flip it
+ * across and down. With 8 by 8 sprites ($2000 bit 5 clear) the tile is in the pattern table bit 3
+ * picks; with 8 by 16 the tile's bit 0 picks the table and the sprite is the even tile over the next.
+ * (The flips and tile arithmetic are the PPU's own, `Ppu::fetch_sprite`.)
+ */
+struct SpriteInfo {
+    std::uint8_t y;
+    std::uint8_t tile;
+    std::uint8_t attribute;
+    std::uint8_t x;
+
+    unsigned palette() const { return attribute & 3U; }
+    bool behind() const { return (attribute & 0x20U) != 0; }
+    bool flip_x() const { return (attribute & 0x40U) != 0; }
+    bool flip_y() const { return (attribute & 0x80U) != 0; }
+    bool hidden() const { return y >= 0xEF; }
+};
+
+inline SpriteInfo sprite_info(const std::function<std::uint8_t(unsigned)>& oam, unsigned index) {
+    return {oam(index * 4), oam(index * 4 + 1), oam(index * 4 + 2), oam(index * 4 + 3)};
+}
+
+/* The 64 sprites as a sheet of 8 columns by 8 rows of cells, each 8 pixels wide and 8 or 16 tall
+ * (`$2000` bit 5), drawn in their own sprite palette with their flips; a transparent pixel is dark
+ * grey, and a sprite that is hidden (Y of $EF or more) is dimmed to a third. */
+constexpr unsigned sprite_sheet_columns = 8;
+constexpr unsigned sprite_sheet_rows = 8;
+constexpr std::uint32_t sprite_transparent = 0x303030;
+
+inline unsigned sprite_height(std::uint8_t ctrl) {
+    return (ctrl & 0x20U) != 0 ? 16 : 8;
+}
+
+inline std::vector<std::uint32_t> sprite_sheet_image(
+    const std::function<std::uint8_t(unsigned)>& oam,
+    const std::function<std::uint8_t(std::uint16_t)>& peek_pattern,
+    const std::function<std::uint8_t(unsigned)>& peek_palette, std::uint8_t ctrl) {
+    const unsigned height = sprite_height(ctrl);
+    const unsigned width = sprite_sheet_columns * 8;
+    std::vector<std::uint32_t> pixels(width * sprite_sheet_rows * height);
+
+    for (unsigned index = 0; index < 64; ++index) {
+        const SpriteInfo sprite = sprite_info(oam, index);
+        const auto colors = palette_colors(peek_palette, 4 + sprite.palette());
+        const unsigned cell_x = (index % sprite_sheet_columns) * 8;
+        const unsigned cell_y = (index / sprite_sheet_columns) * height;
+
+        for (unsigned py = 0; py < height; ++py) {
+            const unsigned row = sprite.flip_y() ? height - 1 - py : py;
+            unsigned table = (ctrl & 0x08U) != 0 ? 1 : 0;
+            unsigned tile = sprite.tile;
+
+            if (height == 16) {
+                table = sprite.tile & 1U;
+                tile = (sprite.tile & 0xFEU) + (row >= 8 ? 1U : 0U);
+            }
+            const auto address = static_cast<std::uint16_t>(table * 0x1000 + tile * 16 + (row & 7U));
+            const std::uint8_t low = peek_pattern(address);
+            const std::uint8_t high = peek_pattern(static_cast<std::uint16_t>(address + 8));
+
+            for (unsigned px = 0; px < 8; ++px) {
+                const unsigned bit = sprite.flip_x() ? px : 7 - px;
+                const unsigned value = ((low >> bit) & 1U) | (((high >> bit) & 1U) << 1);
+                std::uint32_t color = value == 0 ? sprite_transparent : colors[value];
+
+                if (sprite.hidden()) {
+                    color = ((((color >> 16) & 0xFFU) / 3) << 16) | ((((color >> 8) & 0xFFU) / 3) << 8) |
+                            ((color & 0xFFU) / 3);
+                }
+                pixels[(cell_y + py) * width + cell_x + px] = color;
+            }
+        }
+    }
+    return pixels;
+}
+
+/* A sprite as a line of text: its place, tile, palette and flags. */
+inline std::string sprite_text(const std::function<std::uint8_t(unsigned)>& oam, unsigned index) {
+    const SpriteInfo sprite = sprite_info(oam, index);
+    char text[160];
+
+    std::snprintf(text, sizeof text, "Sprite %u at $%02X: x %u, y %u%s, tile $%02X, palette %u%s%s%s",
+                  index, index * 4, sprite.x, sprite.y, sprite.hidden() ? " (hidden)" : "", sprite.tile,
+                  sprite.palette(), sprite.behind() ? ", behind the background" : "",
+                  sprite.flip_x() ? ", flipped across" : "", sprite.flip_y() ? ", flipped down" : "");
+    return text;
+}
+
 /* Where each part of a `format_hex_row` line is, in characters from its start, so that a pane can
  * draw a byte or a character on its own (to mark it): the two hex digits of byte i begin at
  * `byte[i]`, and the character of byte i is at `ascii + i`. */

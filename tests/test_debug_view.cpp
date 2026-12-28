@@ -439,4 +439,155 @@ TEST(a_tile_under_the_pointer_is_named_with_its_addresses_and_palette) {
     return true;
 }
 
+/* Sprite memory: sprite i is bytes 4i to 4i + 3, Y, tile, attribute, X. */
+struct Oam {
+    std::array<std::uint8_t, 256> bytes{};
+
+    Oam() {
+        for (unsigned i = 0; i < 64; ++i) {
+            bytes[i * 4] = 0xFF;  // every sprite hidden until set
+        }
+    }
+    void set(unsigned index, std::uint8_t y, std::uint8_t tile, std::uint8_t attribute, std::uint8_t x) {
+        bytes[index * 4] = y;
+        bytes[index * 4 + 1] = tile;
+        bytes[index * 4 + 2] = attribute;
+        bytes[index * 4 + 3] = x;
+    }
+    std::function<std::uint8_t(unsigned)> peek() const {
+        return [this](unsigned index) { return bytes[index]; };
+    }
+};
+
+/* Patterns for the sprite tests: tile 2 of table 0 has only its top-left pixel (color 1) and its
+ * bottom-right (color 2); tile 3 of table 0 is solid color 3; every tile of table 1 is solid color 3. */
+std::uint8_t sprite_patterns(std::uint16_t address) {
+    const unsigned table = address >> 12;
+    const unsigned tile = (address & 0xFFF) / 16;
+    const unsigned row = address & 7U;
+    const bool high_plane = (address & 8U) != 0;
+
+    if (table == 1) {
+        return 0xFF;
+    }
+    if (tile == 2) {
+        if (!high_plane && row == 0) {
+            return 0x80;  // low plane: the top-left pixel, color 1
+        }
+        if (high_plane && row == 7) {
+            return 0x01;  // high plane: the bottom-right pixel, color 2
+        }
+        return 0;
+    }
+    return tile == 3 ? 0xFF : 0x00;
+}
+
+const auto sprite_palette = [](unsigned index) -> std::uint8_t {
+    return static_cast<std::uint8_t>(index == 0 ? 0x0F : 0x10 + index);  // color numbers that name their entry
+};
+
+TEST(a_sprite_is_drawn_in_its_palette_with_transparent_pixels_grey) {
+    Oam oam;
+
+    oam.set(0, 20, 2, 0x01, 40);  // palette 1 of the sprites: palette 5
+    const auto image = qnes::sprite_sheet_image(oam.peek(), sprite_patterns, sprite_palette, 0x00);
+
+    CHECK(image.size() == 64 * 64);
+    CHECK(image[0] == qnes::rgb(0x10 + 5 * 4 + 1));          // top left: color 1
+    CHECK(image[7 * 64 + 7] == qnes::rgb(0x10 + 5 * 4 + 2));  // bottom right: color 2
+    CHECK(image[1] == qnes::sprite_transparent);
+    return true;
+}
+
+TEST(the_flips_turn_the_sprite_across_and_down) {
+    Oam oam;
+
+    oam.set(0, 20, 2, 0x40, 0);  // flipped across
+    oam.set(1, 20, 2, 0x80, 0);  // flipped down
+    oam.set(2, 20, 2, 0xC0, 0);  // both
+    const auto image = qnes::sprite_sheet_image(oam.peek(), sprite_patterns, sprite_palette, 0x00);
+    const auto at = [&](unsigned sprite, unsigned x, unsigned y) {
+        return image[((sprite / 8) * 8 + y) * 64 + (sprite % 8) * 8 + x];
+    };
+    const std::uint32_t one = qnes::rgb(0x10 + 4 * 4 + 1);
+    const std::uint32_t two = qnes::rgb(0x10 + 4 * 4 + 2);
+
+    CHECK(at(0, 7, 0) == one && at(0, 0, 7) == two);
+    CHECK(at(1, 0, 7) == one && at(1, 7, 0) == two);
+    CHECK(at(2, 7, 7) == one && at(2, 0, 0) == two);
+    return true;
+}
+
+/* With 8 by 16 sprites the tile's bit 0 picks the table and the sprite is the even tile over the next. */
+TEST(a_tall_sprite_is_two_tiles_and_its_tile_bit_0_picks_the_table) {
+    Oam oam;
+
+    oam.set(0, 20, 2, 0x00, 0);  // tiles 2 and 3 of table 0
+    oam.set(1, 20, 3, 0x00, 0);  // odd tile: table 1, tiles 2 and 3 (both solid there)
+    const auto image = qnes::sprite_sheet_image(oam.peek(), sprite_patterns, sprite_palette, 0x20);
+    const unsigned width = 64;
+
+    CHECK(image.size() == 64 * 128);
+    CHECK(image[0] == qnes::rgb(0x10 + 4 * 4 + 1));                   // tile 2's top left
+    CHECK(image[8 * width + 3] == qnes::rgb(0x10 + 4 * 4 + 3));        // tile 3, below, is solid
+    CHECK(image[0 * width + 8] == qnes::rgb(0x10 + 4 * 4 + 3));        // sprite 1, from table 1
+    CHECK(image[15 * width + 15] == qnes::rgb(0x10 + 4 * 4 + 3));
+    // Flipped down, the lower tile comes first.
+    Oam flipped;
+
+    flipped.set(0, 20, 2, 0x80, 0);
+    const auto down = qnes::sprite_sheet_image(flipped.peek(), sprite_patterns, sprite_palette, 0x20);
+
+    CHECK(down[0] == qnes::rgb(0x10 + 4 * 4 + 3));  // tile 3's row 7 on top
+    CHECK(down[8 * width + 7] == qnes::rgb(0x10 + 4 * 4 + 2));  // tile 2's row 7, now in the middle
+    CHECK(down[15 * width + 0] == qnes::rgb(0x10 + 4 * 4 + 1));  // tile 2's row 0 at the bottom
+    return true;
+}
+
+TEST(the_small_sprites_pattern_table_is_the_one_bit_3_of_ctrl_picks) {
+    Oam oam;
+
+    oam.set(0, 20, 0, 0x00, 0);  // tile 0: empty in table 0, solid in table 1
+    const auto low = qnes::sprite_sheet_image(oam.peek(), sprite_patterns, sprite_palette, 0x00);
+    const auto high = qnes::sprite_sheet_image(oam.peek(), sprite_patterns, sprite_palette, 0x08);
+
+    CHECK(low[0] == qnes::sprite_transparent);
+    CHECK(high[0] == qnes::rgb(0x10 + 4 * 4 + 3));
+    return true;
+}
+
+TEST(a_sprite_at_ef_or_below_is_hidden_and_drawn_dimmed) {
+    Oam oam;
+
+    oam.set(0, 0xEE, 3, 0x00, 0);  // the last Y with a visible row
+    oam.set(1, 0xEF, 3, 0x00, 0);
+    CHECK(!qnes::sprite_info(oam.peek(), 0).hidden() && qnes::sprite_info(oam.peek(), 1).hidden());
+    const auto image = qnes::sprite_sheet_image(oam.peek(), sprite_patterns, sprite_palette, 0x00);
+    const std::uint32_t shown = qnes::rgb(0x10 + 4 * 4 + 3);
+    const std::uint32_t dim = image[8];
+
+    CHECK(image[0] == shown);
+    CHECK(dim != shown);
+    CHECK(((dim >> 16) & 0xFF) == ((shown >> 16) & 0xFF) / 3);
+    CHECK(((dim >> 8) & 0xFF) == ((shown >> 8) & 0xFF) / 3);
+    CHECK((dim & 0xFF) == (shown & 0xFF) / 3);
+    return true;
+}
+
+TEST(a_sprite_is_named_with_its_place_tile_palette_and_flags) {
+    Oam oam;
+
+    oam.set(5, 100, 0x3A, 0xE2, 77);
+    const std::string text = qnes::sprite_text(oam.peek(), 5);
+
+    CHECK(text.find("Sprite 5 at $14") != std::string::npos);
+    CHECK(text.find("x 77, y 100") != std::string::npos);
+    CHECK(text.find("tile $3A") != std::string::npos && text.find("palette 2") != std::string::npos);
+    CHECK(text.find("behind the background") != std::string::npos);
+    CHECK(text.find("flipped across") != std::string::npos && text.find("flipped down") != std::string::npos);
+    CHECK(text.find("hidden") == std::string::npos);
+    CHECK(qnes::sprite_text(Oam{}.peek(), 0).find("(hidden)") != std::string::npos);
+    return true;
+}
+
 }  // namespace
