@@ -2,7 +2,9 @@
 #include <console.h>
 #include <debug_view.h>
 
+#include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -264,6 +266,69 @@ TEST(clearing_a_trace_empties_it) {
     CHECK(log.size() == 2);
     log.clear();
     CHECK(log.size() == 0);
+    return true;
+}
+
+/* A tile whose rows are given, as 8 low-plane bytes then 8 high-plane bytes, at the given tile of
+ * table 0; every other byte is 0. */
+std::function<std::uint8_t(std::uint16_t)> chr_with_tile(unsigned tile, std::vector<std::uint8_t> bytes) {
+    return [tile, bytes](std::uint16_t address) -> std::uint8_t {
+        const unsigned offset = address - tile * 16U;
+
+        return address < 0x1000 && offset < 16 ? bytes[offset] : 0;
+    };
+}
+
+/* The low plane's bit is the pixel's bit 0, the high plane's its bit 1, and bit 7 is the left pixel. */
+TEST(a_pattern_tile_has_its_planes_in_8_and_8_bytes_and_the_left_pixel_in_bit_7) {
+    std::vector<std::uint8_t> bytes(16, 0);
+
+    bytes[0] = 0x80;  // row 0: the low plane's leftmost pixel
+    bytes[8] = 0x40;  // row 0: the high plane's second pixel
+    bytes[3] = 0xFF;  // row 3: low plane everywhere
+    bytes[11] = 0xFF;  // row 3: and the high plane
+    const std::array<std::uint32_t, 4> colors = {0x000000, 0x111111, 0x222222, 0x333333};
+    const auto image = qnes::pattern_table_image(chr_with_tile(0, bytes), 0, colors);
+
+    CHECK(image.size() == 128 * 128);
+    CHECK(image[0] == colors[1] && image[1] == colors[2] && image[2] == colors[0]);
+    CHECK(image[3 * 128] == colors[3] && image[3 * 128 + 7] == colors[3] && image[3 * 128 + 8] == colors[0]);
+    CHECK(image[128] == colors[0]);  // row 1 is empty
+    return true;
+}
+
+/* 16 tiles to a row, and table 1 is the pattern space's second half. */
+TEST(the_tiles_are_16_to_a_row_and_the_second_table_is_at_1000) {
+    std::vector<std::uint8_t> bytes(16, 0);
+
+    bytes[0] = 0x80;
+    const std::array<std::uint32_t, 4> colors = {0x000000, 0xAAAAAA, 0x222222, 0x333333};
+    const auto first = qnes::pattern_table_image(chr_with_tile(17, bytes), 0, colors);
+
+    CHECK(first[8 * 128 + 8] == colors[1]);  // tile 17: column 1, row 1 of tiles
+    CHECK(first[0] == colors[0]);
+    const auto peek = [&](std::uint16_t address) -> std::uint8_t {
+        return address == 0x1000 ? 0x80 : 0;  // table 1, tile 0
+    };
+
+    CHECK(qnes::pattern_table_image(peek, 1, colors)[0] == colors[1]);
+    CHECK(qnes::pattern_table_image(peek, 0, colors)[0] == colors[0]);
+    return true;
+}
+
+/* Entry 0 of each palette is the universal backdrop; 4-7 are the sprites'. */
+TEST(a_palette_is_the_backdrop_and_three_entries_of_its_own) {
+    std::array<std::uint8_t, 32> ram{};
+
+    for (unsigned i = 0; i < 32; ++i) {
+        ram[i] = static_cast<std::uint8_t>(i + 1);
+    }
+    const auto peek = [&](unsigned index) { return ram[index]; };
+    const auto bg = qnes::palette_colors(peek, 1);
+    const auto sprite = qnes::palette_colors(peek, 4);
+
+    CHECK(bg[0] == qnes::rgb(1) && bg[1] == qnes::rgb(6) && bg[3] == qnes::rgb(8));
+    CHECK(sprite[0] == qnes::rgb(1) && sprite[1] == qnes::rgb(18) && sprite[3] == qnes::rgb(20));
     return true;
 }
 

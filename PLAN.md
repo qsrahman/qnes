@@ -277,6 +277,22 @@ the rest; the numbers stay as they are.
     tests of the line text, the bound, one line per instruction and `clear`, and the window driven.
     Not done: writing a trace to a file; a cycle-level trace; lines are wider than the pane, so it
     scrolls sideways.
+  - [ ] **9.7.4 — Graphics viewer** (added 2026-12-28, after "How can the debugger be improved for game
+    developers"; each numbered part is one review turn): a Graphics tab over the PPU's memory with no
+    side effect.
+    - [x] **9.7.4.1 — Pattern tables and palette:** `Ppu::peek_pattern` and `Ppu::peek_palette` (not
+      through the PPU's bus, which tells the board the address), `palette_colors` and
+      `pattern_table_image` in `debug_view.h`, and the tab: both pattern tables at 2x, a choice of the
+      8 palettes to draw them in, and the 32 palette entries as swatches with their color numbers,
+      refreshed every 200 ms while the game runs. **Gate, met:** unit tests of the tile layout (planes,
+      the left pixel in bit 7, 16 tiles a row, table 1 at `$1000`), the palette's backdrop, and that
+      a peek touches no board state; the window driven on Mega Man 3 (the title screen's tiles and
+      colors, and a change as the game runs). The debugger window is taller (700) so the palette shows.
+      Not done: the palette in use is not outlined; no tile can be clicked to show its address.
+    - [ ] **9.7.4.2 — Nametables:** the four tables as a 512 by 480 picture from the nametable,
+      attribute and pattern bytes, with the scroll window and the mirroring shown.
+    - [ ] **9.7.4.3 — Sprites:** the 64 sprites of OAM as tiles with their position, tile, attribute
+      and flags, and the 8 of the line just evaluated.
   - [ ] **9.7.3 — Vsync:** Whether the picture can be drawn on the display's refresh with
     wxWidgets or a platform call, found out and recorded before any code (the plan's note that
     wxWidgets has no portable wait is from 2026-12-25 and was not looked up). **Gate:** the evidence

@@ -127,6 +127,15 @@ public:
      * get it, with no side effect: for a test runner and a debugger. */
     std::uint8_t peek_nametable(std::uint16_t address) const { return vram_[nametable_index(address)]; }
 
+    /* A byte of the pattern tables ($0000-$1FFF, as the board maps them now) and an entry of the
+     * palette RAM (0-31, with the sprite palettes' backdrop entries as the background's), read with no
+     * side effect: not through the PPU's own bus, which tells the board the address (its A12
+     * filter and the MMC2 latches watch it): for a debugger. */
+    std::uint8_t peek_pattern(std::uint16_t address) const {
+        return mapper_->ppu_read(address & 0x1FFF);
+    }
+    std::uint8_t peek_palette(unsigned index) const;
+
     /* Sets a byte of a nametable as `peek_nametable` reads it, or of sprite memory, with no side
      * effect: for a debugger. */
     void poke_nametable(std::uint16_t address, std::uint8_t value) {

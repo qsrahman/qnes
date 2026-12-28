@@ -5,7 +5,9 @@
 #include <cpu_bus.h>
 #include <debugger.h>
 #include <m6502.h>
+#include <palette.h>
 
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -216,6 +218,55 @@ inline SpaceExtent space_extent(MemorySpace space) {
  * poke (`CpuBus::poke`, `Ppu::poke_nametable`, `Ppu::poke_oam`). */
 inline bool memory_editable(MemorySpace space, std::uint16_t address) {
     return space != MemorySpace::cpu || address < 0x2000;
+}
+
+/*
+ * The graphics viewer's pictures. A pattern table is 256 tiles of 8 by 8 pixels, shown as 16 by 16
+ * tiles (128 by 128 pixels): a tile is 16 bytes, the low bit of each pixel in the first 8 and the
+ * high bit in the next 8, the leftmost pixel in bit 7 (https://www.nesdev.org/wiki/PPU_pattern_tables).
+ * A pixel's 2 bits pick one of the 4 colors of a palette; the picture is 0x00RRGGBB, row by row.
+ */
+constexpr unsigned pattern_table_pixels = 128;
+
+/* The 4 colors of palette `which`: 0-3 are the background's, 4-7 the sprites'. Entry 0 of each is the
+ * universal backdrop. `peek_palette` takes an index of the palette RAM, 0-31, and each color
+ * is the PPU's color number (no emphasis), turned to RGB with `rgb`. */
+inline std::array<std::uint32_t, 4> palette_colors(
+    const std::function<std::uint8_t(unsigned)>& peek_palette, unsigned which) {
+    std::array<std::uint32_t, 4> colors{};
+
+    colors[0] = rgb(peek_palette(0) & 0x3FU);
+    for (unsigned i = 1; i < 4; ++i) {
+        colors[i] = rgb(peek_palette(which * 4 + i) & 0x3FU);
+    }
+    return colors;
+}
+
+/* Table 0 ($0000) or 1 ($1000), drawn in the given 4 colors. */
+inline std::vector<std::uint32_t> pattern_table_image(
+    const std::function<std::uint8_t(std::uint16_t)>& peek_pattern, unsigned table,
+    const std::array<std::uint32_t, 4>& colors) {
+    std::vector<std::uint32_t> pixels(pattern_table_pixels * pattern_table_pixels);
+    const std::uint16_t base = static_cast<std::uint16_t>(table * 0x1000);
+
+    for (unsigned tile = 0; tile < 256; ++tile) {
+        const unsigned tile_x = (tile % 16) * 8;
+        const unsigned tile_y = (tile / 16) * 8;
+
+        for (unsigned row = 0; row < 8; ++row) {
+            const auto address = static_cast<std::uint16_t>(base + tile * 16 + row);
+            const std::uint8_t low = peek_pattern(address);
+            const std::uint8_t high = peek_pattern(static_cast<std::uint16_t>(address + 8));
+
+            for (unsigned x = 0; x < 8; ++x) {
+                const unsigned bit = 7 - x;
+                const unsigned value = ((low >> bit) & 1U) | (((high >> bit) & 1U) << 1);
+
+                pixels[(tile_y + row) * pattern_table_pixels + tile_x + x] = colors[value];
+            }
+        }
+    }
+    return pixels;
 }
 
 /* Where each part of a `format_hex_row` line is, in characters from its start, so that a pane can

@@ -527,6 +527,10 @@ std::size_t Ppu::nametable_index(std::uint16_t address) const {
     return page * 0x400 + (address & 0x3FF);
 }
 
+std::uint8_t Ppu::peek_palette(unsigned index) const {
+    return palette_[palette_index(static_cast<std::uint16_t>(index))];
+}
+
 std::uint8_t Ppu::memory_read(std::uint16_t address) {
     address &= address_mask;
     mapper_->ppu_address(address, dots_);

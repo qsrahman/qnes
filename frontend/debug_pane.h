@@ -23,6 +23,13 @@
 namespace qnes {
 
 /* What the pane shows, which the frame makes: everything it needs and nothing of the emulation. */
+/* What the Graphics tab reads: a byte of the pattern tables ($0000-$1FFF as the board maps them
+ * now) and an entry (0-31) of the palette RAM. Both stay valid until the next `show_state`. */
+struct GraphicsPeek {
+    std::function<std::uint8_t(std::uint16_t)> pattern;
+    std::function<std::uint8_t(unsigned)> palette;
+};
+
 struct DebugState {
     bool has_game = false;
     bool running = false;  // the game is running, so the first button pauses it
@@ -36,6 +43,90 @@ struct DebugState {
     /* A byte of a memory, with no side effect; empty without a game. The Memory tab calls it as
      * it scrolls, so it must stay valid until the next `show_state`. */
     std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek;
+    GraphicsPeek graphics;  // for the Graphics tab, with no side effect; empty without a game
+};
+
+/* A square picture of 0x00RRGGBB pixels, shown a whole number of times larger with no smoothing. */
+class PixelView : public wxPanel {
+public:
+    PixelView(wxWindow* parent, unsigned size, unsigned scale)
+        : wxPanel(parent, wxID_ANY, wxDefaultPosition,
+                  wxSize(static_cast<int>(size * scale), static_cast<int>(size * scale))),
+          size_(size),
+          scale_(scale) {
+        SetMinSize(wxSize(static_cast<int>(size * scale), static_cast<int>(size * scale)));
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxPaintDC dc(this);
+
+            dc.SetBackground(*wxBLACK_BRUSH);
+            dc.Clear();
+            if (bitmap_.IsOk()) {
+                dc.DrawBitmap(bitmap_, 0, 0);
+            }
+        });
+    }
+
+    void set(const std::vector<std::uint32_t>& pixels) {
+        wxImage image(static_cast<int>(size_), static_cast<int>(size_), false);
+        unsigned char* data = image.GetData();
+
+        for (std::size_t i = 0; i < pixels.size() && i < size_ * size_; ++i) {
+            data[i * 3] = static_cast<unsigned char>(pixels[i] >> 16);
+            data[i * 3 + 1] = static_cast<unsigned char>(pixels[i] >> 8);
+            data[i * 3 + 2] = static_cast<unsigned char>(pixels[i]);
+        }
+        bitmap_ = wxBitmap(image.Scale(static_cast<int>(size_ * scale_), static_cast<int>(size_ * scale_),
+                                       wxIMAGE_QUALITY_NEAREST));
+        Refresh();
+    }
+
+private:
+    unsigned size_;
+    unsigned scale_;
+    wxBitmap bitmap_;
+};
+
+/* The 32 entries of the palette RAM as swatches, the background's 16 above the sprites' 16, each
+ * with its color number. */
+class PaletteView : public wxPanel {
+public:
+    explicit PaletteView(wxWindow* parent)
+        : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(16 * swatch, 2 * swatch)) {
+        SetMinSize(wxSize(16 * swatch, 2 * swatch));
+        SetBackgroundStyle(wxBG_STYLE_PAINT);
+        Bind(wxEVT_PAINT, [this](wxPaintEvent&) {
+            wxPaintDC dc(this);
+
+            dc.SetFont(GetFont().Smaller());
+            for (unsigned i = 0; i < 32; ++i) {
+                const std::uint32_t color = rgb(numbers_[i] & 0x3FU);
+                const int x = static_cast<int>(i % 16) * swatch;
+                const int y = static_cast<int>(i / 16) * swatch;
+                const wxColour fill(static_cast<unsigned char>(color >> 16),
+                                    static_cast<unsigned char>(color >> 8),
+                                    static_cast<unsigned char>(color));
+                const int luma = (299 * fill.Red() + 587 * fill.Green() + 114 * fill.Blue()) / 1000;
+                char text[4];
+
+                std::snprintf(text, sizeof text, "%02X", numbers_[i] & 0x3FU);
+                dc.SetPen(*wxTRANSPARENT_PEN);
+                dc.SetBrush(wxBrush(fill));
+                dc.DrawRectangle(x, y, swatch, swatch);
+                dc.SetTextForeground(luma > 128 ? *wxBLACK : *wxWHITE);
+                dc.DrawText(text, x + 4, y + 7);
+            }
+        });
+    }
+
+    void set(const std::array<std::uint8_t, 32>& numbers) {
+        numbers_ = numbers;
+        Refresh();
+    }
+
+private:
+    static constexpr int swatch = 32;
+    std::array<std::uint8_t, 32> numbers_{};
 };
 
 /*
@@ -329,7 +420,7 @@ public:
     };
 
     DebugPane(wxWindow* parent, Actions actions)
-        : wxFrame(parent, wxID_ANY, "qnes - Debugger", wxDefaultPosition, wxSize(600, 580),
+        : wxFrame(parent, wxID_ANY, "qnes - Debugger", wxDefaultPosition, wxSize(600, 700),
                   wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT),
           actions_(std::move(actions)) {
         const wxFont mono(wxFontInfo(12).Family(wxFONTFAMILY_TELETYPE));
@@ -369,6 +460,7 @@ public:
                        "Memory");
         pages->AddPage(make_breakpoint_page(pages, mono), "Breakpoints");
         pages->AddPage(make_trace_page(pages), "Trace");
+        pages->AddPage(make_graphics_page(pages), "Graphics");
         column->Add(pages, wxSizerFlags(1).Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
         panel->SetSizer(column);
         root->Add(panel, wxSizerFlags(1).Expand());
@@ -402,8 +494,18 @@ public:
         }
     }
 
+    /* The same for the Graphics tab, which shows the pattern tables as they are now. */
+    void refresh_graphics(const GraphicsPeek& graphics) {
+        if (IsShown() && pages_->GetSelection() == graphics_tab) {
+            graphics_ = graphics;
+            draw_graphics();
+        }
+    }
+
     void show_state(const DebugState& state) {
         running_ = state.running;
+        graphics_ = state.graphics;
+        draw_graphics();
         status_->SetLabel(state.status);
         run_->SetLabel(state.running ? "Pause" : "Continue");
         run_->Enable(state.has_game);
@@ -619,6 +721,59 @@ private:
         pc_ = state.pc;
         memory_->show(chosen_space(), peek_, state.cpu.cycles);  // the scroll position stays
         pc_button_->Enable(state.has_game && chosen_space() == MemorySpace::cpu);
+    }
+
+    wxWindow* make_graphics_page(wxWindow* parent) {
+        auto* page = new wxPanel(parent);
+        auto* column = new wxBoxSizer(wxVERTICAL);
+        auto* header = new wxBoxSizer(wxHORIZONTAL);
+
+        pattern_palette_ = new wxChoice(page, wxID_ANY);
+        for (unsigned i = 0; i < 8; ++i) {
+            pattern_palette_->Append(wxString::Format("%s palette %u", i < 4 ? "Background" : "Sprite", i % 4));
+        }
+        pattern_palette_->SetSelection(0);
+        pattern_palette_->SetToolTip("The palette the pattern tables are drawn in");
+        pattern_palette_->Bind(wxEVT_CHOICE, [this](wxCommandEvent&) { draw_graphics(); });
+        header->Add(new wxStaticText(page, wxID_ANY, "Draw in"), wxSizerFlags().Center().Border(wxRIGHT, 8));
+        header->Add(pattern_palette_);
+        column->Add(header, wxSizerFlags().Border(wxALL, 8));
+
+        auto* tables = new wxBoxSizer(wxHORIZONTAL);
+
+        for (unsigned table = 0; table < 2; ++table) {
+            auto* one = new wxBoxSizer(wxVERTICAL);
+
+            pattern_views_[table] = new PixelView(page, pattern_table_pixels, 2);
+            one->Add(new wxStaticText(page, wxID_ANY, table == 0 ? "Pattern table $0000" : "Pattern table $1000"),
+                     wxSizerFlags().Border(wxBOTTOM, 4));
+            one->Add(pattern_views_[table]);
+            tables->Add(one, wxSizerFlags().Border(wxLEFT | wxRIGHT, 8));
+        }
+        column->Add(tables, wxSizerFlags().Border(wxBOTTOM, 8));
+        column->Add(new wxStaticText(page, wxID_ANY, "Palette: background above, sprites below"),
+                    wxSizerFlags().Border(wxLEFT | wxBOTTOM, 8));
+        palette_view_ = new PaletteView(page);
+        column->Add(palette_view_, wxSizerFlags().Border(wxLEFT, 8));
+        page->SetSizer(column);
+        return page;
+    }
+
+    void draw_graphics() {
+        if (!graphics_.pattern || !graphics_.palette) {
+            return;
+        }
+        const auto colors = palette_colors(graphics_.palette,
+                                           static_cast<unsigned>(std::max(0, pattern_palette_->GetSelection())));
+        std::array<std::uint8_t, 32> numbers{};
+
+        for (unsigned table = 0; table < 2; ++table) {
+            pattern_views_[table]->set(pattern_table_image(graphics_.pattern, table, colors));
+        }
+        for (unsigned i = 0; i < 32; ++i) {
+            numbers[i] = graphics_.palette(i);
+        }
+        palette_view_->set(numbers);
     }
 
     wxWindow* make_breakpoint_page(wxWindow* parent, const wxFont& mono) {
@@ -846,7 +1001,12 @@ private:
     wxButton* pc_button_;
     MemoryList* memory_;
     wxNotebook* pages_ = nullptr;
-    static constexpr int memory_tab = 1;  // Code, Memory, Breakpoints, Trace
+    static constexpr int memory_tab = 1;  // Code, Memory, Breakpoints, Trace, Graphics
+    static constexpr int graphics_tab = 4;
+    GraphicsPeek graphics_;
+    wxChoice* pattern_palette_ = nullptr;
+    PixelView* pattern_views_[2] = {nullptr, nullptr};
+    PaletteView* palette_view_ = nullptr;
     std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek_;
     std::uint16_t pc_ = 0;
     std::vector<DisassembledLine> listing_;  // what `code_` shows, by row

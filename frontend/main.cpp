@@ -1103,6 +1103,7 @@ private:
         if (console_ && !paused_ && pane_ && now >= memory_refresh_at_) {
             memory_refresh_at_ = now + memory_refresh_milliseconds;  // the Memory tab, while it runs
             pane_->refresh_memory(debug_peek(), console_->cpu_cycles());
+            pane_->refresh_graphics(debug_graphics());
         }
         fullscreen_item_->Check(IsFullScreen());  // the system's own button can change it too
         screen_->set_overlay(IsFullScreen());
@@ -1397,6 +1398,16 @@ private:
         };
     }
 
+    /* The pattern tables and the palette for the Graphics tab, with no side effect. */
+    qnes::GraphicsPeek debug_graphics() {
+        return {[this](std::uint16_t address) -> std::uint8_t {
+                    return console_ ? console_->ppu().peek_pattern(address) : 0;
+                },
+                [this](unsigned index) -> std::uint8_t {
+                    return console_ ? console_->ppu().peek_palette(index) : 0;
+                }};
+    }
+
     void refresh_debugger() {
         update_state_field();  // a stop by the debugger shows in the strip
         if (!pane_ || !pane_->IsShown()) {
@@ -1417,6 +1428,7 @@ private:
             state.pc = console_->cpu().registers().pc;
             state.lines = qnes::disassemble(console_->bus(), state.pc, 24);
             state.peek = debug_peek();
+            state.graphics = debug_graphics();
         }
         pane_->show_state(state);
     }

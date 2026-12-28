@@ -226,4 +226,46 @@ TEST(a_cartridge_decides_through_its_mirroring) {
     return true;
 }
 
+/* A board that counts what the PPU's own bus tells it, and serves the pattern byte `address & $FF`. */
+class CountingBoard final : public qnes::Mapper {
+public:
+    unsigned addresses_seen = 0;
+
+    std::optional<std::uint8_t> cpu_read(std::uint16_t) override { return std::nullopt; }
+    void cpu_write(std::uint16_t, std::uint8_t) override {}
+    std::uint8_t ppu_read(std::uint16_t address) override {
+        return static_cast<std::uint8_t>(address & 0xFF);
+    }
+    void ppu_write(std::uint16_t, std::uint8_t) override {}
+    void ppu_address(std::uint16_t, std::uint64_t) override { ++addresses_seen; }
+    qnes::Mirroring mirroring() const override { return qnes::Mirroring::horizontal; }
+    void state(qnes::StateIo&) override {}
+};
+
+/* A debugger's read of the pattern tables is not an access of the PPU's bus, which would tell the
+ * board the address (the MMC3's A12 filter, the MMC2's latches); the palette is the one the
+ * PPU draws with, the sprite palettes' backdrops being the background's. */
+TEST(peeking_the_pattern_tables_and_palette_touches_nothing) {
+    CountingBoard board;
+    Ppu ppu(board);
+    ppu.end_write_ignore();
+
+    CHECK(ppu.peek_pattern(0x0123) == 0x23);
+    CHECK(ppu.peek_pattern(0x1FFF) == 0xFF);
+    CHECK(ppu.peek_pattern(0x3123) == 0x23);  // $2000 and up wrap to the pattern space
+    CHECK(board.addresses_seen == 0);
+    write_vram(ppu, 0x3F00, 0x21);
+    write_vram(ppu, 0x3F05, 0x16);
+    write_vram(ppu, 0x3F11, 0x2A);
+    CHECK(ppu.peek_palette(0) == 0x21 && ppu.peek_palette(5) == 0x16 && ppu.peek_palette(0x11) == 0x2A);
+    CHECK(ppu.peek_palette(0x10) == 0x21);  // the sprite backdrop is the background's
+    write_vram(ppu, 0x3F10, 0x0F);
+    const unsigned seen = board.addresses_seen;
+
+    CHECK(ppu.peek_palette(0) == 0x0F);
+    (void)ppu.peek_pattern(0x0040);
+    CHECK(board.addresses_seen == seen);  // the peeks told the board nothing
+    return true;
+}
+
 }  // namespace

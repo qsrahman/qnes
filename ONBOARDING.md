@@ -50,7 +50,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/colors.h` | The colors the frontend's own drawing shares: `secondary_text` (the text color part of the way to the background, since the system's gray is too faint on a light window), `changed_color` (amber, darker on a light window) and `blend` |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
+| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent`, `palette_colors`, `pattern_table_image` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -533,7 +533,16 @@ drops a first digit. Only what has no effect beyond its value can be set (`memor
 (set by the `Frame`, which calls the core) does it and the list reloads, so the byte shows as changed; it works while the game
 runs. *Breakpoints* is one form (a choice of Execute, Write, Read or Read or
 write; an address, or a range for the watch kinds; Add, or Return in the field) over one list of
-breakpoints and watchpoints, with Remove selected (also Delete) and Remove all. *Trace* has the
+breakpoints and watchpoints, with Remove selected (also Delete) and Remove all. *Graphics* draws the two
+pattern tables (`PixelView`, 128 by 128 pixels shown at 2x with no smoothing) in the palette a choice
+names (background or sprite, 0-3), above the 32 palette entries (`PaletteView`: swatches with their color
+numbers, the background's row over the sprites'). `pattern_table_image(peek_pattern, table, colors)`
+makes the pixels: a tile is 16 bytes, the low plane in the first 8 and the high in the next 8, the
+leftmost pixel in bit 7, 16 tiles a row; `palette_colors(peek_palette, which)` gives the 4 colors, entry 0 the
+universal backdrop. Both read through `GraphicsPeek` in `DebugState` (`Frame::debug_graphics`, from
+`Ppu::peek_pattern` and `Ppu::peek_palette`, which tell the board nothing, unlike the PPU's own bus whose
+addresses the MMC3's A12 filter watches). `refresh_graphics` redraws every 200 ms while the tab shows, as
+the Memory tab does. *Trace* has the
 Record trace box, a count, and the trace. The pane keeps no emulation state: `show_state` takes a
 `DebugState` (what to show, made by `Frame::refresh_debugger`), and its `Actions` are
 `std::function`s the `Frame` sets. Closing only hides it. The `Frame` (Machine > Debugger) makes it on first use and keeps
@@ -930,6 +939,9 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `a_trace_line_is_the_state_before_each_instruction_in_the_nestest_form` | Reset, `LDA`, `STA`, `JMP`: exact lines with bytes, text, registers, PPU position and cycle |
 | `a_full_trace_drops_its_oldest_lines_and_stays_in_order` | Capacity 2 over 3 instructions keeps the last two, oldest first |
 | `a_trace_has_one_line_per_instruction_not_per_cycle` | 30 ticks make fewer than 30 lines, the first at `$8000` |
+| `a_pattern_tile_has_its_planes_in_8_and_8_bytes_and_the_left_pixel_in_bit_7` | Row 0's two planes give colors 1, 2, 0; row 3 with both planes is color 3 across the tile's 8 pixels |
+| `the_tiles_are_16_to_a_row_and_the_second_table_is_at_1000` | Tile 17 is column 1 of row 1; table 1 reads from `$1000` |
+| `a_palette_is_the_backdrop_and_three_entries_of_its_own` | Palette 1 is entries 0, 5, 6, 7; palette 4 (the sprites') is 0, 17, 18, 19 |
 | `a_trace_as_text_is_its_lines_oldest_first_each_ended_by_a_newline` | `text()` joins the lines in order with newlines; an empty trace is empty |
 | `clearing_a_trace_empties_it` | `clear` leaves none |
 | `the_cpu_is_between_instructions_only_at_a_boundary` | After reset and a step, yes; one tick into `LDA #$12`, no; asking changes no register |
@@ -1183,6 +1195,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `each_arrangement_shares_the_tables_it_should` | All five arrangements: a byte per table at five offsets (tile, attribute, last), read back through the table and through `$3000` |
 | `poking_a_nametable_lands_where_the_arrangement_says_and_changes_nothing` | `poke_nametable` stores through the mirroring and leaves `v` alone |
 | `poking_sprite_memory_sets_the_byte_as_stored` | `poke_oam` sets any byte, attribute bits 2-4 included, and leaves `oam_addr` |
+| `peeking_the_pattern_tables_and_palette_touches_nothing` | `peek_pattern` and `peek_palette` tell the board no address; the sprite backdrop reads as the background's |
 | `peeking_at_a_nametable_reads_as_the_port_does_and_changes_nothing` | `peek_nametable` equals the `$2007` read on all five arrangements; a peek between two reads leaves `v` and the buffer alone |
 | `every_byte_of_four_tables_is_its_own` | 4,096 distinct bytes on a four-screen board |
 | `the_single_screen_boards_use_different_tables` | Low and high are separate tables; each shows all four addresses |
