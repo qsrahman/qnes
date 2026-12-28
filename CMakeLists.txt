@@ -100,6 +100,7 @@ if(PROJECT_IS_TOP_LEVEL AND BUILD_TESTING)
         tests/test_mmc3.cpp
         tests/test_palette.cpp
         tests/test_debug_view.cpp
+        tests/test_symbols.cpp
     )
     target_compile_options(qnes_tests PRIVATE ${QNES_WARNING_FLAGS})
     target_include_directories(qnes_tests PRIVATE frontend)  # keypad.h, debug_view.h: no wxWidgets

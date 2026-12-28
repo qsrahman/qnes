@@ -277,7 +277,7 @@ the rest; the numbers stay as they are.
     tests of the line text, the bound, one line per instruction and `clear`, and the window driven.
     Not done: writing a trace to a file; a cycle-level trace; lines are wider than the pane, so it
     scrolls sideways.
-  - [ ] **9.7.4 — Graphics viewer** (added 2026-12-28, after "How can the debugger be improved for game
+  - [x] **9.7.4 — Graphics viewer** (added 2026-12-28, after "How can the debugger be improved for game
     developers"; each numbered part is one review turn): a Graphics tab over the PPU's memory with no
     side effect.
     - [x] **9.7.4.1 — Pattern tables and palette:** `Ppu::peek_pattern` and `Ppu::peek_palette` (not
@@ -312,6 +312,29 @@ the rest; the numbers stay as they are.
       dimmed). Not done: the hover line was not driven in the app; the 8 sprites of the line just
       evaluated (secondary OAM) are not shown; the sheet is a list by OAM index, not positioned on
       the screen.
+  - [x] **9.7.5 — Symbols and labels** (added 2026-12-28, from the same debugger list): names for
+    addresses, from a Mesen label file (`.mlb`). **Evidence:** the format is documented by Mesen's
+    author (https://mesen.ca/docs/debugging/debuggerintegration.html and the nesdev thread
+    https://nesdev.nes.science/f3/t16619.xhtml): `Type:Address[-Address]:Name[:Comment]`, hex, types R
+    (internal RAM), G (a CPU address), P, S and W (offsets into PRG ROM, save RAM, work RAM). No
+    verifiable spec was found for FCEUX `.nl` (its help page returned 403 and the searches only
+    quoted examples), ld65's `-Ln` file (the docs name the option but give no line syntax) or WLA-DX
+    `.sym` (404), so those are not read. **Behavior chosen:** R and G labels are kept; P labels are an
+    offset into the ROM file's PRG data whose CPU address depends on the mapper's bank at the time, and
+    no document says S and W offsets start at `$6000` on every board, so P, S and W lines are counted and
+    left out, not guessed (a game's own `.mlb` therefore gives only its RAM and register names until a
+    bank-aware mapping is designed). The Code tab gains a Label column and names the addresses in
+    operands (`LDA PPUSTATUS,X`, `BNE Loop`, `name+4` inside a range; `#$10` is a value and stays); the
+    Breakpoints list shows `$FE00 (ResetCode)`; the breakpoint, watchpoint and Go to fields take a label
+    for an address (a label wins over hex of the same spelling; `$ABC` is always hex). `<ROM name>.mlb`
+    beside the ROM loads with the game, as Mesen does; a "Labels..." button loads another. **Gate,
+    met:** tests of the parse (types, ranges, `$`, CRLF, comments, rejected lines and the count of
+    them), the lookup and `name+N`, same-name replacement, address fields, operand naming including the
+    library's own branch text; the debug build on Mega Man 3 with a `.mlb` made for it (auto-load,
+    named operands, the Label column, a breakpoint typed as `ResetCode` listed as `$FE00 (ResetCode)`;
+    the file was removed after). Not done: the "Labels..." file dialog was not driven; the Memory tab
+    does not show names; P labels (see above); no export or editing of labels; labels persist only
+    in the file, not per game in the app.
   - [ ] **9.7.3 — Vsync:** Whether the picture can be drawn on the display's refresh with
     wxWidgets or a platform call, found out and recorded before any code (the plan's note that
     wxWidgets has no portable wait is from 2026-12-25 and was not looked up). **Gate:** the evidence

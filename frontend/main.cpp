@@ -27,6 +27,8 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <fstream>
+#include <iterator>
 #include <string_view>
 #include <vector>
 
@@ -425,6 +427,15 @@ public:
             *region == qnes::Region::pal ? pal_frames_per_second : ntsc_frames_per_second;
         console_->bus().apu().set_sample_rate(AudioOutput::sample_rate);
         saves_.set_rom(std::filesystem::absolute(to_path(path)).lexically_normal());
+        symbols_.clear();
+        {
+            auto labels = saves_.rom();
+
+            labels.replace_extension(".mlb");  // as Mesen finds it: the ROM's name, beside it
+            if (std::filesystem::exists(labels)) {
+                load_labels(to_wx(labels), false);
+            }
+        }
         load_battery();
         frames_done_ = 0;
         clock_.Start(0);
@@ -1308,6 +1319,7 @@ private:
             install_trace();
             refresh_debugger();
         };
+        actions.load_labels = [this](const wxString& path) { load_labels(path, true); };
         actions.closed = [this] { detach_debugger(); };
         return actions;
     }
@@ -1425,6 +1437,28 @@ private:
                 }};
     }
 
+    /* Adds the labels of a Mesen label file to `symbols_`, which a game's loading empties. A file that
+     * cannot be read is said, not dropped. `say_result` is off for the quiet load beside a ROM, which
+     * speaks only if it found labels and leaves the pane to the load that is running. */
+    void load_labels(const wxString& path, bool say_result) {
+        std::ifstream file(to_path(path), std::ios::binary);
+
+        if (!file) {
+            say("Could not read " + path);
+            return;
+        }
+        const std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        const qnes::SymbolsLoaded loaded = symbols_.load_mlb(text);
+
+        if (say_result || loaded.kept != 0) {
+            say(wxString::Format("Labels: %zu loaded, %zu left out (ROM, save and work RAM offsets, or not a label)",
+                                 loaded.kept, loaded.skipped));
+        }
+        if (say_result) {
+            refresh_debugger();
+        }
+    }
+
     void refresh_debugger() {
         update_state_field();  // a stop by the debugger shows in the strip
         if (!pane_ || !pane_->IsShown()) {
@@ -1447,6 +1481,7 @@ private:
             state.peek = debug_peek();
             state.graphics = debug_graphics();
         }
+        state.symbols = &symbols_;
         pane_->show_state(state);
     }
 
@@ -1566,6 +1601,7 @@ private:
     std::unique_ptr<qnes::Debugger> debugger_;  // after console_: it goes first
     DebugPane* pane_ = nullptr;                // a child of this window
     std::vector<std::uint16_t> breakpoints_;
+    qnes::SymbolTable symbols_;  // names for addresses, from the label files of this game
     std::vector<qnes::Watchpoint> watchpoints_;
     qnes::TraceLog trace_{trace_lines};
     bool tracing_ = false;  // the pane's "Record trace" box

@@ -7,7 +7,10 @@
 #include <m6502.h>
 #include <palette.h>
 
+#include "symbols.h"
+
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
@@ -81,9 +84,15 @@ inline std::string_view trim(std::string_view text) {
 
 }  // namespace detail
 
-/* The address a user typed: hex, optionally after `$` or `0x`, no more than 16 bits. */
-inline std::optional<std::uint16_t> parse_address(std::string_view text) {
+/* The address a user typed: a label of `symbols` if there is one by that name, else hex, optionally
+ * after `$` or `0x`, no more than 16 bits. */
+inline std::optional<std::uint16_t> parse_address(std::string_view text, const SymbolTable* symbols = nullptr) {
     text = detail::trim(text);
+    if (symbols != nullptr) {
+        if (const auto labelled = symbols->find(text)) {
+            return labelled;
+        }
+    }
     if (!text.empty() && text.front() == '$') {
         text.remove_prefix(1);
     } else if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) {
@@ -100,9 +109,10 @@ inline std::optional<std::uint16_t> parse_address(std::string_view text) {
 }
 
 /* One address, or two joined by a dash with the first not after the second: first and last. */
-inline std::optional<std::pair<std::uint16_t, std::uint16_t>> parse_range(std::string_view text) {
+inline std::optional<std::pair<std::uint16_t, std::uint16_t>> parse_range(std::string_view text,
+                                                                          const SymbolTable* symbols = nullptr) {
     const std::size_t dash = text.find('-');
-    const auto first = parse_address(text.substr(0, dash));
+    const auto first = parse_address(text.substr(0, dash), symbols);
 
     if (!first) {
         return std::nullopt;
@@ -110,7 +120,7 @@ inline std::optional<std::pair<std::uint16_t, std::uint16_t>> parse_range(std::s
     if (dash == std::string_view::npos) {
         return std::make_pair(*first, *first);
     }
-    const auto last = parse_address(text.substr(dash + 1));
+    const auto last = parse_address(text.substr(dash + 1), symbols);
 
     if (!last || *last < *first) {
         return std::nullopt;
@@ -129,6 +139,35 @@ inline std::string format_watchpoint(const Watchpoint& watch) {
         std::snprintf(text, sizeof text, "%s $%04X-$%04X", kind, watch.first, watch.last);
     }
     return text;
+}
+
+/* An instruction's text with the addresses in it named by `symbols`: `LDA $2002,X` becomes
+ * `LDA PPUSTATUS,X`, and inside a labelled range `name+4`. A `$` and 2 or 4 hex digits is an address
+ * unless it follows `#` (an immediate value is no address). */
+inline std::string name_addresses(const std::string& text, const SymbolTable& symbols) {
+    std::string out;
+
+    for (std::size_t i = 0; i < text.size();) {
+        if (text[i] == '$' && (i == 0 || text[i - 1] != '#')) {
+            std::size_t digits = 0;
+
+            while (i + 1 + digits < text.size() && std::isxdigit(static_cast<unsigned char>(text[i + 1 + digits]))) {
+                ++digits;
+            }
+            if (digits == 2 || digits == 4) {
+                const auto address = parse_address(std::string_view(text).substr(i, 1 + digits));
+                const std::string name = address ? symbols.name_of(*address) : std::string();
+
+                if (!name.empty()) {
+                    out += name;
+                    i += 1 + digits;
+                    continue;
+                }
+            }
+        }
+        out += text[i++];
+    }
+    return out;
 }
 
 /* Whether the CPU is at the start of an instruction, where PC is the address of one: a game that

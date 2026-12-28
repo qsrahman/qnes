@@ -53,6 +53,7 @@ struct DebugState {
     /* A byte of a memory, with no side effect; empty without a game. The Memory tab calls it as
      * it scrolls, so it must stay valid until the next `show_state`. */
     std::function<std::uint8_t(MemorySpace, std::uint16_t)> peek;
+    const SymbolTable* symbols = nullptr;  // names for addresses; kept by the caller, never null in use
     GraphicsPeek graphics;  // for the Graphics tab, with no side effect; empty without a game
 };
 
@@ -500,6 +501,7 @@ public:
         std::function<void(const Watchpoint&)> remove_watchpoint;
         std::function<void(bool)> record_trace;
         std::function<bool(MemorySpace, std::uint16_t, std::uint8_t)> poke;  // sets a byte
+        std::function<void(const wxString&)> load_labels;  // a Mesen label file, by its path
         std::function<void()> closed;
     };
 
@@ -526,7 +528,10 @@ public:
         frame_->SetToolTip("Run one frame (F11)");
         controls->Add(run_, wxSizerFlags().Border(wxRIGHT, 6));
         controls->Add(step_, wxSizerFlags().Border(wxRIGHT, 6));
-        controls->Add(frame_);
+        controls->Add(frame_, wxSizerFlags().Border(wxRIGHT, 6));
+        labels_ = new wxButton(panel, id_labels, "Labels\u2026");
+        labels_->SetToolTip("Load a Mesen label file (.mlb): names for addresses in the listing and the address fields");
+        controls->Add(labels_);
         controls->AddStretchSpacer();
         controls->Add(new wxStaticText(panel, wxID_ANY, "F8  F10  F11"), wxSizerFlags().Center());
         column->Add(controls, wxSizerFlags().Expand().Border(wxLEFT | wxRIGHT | wxBOTTOM, 8));
@@ -554,6 +559,7 @@ public:
         Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { toggle_run(); }, id_run);
         Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { actions_.step(); }, id_step);
         Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { actions_.step_frame(); }, id_frame);
+        Bind(wxEVT_BUTTON, [this](wxCommandEvent&) { choose_labels(); }, id_labels);
         const wxAcceleratorEntry keys[] = {{wxACCEL_NORMAL, WXK_F8, id_run},
                                            {wxACCEL_NORMAL, WXK_F10, id_step},
                                            {wxACCEL_NORMAL, WXK_F11, id_frame}};
@@ -588,6 +594,7 @@ public:
 
     void show_state(const DebugState& state) {
         running_ = state.running;
+        symbols_ = state.symbols;
         graphics_ = state.graphics;
         draw_graphics();
         status_->SetLabel(state.status);
@@ -604,7 +611,7 @@ public:
     }
 
 private:
-    enum : int { id_run = wxID_HIGHEST + 100, id_step, id_frame, id_add, id_remove, id_clear, id_pc };
+    enum : int { id_run = wxID_HIGHEST + 100, id_step, id_frame, id_add, id_remove, id_clear, id_pc, id_labels };
 
     /* One row of the Breakpoints list: a breakpoint (`watch` unused) or a watchpoint. */
     struct Row {
@@ -710,7 +717,8 @@ private:
         code_->SetFont(mono);
         code_->InsertColumn(0, "", wxLIST_FORMAT_LEFT, 28);
         code_->InsertColumn(1, "Address", wxLIST_FORMAT_LEFT, 70);
-        code_->InsertColumn(2, "Instruction", wxLIST_FORMAT_LEFT, 300);
+        code_->InsertColumn(2, "Label", wxLIST_FORMAT_LEFT, 110);
+        code_->InsertColumn(3, "Instruction", wxLIST_FORMAT_LEFT, 250);
         code_->SetToolTip("Double-click a line to set or clear a breakpoint there");
         code_->Bind(wxEVT_LIST_ITEM_ACTIVATED, [this](wxListEvent& event) {
             const auto row = static_cast<std::size_t>(event.GetIndex());
@@ -791,7 +799,7 @@ private:
 
     /* A bad or out-of-range entry stays in the field, selected, as in the breakpoint form. */
     void go_to_field() {
-        const auto address = parse_address(go_->GetValue().ToStdString());
+        const auto address = parse_address(go_->GetValue().ToStdString(), symbols_);
 
         if (address && go_to(*address)) {
             return;
@@ -1064,7 +1072,12 @@ private:
                                                    (broken ? "\u25CF" : " "));
 
             code_->SetItem(row, 1, wxString::Format("%04X", line.address));
-            code_->SetItem(row, 2, line.text);
+            if (symbols_ != nullptr) {
+                if (const Symbol* label = symbols_->label_at(line.address)) {
+                    code_->SetItem(row, 2, wxString::FromUTF8(label->name));
+                }
+            }
+            code_->SetItem(row, 3, wxString::FromUTF8(symbols_ != nullptr ? name_addresses(line.text, *symbols_) : line.text));
             if (here) {
                 code_->SetItemFont(row, code_->GetFont().Bold());
             }
@@ -1083,7 +1096,7 @@ private:
             rows_.push_back({true, address, {}});
             const long row = list_->InsertItem(list_->GetItemCount(), "Execute");
 
-            list_->SetItem(row, 1, wxString::Format("$%04X", address));
+            list_->SetItem(row, 1, with_name(wxString::Format("$%04X", address), address));
         }
         for (const Watchpoint& watch : state.watchpoints) {
             rows_.push_back({false, 0, watch});
@@ -1093,9 +1106,25 @@ private:
             const long row = list_->InsertItem(list_->GetItemCount(), kind);
             const std::string where = format_watchpoint(watch);
 
-            list_->SetItem(row, 1, where.substr(where.find('$')));  // the range, without the R/W
+            list_->SetItem(row, 1, with_name(where.substr(where.find('$')), watch.first));  // the range, without the R/W
         }
         list_->Thaw();
+    }
+
+    /* "$FEC3" as "$FEC3 (Reset)" when the address has a name. */
+    wxString with_name(const wxString& text, std::uint16_t address) const {
+        const std::string name = symbols_ != nullptr ? symbols_->name_of(address) : std::string();
+
+        return name.empty() ? text : text + " (" + wxString::FromUTF8(name) + ")";
+    }
+
+    void choose_labels() {
+        wxFileDialog dialog(this, "Load labels", "", "", "Mesen labels (*.mlb)|*.mlb|All files|*",
+                            wxFD_OPEN | wxFD_FILE_MUST_EXIST);
+
+        if (dialog.ShowModal() == wxID_OK && actions_.load_labels) {
+            actions_.load_labels(dialog.GetPath());
+        }
     }
 
     /* The kept instructions as they are shown, in the form of a nestest log, to a file the user
@@ -1131,7 +1160,7 @@ private:
     /* The form: Execute takes one address, the others an address or a range. A bad entry is left
      * in the field and the field takes the focus. */
     void add_from_form() {
-        const auto range = parse_range(range_->GetValue().ToStdString());
+        const auto range = parse_range(range_->GetValue().ToStdString(), symbols_);
         const int choice = kind_->GetSelection();
 
         if (!range || (choice == 0 && range->first != range->second)) {
@@ -1180,6 +1209,8 @@ private:
     wxButton* run_;
     wxButton* step_;
     wxButton* frame_;
+    wxButton* labels_;
+    const SymbolTable* symbols_ = nullptr;
     static constexpr std::size_t register_count = 5;
     static constexpr std::size_t flag_count = sizeof cpu_flags / sizeof cpu_flags[0];
     std::array<wxStaticText*, register_count> values_{};

@@ -50,7 +50,8 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `frontend/colors.h` | The colors the frontend's own drawing shares: `secondary_text` (the text color part of the way to the background, since the system's gray is too faint on a light window), `changed_color` (amber, darker on a light window) and `blend` |
 | `frontend/status_strip.h` | `StatusStrip`: the window's status bar, a hand-painted `wxPanel` (game name with the board and region dimmed; message in its place; a colored dot for running, paused or stopped; fps; sound), which holds no emulation state. `Frame::update_state_field`, `update_status` and `update_sound` feed it; the strip is hidden in full screen |
 | `frontend/debug_pane.h` | `DebugPane`: the debugger's wxWidgets window, which holds no emulation state |
-| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent`, `palette_colors`, `pattern_table_image`, `nametables_image`, `scroll_position`, `nametable_tile_text`, `mirroring_name`, `sprite_info`, `sprite_sheet_image`, `sprite_text` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
+| `frontend/symbols.h` | `Symbol`, `SymbolTable`: names for CPU addresses from a Mesen label file (`load_mlb`), looked up by address (`name_of`, `label_at`) or name (`find`); no wxWidgets |
+| `frontend/debug_view.h` | `cpu_snapshot`, `cpu_flags`, `disassemble`, `between_instructions`, `TraceLog`, `format_hex_row`, `hex_row_layout`, `space_extent`, `palette_colors`, `pattern_table_image`, `nametables_image`, `scroll_position`, `nametable_tile_text`, `mirroring_name`, `sprite_info`, `sprite_sheet_image`, `sprite_text`, `name_addresses` and the address, range and watchpoint text: what the debugger pane shows and reads, with no wxWidgets in it |
 | `frontend/keypad.h` | `Keypad`: which keys are down and the buttons they make, with no wxWidgets in it |
 | `frontend/save_files.h` | `SaveFiles`: the names of the files beside a ROM (`.sav`, `.state1` to `.state10`, `.resume`) and reading and atomic writing of them, with no wxWidgets in it |
 | `tests/test_irq.cpp` | The IRQ line as the OR of fake sources, and the CPU taking it |
@@ -62,6 +63,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `tests/test_mixer.cpp` | The mixer's levels, the resampler's means, the output filters, and samples from the `Apu` and the console |
 | `tests/test_fuzz.cpp` | Seeded fuzzing of the iNES parser, the boards and the state loader (see the list of tests; `QNES_FUZZ_SCALE` and `QNES_FUZZ_SEED` in the environment make a deeper or different run) |
 | `tests/test_save_files.cpp` | `SaveFiles`: the names, and reading and writing on a scratch folder (the test target includes `frontend/` for the header) |
+| `tests/test_symbols.cpp` | The label file, lookup, address fields and named operands |
 | `tests/test_debug_view.cpp` | The registers line and the disassembly (the test target includes `frontend/` for the header) |
 | `tests/test_keypad.cpp` | `Keypad`, and keys reaching a program through the controller (the test target includes `frontend/` for the header) |
 | `frontend/CMakeLists.txt`, `frontend/main.cpp` | `qnes`, the optional wxWidgets window |
@@ -560,7 +562,20 @@ flips and the pattern table the PPU would use (bit 3 for 8 by 8; the tile's bit 
 sprite is the even tile over the next, as `Ppu::fetch_sprite` does); transparent pixels are dark grey and
 sprites with a Y of `$EF` or more, which never show, are dimmed. `sprite_text` names one (OAM address,
 position, tile, palette, behind, flips); pointing at a cell shows it and outlines the cell. The picture
-resizes with the sprite height, so `PixelView::set` takes its height from the pixels. *Trace* has the
+resizes with the sprite height, so `PixelView::set` takes its height from the pixels.
+
+*Labels.* `SymbolTable::load_mlb` reads a Mesen label file: one `Type:Address[-Address]:Name[:Comment]`
+per line, of which the types R (internal RAM) and G (a CPU address) are kept; P, S and W lines are offsets
+whose CPU address depends on the mapper or the board, so they are counted in `SymbolsLoaded::skipped`
+and left out (the reasons and sources are in PLAN.md 9.7.5). `name_of(address)` gives the label, or
+`name+N` inside a labelled range; `label_at` only a label that starts there; `find(name)` the address.
+`name_addresses` puts the names into an instruction's text from the library's disassembler (a `$` and 2 or 4
+hex digits, not after `#`), and `parse_address` and `parse_range` take an optional table so a field accepts a
+label (which wins over hex of the same spelling; `$ABC` is hex). The `Frame` keeps one `SymbolTable`
+(`symbols_`), clears it when a game loads, loads `<ROM>.mlb` beside the ROM quietly, and loads more through
+`DebugPane::Actions::load_labels` (the pane's "Labels..." button); it gives the pane a pointer in
+`DebugState::symbols`, which the Code tab (a Label column and named operands), the Breakpoints list and the
+address fields use. *Trace* has the
 Record trace box, a count, and the trace. The pane keeps no emulation state: `show_state` takes a
 `DebugState` (what to show, made by `Frame::refresh_debugger`), and its `Actions` are
 `std::function`s the `Frame` sets. Closing only hides it. The `Frame` (Machine > Debugger) makes it on first use and keeps
