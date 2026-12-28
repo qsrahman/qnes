@@ -27,7 +27,7 @@ Everything is C++17 in `namespace qnes`; only the CPU library (`../mos65xx`) is 
 | `include/nrom.h`, `src/nrom.cpp` | Mapper 0 (NROM) |
 | `include/mmc1.h`, `src/mmc1.cpp` | Mapper 1 (MMC1) |
 | `include/mmc3.h`, `src/mmc3.cpp` | Mapper 4 (MMC3), with its scanline IRQ counter, and mappers 74 and 191, which are it with 2 KB of CHR RAM in some bank numbers |
-| `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3, 7, 66 and 148 (`Uxrom`, `Cnrom`, `Axrom`, `Gxrom`, `Sa008a`) |
+| `include/discrete.h`, `src/discrete.cpp` | Mappers 2, 3, 7, 11, 34, 66, 71, 79, 140, 148 and 180 (`Uxrom`, `Cnrom`, `Axrom`, `ColorDreams`, `Bnrom`, `Gxrom`, `Camerica`, `Nina006`, `Jf11`, `Sa008a`, `Uxrom180`) |
 | `tests/test_main.cpp` | The test program's `main`, which runs every registered test, and the version and flat-bus tests |
 | `tests/test_controller.cpp` | The controller and its ports |
 | `tests/test_cpu_bus.cpp` | The memory map's tests |
@@ -588,7 +588,7 @@ table lookup; `$6000`-`$7FFF` is the PRG RAM if the board called `use_prg_ram(ba
 by default, any multiple of 8 KB) and `prg_ram_on_` is set (`prg_ram_protect_` stops writes), the
 8 KB bank that `map_prg_ram(bank)` last chose (a number past the RAM wraps; a state holds the RAM
 with `state_prg_ram`, and the board's `update_banks` restores the bank), and everything else below
-`$8000` is open bus. A write to `$8000` or up goes to the board's `write_register`.
+`$8000` is open bus. A write to `$8000` or up goes to the board's `write_register`; one below it goes to the RAM, if it is on, and then to `write_low_register` (a no-op unless a board overrides it: mappers 79 and 140).
 
 A board points the tables with `map_prg(address, size, bank)` and `map_chr(address, size, bank)`
 (`map_chr_ram` for the RAM on a board that has ROM too): the window at `address` of `size` bytes
@@ -615,7 +615,7 @@ table call `Derived::create`.
    (`map_prg`, `map_chr`, `mirroring_`), `write_register` (decode the address, store the value, call
    `update_banks`) and `board_state` (`io.value` of each register and RAM, in a fixed order). Override
    `cpu_cycle`, `ppu_address` or `irq_asserted` if the board counts cycles, watches A12 or has an IRQ,
-   and `cpu_write` if it has registers below `$8000`. Add the source to `CMakeLists.txt` if it is new.
+   and `write_low_register` if it has registers below `$8000`. Add the source to `CMakeLists.txt` if it is new.
 3. One line in the table in `mapper.cpp` (number, name, `make<Foo>`).
 4. A test file for the registers. The sweep in `test_mapper.cpp` already covers every board in the
    table: it makes each over a range of exact sizes and drives random register writes and accesses,
@@ -715,6 +715,28 @@ number past the ROM wraps with `%`, and every board starts on bank 0; neither is
   is ANDed with the ROM byte it meets (`with_bus_conflict`) whatever the header says. The page gives
   the SA-008-A's decode as the mask `$E000` and the rest's as `$8000`; the whole range is taken. It
   says nothing of mirroring (the header sets it) or PRG RAM (none), and a CHR RAM image is refused.
+- `ColorDreams` (mapper 11): the register is `CCCC LLPP` at `$8000`-`$FFFF`, bits 0-1 a 32 KB PRG bank
+  and bits 4-7 an 8 KB CHR ROM bank; bits 2-3 (the lockout defeat) do nothing. Bus conflicts only on
+  NES 2.0 submapper 2 (the page: all commercial games; submapper 0 unknown, and some prototypes break
+  with them). The header sets the mirroring.
+- `Bnrom` (mapper 34, the I-IM/BNROM board): bits 0-1 pick a 32 KB bank; CHR is 8 KB, RAM or ROM.
+  Conflicts on submapper 2 only, though the page says the board has them (the rule of the other boards
+  without a "board's own" statement, as above). NINA-001 (submapper 1, or CHR ROM over 8 KB), whose
+  registers at `$7FFD`-`$7FFF` sit over PRG RAM, is refused.
+- `Camerica` (mapper 71): `$C000`-`$FFFF` is `.... PPPP`, the 16 KB bank at `$8000` (the low 4 bits,
+  wrapped; the chips differ in width), with the last bank fixed at `$C000`; CHR is 8 KB. On NES 2.0
+  submapper 1 (Fire Hawk) `$8000`-`$9FFF` is `...M ....`, which of the two nametables all four
+  addresses show (0 is the first; the page does not say), the header's mirroring holding until it is
+  written. Without the submapper writes there do nothing. No bus conflicts.
+- `Nina006` (mapper 79): `.... PCCC` like mapper 148 but at `$4100`-`$5FFF` through
+  `write_low_register`, where the wiki's address pattern is `(address & $E100) == $4100`; the write
+  also reaches no ROM, so there are no conflicts. FCEUX's extra CNROM switch at `$8000` (for games
+  GoodNES mislabeled, per the page) is not there.
+- `Jf11` (mapper 140): `..PP CCCC` at `$6000`-`$7FFF` (`write_low_register`): bits 4-5 the 32 KB PRG
+  bank, bits 0-3 the 8 KB CHR bank. No PRG RAM, as the register is there.
+- `Uxrom180` (mapper 180, Crazy Climber): UxROM turned around: `$8000` is the first 16 KB, fixed, and
+  `.... .PPP` at `$8000`-`$FFFF` picks the 16 KB at `$C000`. The page lists bus conflicts as the
+  board's (the game relies on its AND gate), so they apply whatever the header says.
 
 ## The nestest runner (`tests/nestest.cpp`)
 
@@ -1222,6 +1244,22 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `sa008a_chr_is_rom_and_the_header_decides_mirroring` | A CHR write does nothing; the register leaves the mirroring |
 | `sa008a_refuses_other_images` | Wrong mapper, 16 KB of PRG, CHR RAM; 8 KB of CHR is accepted |
 | `gxrom_refuses_other_images` | Wrong mapper, 16 KB of PRG, CHR RAM; 8 KB of CHR is accepted |
+| `color_dreams_register_is_cccc_llpp_and_the_lockout_bits_do_nothing` | `$37` is CHR 3, PRG 3; `$F1` CHR 15, PRG 1; `$7FFF` does nothing |
+| `color_dreams_has_bus_conflicts_only_on_submapper_2` | The same write gives CHR 1 without and CHR 0 with the AND |
+| `color_dreams_refuses_other_images` | Wrong mapper, 16 KB of PRG, CHR RAM |
+| `bnrom_register_names_a_32k_prg_bank_and_chr_is_ram` | Banks 2 from `$02` and `$FE`; CHR RAM holds a write |
+| `bnrom_refuses_nina_001_and_other_images` | Submapper 1, CHR ROM over 8 KB, another mapper; 8 KB of CHR accepted |
+| `bnrom_has_bus_conflicts_on_submapper_2` | `$03` over `$FF` gives bank 3; `$01` over bank number 3 gives 1 |
+| `camerica_switches_8000_and_fixes_the_last_bank_at_c000` | `$C000` and `$FFFF` write, four bits wrapped, `$9000` and `$BFFF` do nothing |
+| `camerica_submapper_1_has_the_single_screen_register_at_8000_to_9fff` | Header's mirroring until written; bit 4 picks the nametable; `$A000` is no register |
+| `camerica_refuses_other_images` | Another mapper, 16 KB of PRG, CHR ROM over 8 KB |
+| `nina_006_register_is_at_4100_to_5fff_with_the_wikis_address_mask` | `$4100`, `$5FFF`, `$4101` in; `$4000`, `$4200`, `$4020`, `$6100`, `$7100`, `$8000`, `$FFFF` out |
+| `nina_006_refuses_other_images` | CHR RAM, 16 KB of PRG, another mapper |
+| `jf11_register_is_at_6000_to_7fff_and_names_32k_of_prg_and_8k_of_chr` | `$23` and `$3F`; `$8000` and `$5FFF` do nothing; `$6000` reads open bus |
+| `jf11_refuses_other_images` | CHR RAM, 16 KB of PRG, another mapper |
+| `mapper_180_fixes_the_first_bank_at_8000_and_switches_c000` | `$8000` stays bank 0; three bits at `$C000` |
+| `mapper_180_writes_have_bus_conflicts_with_the_rom` | `$05` over `$FF` gives 5; `$06` over bank number 0 gives 0 |
+| `mapper_180_refuses_other_images` | Mapper 2, 16 KB of PRG, CHR ROM over 8 KB |
 | `make_mapper_picks_the_board_by_number_and_refuses_the_rest` | 0, 1 and a 32 KB mapper 66 give a board; 5, 9 and a 16 KB mapper 66 give null |
 | `it_starts_with_the_last_bank_fixed_at_c000` (MMC1) | Power-on: bank 0 at `$8000`, the last at `$C000` |
 | `a_register_loads_on_the_fifth_write_low_bit_first` | Four writes change nothing; 0b01111 then 0b00010 land as 15 and 2 |
@@ -1293,7 +1331,7 @@ failed. `CHECK` prints the failing line and returns `false`. A new test needs no
 | `mmc3_refuses_other_images` | Another mapper, 8 KB of PRG; CHR RAM accepted |
 | `unsupported_boards_are_refused` | Another mapper, a PRG or CHR size NROM never had |
 | `an_accepted_image_of_any_size_stays_in_bounds_for_any_register_values` | Every board over PRG and CHR sizes in exact bytes (not only what iNES 1.0 makes), random register writes, reads and writes on both buses; only a sanitizer build can fail it |
-| `the_board_table_names_every_board_and_only_those` | 10 numbers have a name (0, 1, 2, 3, 4, 7, 66, 74, 148, 191), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7, 66, 74, 148 and 191" |
+| `the_board_table_names_every_board_and_only_those` | 16 numbers have a name (0, 1, 2, 3, 4, 7, 11, 34, 66, 71, 74, 79, 140, 148, 180, 191), 5 and 255 none; the list reads "0, 1, 2, 3, 4, 7, 11, 34, 66, 71, 74, 79, 140, 148, 180 and 191" |
 | `state_io_gives_back_what_it_was_given` | Integers of three widths, bools and an array written and read back; little-endian bytes |
 | `a_channel_level_past_what_the_mixer_tables_hold_is_refused` | The pulse, noise and DMC levels and the envelope's decay load below 16 (128 for the DMC) and are refused at it and above |
 | `a_reader_fails_when_short_or_when_a_value_is_out_of_range` | Too few bytes, leftovers (`done`), a bound, a bool of 2 and an enumeration out of range |

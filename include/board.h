@@ -48,7 +48,7 @@ class StateIo;
  *   - `void update_banks()`: from the registers, `map_prg` and `map_chr` every window and set
  *     `mirroring_`. It runs once after the board is made and after a saved state is loaded.
  *   - `void write_register(address, value)`: a write to $8000-$FFFF; call `update_banks` if a
- *     register that it reads changed.
+ *     register that it reads changed. A board whose register is lower says `write_low_register`.
  *   - `void board_state(StateIo&)`: its registers and RAM, in a fixed order (after the cartridge).
  * Most boards need nothing else; the hooks below are for the rest.
  */
@@ -106,6 +106,12 @@ protected:
 
     virtual void update_banks() = 0;
     virtual void write_register(std::uint16_t address, std::uint8_t value) {
+        (void)address;
+        (void)value;
+    }
+    /* A write below $8000 that reaches the cartridge ($4020 to $7FFF), after the PRG RAM has taken
+     * its share; for the boards whose register is there (mappers 79 and 140). */
+    virtual void write_low_register(std::uint16_t address, std::uint8_t value) {
         (void)address;
         (void)value;
     }

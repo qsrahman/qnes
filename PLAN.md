@@ -16,7 +16,7 @@ and pass, also under ASan and UBSan. With the optional files (`QNES_NESTEST_ROM`
 `QNES_BLARGG_DIR`; kept outside the repository) the nestest log matches over all 8,991 instructions,
 cycle counts and the PPU column included, and the blargg `ppu_vbl_nmi` ROMs all pass. In: the CPU
 glue, the PPU (timing, registers, background, sprites, colors), the APU with its mixer, OAM and DMC
-DMA, controllers, boards 0, 1, 2, 3, 4, 7, 66, 74, 148 and 191, battery RAM, save states, debugger hooks and
+DMA, controllers, boards 0, 1, 2, 3, 4, 7, 11, 34, 66, 71, 74, 79, 140, 148, 180 and 191, battery RAM, save states, debugger hooks and
 CI. The tools are `qnes_dump`, to write a frame as a PPM, and `qnes`, the window, with sound, state
 slots, resume and screenshots. What is not modeled or not settled is under Open decisions;
 `.github/workflows/ci.yml` has never run, as neither repository has a remote. `ONBOARDING.md` walks
@@ -139,7 +139,7 @@ the rest; the numbers stay as they are.
   (optional, external).
 - [x] **8.4 — Battery RAM persistence** through caller-supplied load and save of the bytes. Only
   `Mmc1` has any yet (MMC3 and NROM with a battery would add theirs); the window keeps `game.sav`.
-- [x] **8.5 — More boards.** `make_mapper` refuses any mapper but 0, 1, 2, 3, 4, 7, 66, 74, 148 and 191, and
+- [x] **8.5 — More boards.** `make_mapper` refuses any mapper but 0, 1, 2, 3, 4, 7, 11, 34, 66, 71, 74, 79, 140, 148, 180 and 191, and
   the window says "uses mapper N, or a size of one, that qnes does not run yet". A new board is a line
   in the table in `mapper.cpp` (the window and `qnes_dump` take the names and the list of numbers from
   there), uses the helpers of `board.h`, and needs its own `state` function (step 9.3), tests, and
@@ -154,6 +154,17 @@ the rest; the numbers stay as they are.
     modeled). The page says the SA-008-A decodes with `$E000` and the others with `$8000`; the whole
     range is taken. It does not give mirroring (the header) or PRG RAM (none). No 148 ROM was run:
     only unit, state and sanitizer tests.
+  - **Mappers 11, 34 (BNROM), 71, 79, 140 and 180:** classes in `discrete.h` from the wiki's pages
+    (`Color_Dreams`, `INES_Mapper_034`, `INES_Mapper_071`, `INES_Mapper_079`, `INES_Mapper_140`,
+    `INES_Mapper_180`), after reading jsnes and fogleman/nes only to learn which boards were missing
+    (nothing was copied from them). `Board::write_low_register` is new, for the registers below
+    `$8000` of 79 (`(address & $E100) == $4100`) and 140 (`$6000`-`$7FFF`). Chosen where the pages
+    leave it open: mirroring from the header (11, 34, 79, 140, 180) and, for 71 with submapper 1, bit 4
+    of `$8000`-`$9FFF` with 0 the first nametable; bus conflicts on submapper 2 only for 11 and 34
+    (the page: some prototypes break with them, and no default), none for 71, 79 and 140, always for
+    180 (the page lists them as the board's, as for 148). Refused: mapper 34's NINA-001 (submapper 1,
+    or CHR ROM over 8 KB), whose registers are over PRG RAM. No ROM of these boards was run: unit,
+    state and sanitizer tests only.
   - **Mappers 74 and 191:** `Mmc3` with a rule for which CHR bank numbers are RAM
     (`Mmc3::chr_ram_page`). From the wiki: 74 (Waixing) redirects 1 KB CHR banks 8 and 9 to 2 KB of CHR
     RAM; 191 (Xianfeng) puts a 2 KB CHR RAM where the MMC3's CHR A17 is set, which with its 128 KB of

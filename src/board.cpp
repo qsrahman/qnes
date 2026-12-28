@@ -27,8 +27,11 @@ std::optional<std::uint8_t> Board::cpu_read(std::uint16_t address) {
 void Board::cpu_write(std::uint16_t address, std::uint8_t value) {
     if (address >= prg_start) {
         write_register(address, value);
-    } else if (address >= prg_ram_start && prg_ram_on_ && !prg_ram_protect_) {
-        prg_ram_[prg_ram_offset_ + address - prg_ram_start] = value;
+    } else {
+        if (address >= prg_ram_start && prg_ram_on_ && !prg_ram_protect_) {
+            prg_ram_[prg_ram_offset_ + address - prg_ram_start] = value;
+        }
+        write_low_register(address, value);
     }
 }
 

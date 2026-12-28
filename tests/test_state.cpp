@@ -671,6 +671,24 @@ void configure(Mapper& mapper, std::uint8_t number, unsigned which) {
     case 66:
         poke(mapper, 0x8000, which == 0 ? 0x21 : 0x12);
         break;
+    case 11:
+        poke(mapper, 0x8000, which == 0 ? 0x31 : 0x22);
+        break;
+    case 34:
+        poke(mapper, 0x8000, which == 0 ? 1 : 2);
+        break;
+    case 71:
+        poke(mapper, 0xC000, which == 0 ? 1 : 5);
+        break;
+    case 79:
+        poke(mapper, 0x4100, which == 0 ? 0x0B : 0x02);
+        break;
+    case 140:
+        poke(mapper, 0x6000, which == 0 ? 0x13 : 0x25);
+        break;
+    case 180:  // bus conflicts: $80FF holds $FF in the fixed first bank
+        poke(mapper, 0x80FF, which == 0 ? 3 : 5);
+        break;
     case 148:  // bus conflicts: $80FF holds $FF in the first bank and $8D in the second
         poke(mapper, 0x80FF, which == 0 ? 0x0B : 0x14);
         break;
@@ -701,7 +719,8 @@ TEST(every_board_gives_back_its_registers_and_ram) {
         std::size_t chr;
     };
     const Board boards[] = {{0, 2, 0}, {1, 8, 4}, {2, 8, 0}, {3, 2, 4},
-                            {4, 8, 8}, {7, 8, 0}, {66, 8, 4}, {148, 8, 4}};
+                            {4, 8, 8}, {7, 8, 0}, {11, 8, 4}, {34, 8, 0}, {66, 8, 4}, {71, 8, 0},
+                            {79, 8, 4}, {140, 8, 4}, {148, 8, 4}, {180, 8, 0}};
 
     for (const Board& board_case : boards) {
         auto made = qnes::make_mapper(cartridge(board_case.number, board_case.prg, board_case.chr));

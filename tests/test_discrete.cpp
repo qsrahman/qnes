@@ -1,7 +1,8 @@
-/* UxROM, CNROM, AxROM, GxROM and the Sachen SA-008-A, driven through the Mapper interface and make_mapper. */
+/* UxROM, CNROM, AxROM, GxROM, the Sachen SA-008-A and the boards of mappers 11, 34, 71, 79, 140 and 180, driven through the Mapper interface and make_mapper. */
 #include <discrete.h>
 
 #include <cstdint>
+#include <initializer_list>
 #include <memory>
 
 #include "test_common.h"
@@ -413,6 +414,218 @@ TEST(sa008a_refuses_other_images) {
     CHECK(qnes::Sa008a::create(cartridge(148, 1, 16384, 4)) == nullptr);  // not a multiple of 32 KB
     CHECK(qnes::Sa008a::create(cartridge(148, 2, 32768, 0)) == nullptr);  // CHR RAM
     CHECK(qnes::Sa008a::create(cartridge(148, 2, 32768, 1)) != nullptr);
+    return true;
+}
+
+/* Mappers 11, 34, 71, 79, 140 and 180. The ROM bytes after a bank's first are $40 + the bank, so a
+ * write meets a ROM byte it can be ANDed with (bit 6 only). */
+Cartridge filled(std::uint8_t mapper, std::size_t prg_banks, std::size_t bank_size,
+                 std::size_t chr_banks) {
+    Cartridge cart = cartridge(mapper, prg_banks, bank_size, chr_banks);
+
+    for (std::size_t i = 0; i < cart.prg.size(); ++i) {
+        if (i % bank_size != 0) {
+            cart.prg[i] = 0xFF;
+        }
+    }
+    return cart;
+}
+
+TEST(color_dreams_register_is_cccc_llpp_and_the_lockout_bits_do_nothing) {
+    auto board = qnes::make_mapper(cartridge(11, 4, 32768, 16));
+
+    CHECK(board != nullptr);
+    CHECK(reads(*board, 0x8000, 0) && board->ppu_read(0x0000) == 0x80);
+    board->cpu_write(0x8000, 0x37);  // CHR 3, lockout 01, PRG 3
+    CHECK(reads(*board, 0x8000, 3) && board->ppu_read(0x0000) == 0x83);
+    board->cpu_write(0xFFFF, 0xF1);  // CHR 15, lockout 00, PRG 1
+    CHECK(reads(*board, 0x8000, 1) && board->ppu_read(0x1FFF) == 0xCF);
+    board->cpu_write(0x7FFF, 0x00);  // below $8000: nothing
+    CHECK(reads(*board, 0x8000, 1));
+    CHECK(!board->cpu_read(0x6000).has_value());
+    return true;
+}
+
+TEST(color_dreams_has_bus_conflicts_only_on_submapper_2) {
+    Cartridge cart = cartridge(11, 4, 32768, 16);
+
+    cart.prg[1] = 0x03;  // the ROM byte at $8001
+    auto none = qnes::make_mapper(cart);
+
+    CHECK(none != nullptr);
+    none->cpu_write(0x8001, 0x13);
+    CHECK(reads(*none, 0x8000, 3) && none->ppu_read(0x0000) == 0x81);  // PRG 3, CHR 1
+    cart.submapper = 2;
+    auto conflict = qnes::make_mapper(cart);
+
+    CHECK(conflict != nullptr);
+    conflict->cpu_write(0x8001, 0x13);  // 0x13 & 0x03: PRG 3, CHR 0
+    CHECK(reads(*conflict, 0x8000, 3) && conflict->ppu_read(0x0000) == 0x80);
+    return true;
+}
+
+TEST(color_dreams_refuses_other_images) {
+    CHECK(qnes::ColorDreams::create(cartridge(66, 2, 32768, 4)) == nullptr);
+    CHECK(qnes::ColorDreams::create(cartridge(11, 1, 16384, 4)) == nullptr);  // not 32 KB
+    CHECK(qnes::ColorDreams::create(cartridge(11, 2, 32768, 0)) == nullptr);  // CHR RAM
+    return true;
+}
+
+TEST(bnrom_register_names_a_32k_prg_bank_and_chr_is_ram) {
+    auto board = qnes::make_mapper(cartridge(34, 4, 32768, 0));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8000, 2);
+    CHECK(reads(*board, 0x8000, 2));
+    board->cpu_write(0xFFFF, 0xFE);  // only bits 0 and 1: bank 2
+    CHECK(reads(*board, 0x8000, 2));
+    board->ppu_write(0x0010, 0x77);
+    CHECK(board->ppu_read(0x0010) == 0x77);
+    return true;
+}
+
+TEST(bnrom_refuses_nina_001_and_other_images) {
+    Cartridge cart = cartridge(34, 2, 32768, 0);
+
+    cart.submapper = 1;  // NINA-001: its registers are at $7FFD to $7FFF, over PRG RAM
+    CHECK(qnes::Bnrom::create(cart) == nullptr);
+    CHECK(qnes::Bnrom::create(cartridge(34, 2, 32768, 2)) == nullptr);  // CHR ROM over 8 KB
+    CHECK(qnes::Bnrom::create(cartridge(34, 2, 32768, 1)) != nullptr);
+    CHECK(qnes::Bnrom::create(cartridge(7, 2, 32768, 0)) == nullptr);
+    return true;
+}
+
+TEST(bnrom_has_bus_conflicts_on_submapper_2) {
+    Cartridge cart = filled(34, 4, 32768, 0);
+
+    cart.submapper = 2;
+    auto board = qnes::make_mapper(cart);
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8001, 0x03);  // $FF in the ROM: bank 3
+    CHECK(reads(*board, 0x8000, 3));
+    board->cpu_write(0x8000, 0x01);  // the ROM byte is the bank number, 3: 1 & 3 = 1
+    CHECK(reads(*board, 0x8000, 1));
+    return true;
+}
+
+TEST(camerica_switches_8000_and_fixes_the_last_bank_at_c000) {
+    auto board = qnes::make_mapper(cartridge(71, 8, 16384, 0));
+
+    CHECK(board != nullptr);
+    CHECK(reads(*board, 0x8000, 0) && reads(*board, 0xC000, 7));
+    board->cpu_write(0xC000, 3);
+    CHECK(reads(*board, 0x8000, 3) && reads(*board, 0xC000, 7));
+    board->cpu_write(0xFFFF, 0x1B);  // four bits: 11 wraps on 8 banks to 3
+    CHECK(reads(*board, 0x8000, 3));
+    board->cpu_write(0x9000, 0x10);  // not Fire Hawk: no register here
+    CHECK(reads(*board, 0x8000, 3) && board->mirroring() == Mirroring::vertical);
+    board->cpu_write(0xBFFF, 0x05);
+    CHECK(reads(*board, 0x8000, 3));
+    return true;
+}
+
+TEST(camerica_submapper_1_has_the_single_screen_register_at_8000_to_9fff) {
+    Cartridge cart = cartridge(71, 8, 16384, 0);
+
+    cart.submapper = 1;
+    auto board = qnes::make_mapper(cart);
+
+    CHECK(board != nullptr);
+    CHECK(board->mirroring() == Mirroring::vertical);  // the header's until written
+    board->cpu_write(0x9000, 0x10);
+    CHECK(board->mirroring() == Mirroring::single_high);
+    board->cpu_write(0x8000, 0x00);
+    CHECK(board->mirroring() == Mirroring::single_low);
+    board->cpu_write(0xA000, 0x10);  // $A000 to $BFFF is no register
+    CHECK(board->mirroring() == Mirroring::single_low);
+    CHECK(reads(*board, 0x8000, 0));
+    return true;
+}
+
+TEST(camerica_refuses_other_images) {
+    CHECK(qnes::Camerica::create(cartridge(2, 8, 16384, 0)) == nullptr);
+    CHECK(qnes::Camerica::create(cartridge(71, 1, 16384, 0)) == nullptr);  // 16 KB: no last bank
+    CHECK(qnes::Camerica::create(cartridge(71, 8, 16384, 2)) == nullptr);  // CHR ROM over 8 KB
+    return true;
+}
+
+TEST(nina_006_register_is_at_4100_to_5fff_with_the_wikis_address_mask) {
+    auto board = qnes::make_mapper(cartridge(79, 2, 32768, 8));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x4100, 0x0B);  // PRG 1, CHR 3
+    CHECK(reads(*board, 0x8000, 1) && board->ppu_read(0x0000) == 0x83);
+    board->cpu_write(0x5FFF, 0x02);  // A8 set: in
+    CHECK(reads(*board, 0x8000, 0) && board->ppu_read(0x0000) == 0x82);
+    board->cpu_write(0x4101, 0xFF);  // the high bits are unused: PRG 1, CHR 7
+    CHECK(reads(*board, 0x8000, 1) && board->ppu_read(0x0000) == 0x87);
+    for (const std::uint16_t address :
+         std::initializer_list<std::uint16_t>{0x4000, 0x4200, 0x4020, 0x6100, 0x8000, 0xFFFF, 0x7100}) {
+        board->cpu_write(address, 0x00);  // A8 clear, A13 set or A15 set: not the register
+        CHECK(reads(*board, 0x8000, 1) && board->ppu_read(0x0000) == 0x87);
+    }
+    CHECK(!board->cpu_read(0x6000).has_value());  // no PRG RAM
+    return true;
+}
+
+TEST(nina_006_refuses_other_images) {
+    CHECK(qnes::Nina006::create(cartridge(79, 2, 32768, 0)) == nullptr);  // CHR RAM
+    CHECK(qnes::Nina006::create(cartridge(79, 1, 16384, 2)) == nullptr);  // PRG not 32 KB
+    CHECK(qnes::Nina006::create(cartridge(148, 2, 32768, 2)) == nullptr);
+    return true;
+}
+
+TEST(jf11_register_is_at_6000_to_7fff_and_names_32k_of_prg_and_8k_of_chr) {
+    auto board = qnes::make_mapper(cartridge(140, 4, 32768, 16));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x6000, 0x23);  // PRG 2, CHR 3
+    CHECK(reads(*board, 0x8000, 2) && board->ppu_read(0x0000) == 0x83);
+    board->cpu_write(0x7FFF, 0x3F);  // PRG 3, CHR 15
+    CHECK(reads(*board, 0x8000, 3) && board->ppu_read(0x1FFF) == 0xCF);
+    board->cpu_write(0x8000, 0x00);  // the ROM is no register
+    board->cpu_write(0x5FFF, 0x00);
+    CHECK(reads(*board, 0x8000, 3) && board->ppu_read(0x0000) == 0x8F);
+    CHECK(!board->cpu_read(0x6000).has_value());  // the register takes the RAM's place
+    return true;
+}
+
+TEST(jf11_refuses_other_images) {
+    CHECK(qnes::Jf11::create(cartridge(140, 2, 32768, 0)) == nullptr);
+    CHECK(qnes::Jf11::create(cartridge(140, 1, 16384, 2)) == nullptr);
+    CHECK(qnes::Jf11::create(cartridge(66, 2, 32768, 2)) == nullptr);
+    return true;
+}
+
+TEST(mapper_180_fixes_the_first_bank_at_8000_and_switches_c000) {
+    auto board = qnes::make_mapper(filled(180, 8, 16384, 0));
+
+    CHECK(board != nullptr);
+    CHECK(reads(*board, 0x8000, 0) && reads(*board, 0xC000, 0));
+    board->cpu_write(0x8001, 0x03);  // $FF in the ROM
+    CHECK(reads(*board, 0x8000, 0) && reads(*board, 0xC000, 3) && reads(*board, 0xFFFF, 0xFF));
+    board->cpu_write(0xC001, 0x0F);  // three bits: 7
+    CHECK(reads(*board, 0xC000, 7) && reads(*board, 0x8000, 0));
+    return true;
+}
+
+/* The page lists the conflicts as the board's: the ROM byte at $8000 is the bank number, 0. */
+TEST(mapper_180_writes_have_bus_conflicts_with_the_rom) {
+    auto board = qnes::make_mapper(filled(180, 8, 16384, 0));
+
+    CHECK(board != nullptr);
+    board->cpu_write(0x8001, 0x05);
+    CHECK(reads(*board, 0xC000, 5));
+    board->cpu_write(0x8000, 0x06);  // 6 & 0 = 0
+    CHECK(reads(*board, 0xC000, 0));
+    return true;
+}
+
+TEST(mapper_180_refuses_other_images) {
+    CHECK(qnes::Uxrom180::create(cartridge(2, 8, 16384, 0)) == nullptr);
+    CHECK(qnes::Uxrom180::create(cartridge(180, 1, 16384, 0)) == nullptr);
+    CHECK(qnes::Uxrom180::create(cartridge(180, 8, 16384, 2)) == nullptr);
     return true;
 }
 
